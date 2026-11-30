@@ -12,6 +12,7 @@ mboard is built with Electron Forge 8 (Vite plugin), Electron 45, React 19 and T
 | `src/preload/`       | `contextBridge` exposing `window.mboard`                                                                                | shared, `electron`                      |
 | `src/renderer/`      | React UI                                                                                                                | domain, shared (never node or electron) |
 | `tests/e2e/`         | Playwright Electron tests against the built app                                                                         | anything                                |
+| `assets/brand/`      | the app icon (`.icns` and its SVG sources), the menu bar icon's SVG and the README wordmarks                            |                                         |
 | `.github/workflows/` | `pr.yml` checks pull requests; `release.yml` releases every feature or fix merged into `main` (`scripts/release/`)      |                                         |
 
 Unit tests sit beside the code as `*.test.ts` and run in node (see `vitest.config.mts`).
@@ -63,6 +64,14 @@ Starting mboard from VS Code runs it from source with `pnpm start`: **F5** (`.vs
 mboard keeps running in the menu bar after its window closes, so `open` on its own would only bring back the old process. `scripts/quit-mboard.sh` quits it first through AppleScript; the first run asks macOS to let VS Code control mboard. Stop a running **mboard: dev** before opening the packaged app, because both share one single-instance lock.
 
 The packaged and dev apps share `~/Library/Application Support/mboard/settings.json` (board folder, Open at Login, window bounds, the agent) and `agent-prompts.json` (the saved agent prompts and their versions), so every build starts with the existing settings and prompts. Nothing here deletes that folder.
+
+## Icons
+
+The sources live in `assets/brand/`. They are SVGs, with the rendered images kept beside the code that ships them.
+
+- **App icon:** `app-icon.svg`, with `app-icon-small.svg` drawn for the 16 and 32 px sizes. The packager bundles `app-icon.icns` (`packagerConfig.icon` in `forge.config.mts`). To replace it, render the ten sizes into a folder named `app-icon.iconset`, using the file names `iconutil` expects (`icon_16x16.png`, `icon_16x16@2x.png` and so on, up to `icon_512x512@2x.png`). Then run `iconutil -c icns app-icon.iconset -o assets/brand/app-icon.icns` with the sandbox disabled. macOS caches icons, so after installing a build with a new one, run `killall Dock` if the Dock still shows the old icon.
+- **Menu bar icon:** `menu-bar-icon.svg`, an 18 point template. The shipped renditions are `src/main/platform/menu-bar-iconTemplate.png` (18 px) and `menu-bar-iconTemplate@2x.png` (36 px). Vite inlines them into the main bundle. They must be solid black, with the shape in the alpha channel, so that macOS can tint them for light and dark menu bars. `tray.test.ts` checks this.
+- **Wordmarks:** `wordmark-light.svg` (dark text, for light backgrounds) and `wordmark-dark.svg` (light text, for dark backgrounds) head the README.
 
 ## Releasing
 

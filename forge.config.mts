@@ -62,6 +62,7 @@ async function signPackagedApps(outputPaths: readonly string[], signer: SigningI
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
+    icon: 'assets/brand/app-icon',
     ...(electronCacheRoot ? { download: { cacheRoot: electronCacheRoot } } : {}),
   },
   rebuildConfig: {},
