@@ -1,4 +1,4 @@
-# mboard
+# <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/wordmark-dark.svg"><img src="assets/brand/wordmark-light.svg" alt="mboard" width="260"></picture>
 
 A personal Kanban board for macOS, kept as markdown files in your Obsidian vault.
 

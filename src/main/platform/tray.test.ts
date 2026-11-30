@@ -1,8 +1,8 @@
+import { readFile } from 'node:fs/promises';
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import type { Preferences } from '../../shared/contract';
 import { PlatformState } from './platform-state';
-import { renderTrayIconPng, renderTrayIconRgba, TRAY_ICON_SIZES } from './tray-icon';
 import { buildTrayMenu } from './tray-menu';
 
 function actions() {
@@ -70,41 +70,122 @@ describe('buildTrayMenu', () => {
   });
 });
 
-describe('tray icon', () => {
-  function decode(png: Buffer) {
-    expect(png.subarray(0, 8)).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-    const width = png.readUInt32BE(16);
-    const height = png.readUInt32BE(20);
-    const idatLength = png.readUInt32BE(33);
-    const idat = png.subarray(41, 41 + idatLength);
-    return { width, height, colourType: png[25], raw: inflateSync(idat) };
+interface DecodedPng {
+  width: number;
+  height: number;
+  bitDepth: number;
+  colourType: number;
+  interlaced: boolean;
+  rgba: Uint8Array;
+}
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const RGBA_BYTES_PER_PIXEL = 4;
+
+function paethPredictor(left: number, above: number, aboveLeft: number): number {
+  const estimate = left + above - aboveLeft;
+  const toLeft = Math.abs(estimate - left);
+  const toAbove = Math.abs(estimate - above);
+  const toAboveLeft = Math.abs(estimate - aboveLeft);
+  if (toLeft <= toAbove && toLeft <= toAboveLeft) return left;
+  return toAbove <= toAboveLeft ? above : aboveLeft;
+}
+
+function unfilterScanline(filter: number, line: Buffer, previous: Uint8Array): Uint8Array {
+  const current = new Uint8Array(line.length);
+  for (let index = 0; index < line.length; index++) {
+    const left = index >= RGBA_BYTES_PER_PIXEL ? current[index - RGBA_BYTES_PER_PIXEL]! : 0;
+    const above = previous[index]!;
+    const aboveLeft = index >= RGBA_BYTES_PER_PIXEL ? previous[index - RGBA_BYTES_PER_PIXEL]! : 0;
+    const predictions = [0, left, above, (left + above) >> 1, paethPredictor(left, above, aboveLeft)];
+    current[index] = (line[index]! + predictions[filter]!) & 0xff;
   }
+  return current;
+}
 
-  it.each(TRAY_ICON_SIZES)('renders a valid %i px RGBA PNG', (size) => {
-    const { width, height, colourType, raw } = decode(renderTrayIconPng(size));
-    expect([width, height, colourType]).toEqual([size, size, 6]);
-    expect(raw.length).toBe((size * 4 + 1) * size);
+/** Decodes a non-interlaced 8-bit RGBA PNG, the only kind a menu-bar template image here should be. */
+function decodePng(png: Buffer): DecodedPng {
+  expect(png.subarray(0, PNG_SIGNATURE.length)).toEqual(PNG_SIGNATURE);
+  const imageData: Buffer[] = [];
+  let header: Buffer | undefined;
+  for (let offset = PNG_SIGNATURE.length; offset < png.length; ) {
+    const length = png.readUInt32BE(offset);
+    const type = png.toString('ascii', offset + 4, offset + 8);
+    const data = png.subarray(offset + 8, offset + 8 + length);
+    if (type === 'IHDR') header = data;
+    if (type === 'IDAT') imageData.push(data);
+    offset += 12 + length;
+  }
+  if (header === undefined) throw new Error('The PNG has no IHDR chunk.');
+  const width = header.readUInt32BE(0);
+  const height = header.readUInt32BE(4);
+  const stride = width * RGBA_BYTES_PER_PIXEL;
+  const scanlines = inflateSync(Buffer.concat(imageData));
+  const rgba = new Uint8Array(stride * height);
+  let previous: Uint8Array = new Uint8Array(stride);
+  for (let row = 0; row < height; row++) {
+    const start = row * (stride + 1);
+    previous = unfilterScanline(scanlines[start]!, scanlines.subarray(start + 1, start + 1 + stride), previous);
+    rgba.set(previous, row * stride);
+  }
+  return { width, height, bitDepth: header[8]!, colourType: header[9]!, interlaced: header[12] === 1, rgba };
+}
+
+const MENU_BAR_ICONS = [
+  { file: 'menu-bar-iconTemplate.png', size: 18 },
+  { file: 'menu-bar-iconTemplate@2x.png', size: 36 },
+] as const;
+
+async function readMenuBarIcon(file: string): Promise<DecodedPng> {
+  return decodePng(await readFile(new URL(file, import.meta.url)));
+}
+
+function alphaAt(icon: DecodedPng, x: number, y: number): number {
+  return icon.rgba[(y * icon.width + x) * RGBA_BYTES_PER_PIXEL + 3]!;
+}
+
+describe('menu bar icon', () => {
+  it.each(MENU_BAR_ICONS)('$file is a $size px, 8-bit RGBA PNG', async ({ file, size }) => {
+    const icon = await readMenuBarIcon(file);
+    expect([icon.width, icon.height, icon.bitDepth, icon.colourType, icon.interlaced]).toEqual([
+      size,
+      size,
+      8,
+      6,
+      false,
+    ]);
   });
 
-  it.each(TRAY_ICON_SIZES)('is solid black with the shape in the alpha channel at %i px', (size) => {
-    const pixels = renderTrayIconRgba(size);
+  it.each(MENU_BAR_ICONS)('$file is solid black with the shape in the alpha channel', async ({ file }) => {
+    const { rgba } = await readMenuBarIcon(file);
     let opaque = 0;
-    for (let offset = 0; offset < pixels.length; offset += 4) {
-      expect([pixels[offset], pixels[offset + 1], pixels[offset + 2]]).toEqual([0, 0, 0]);
-      if (pixels[offset + 3] === 255) opaque++;
+    let transparent = 0;
+    for (let offset = 0; offset < rgba.length; offset += RGBA_BYTES_PER_PIXEL) {
+      const alpha = rgba[offset + 3]!;
+      if (alpha > 0) expect([rgba[offset], rgba[offset + 1], rgba[offset + 2]]).toEqual([0, 0, 0]);
+      if (alpha === 255) opaque++;
+      if (alpha === 0) transparent++;
     }
-    expect(opaque).toBeGreaterThan(size);
-    expect(pixels.some((value, index) => index % 4 === 3 && value === 0)).toBe(true);
+    expect(opaque).toBeGreaterThan(0);
+    expect(transparent).toBeGreaterThan(0);
   });
 
-  it('draws the 2x rendition as the 1x shape scaled up', () => {
-    const small = renderTrayIconRgba(16);
-    const large = renderTrayIconRgba(32);
-    const alphaAt = (pixels: Uint8Array, size: number, x: number, y: number) => pixels[(y * size + x) * 4 + 3];
-    expect(alphaAt(small, 16, 3, 5)).toBe(255);
-    expect(alphaAt(large, 32, 6, 10)).toBe(255);
-    expect(alphaAt(small, 16, 0, 0)).toBe(0);
-    expect(alphaAt(large, 32, 0, 0)).toBe(0);
+  it('draws the 2x rendition as the 1x shape scaled up', async () => {
+    const [standard, retina] = await Promise.all(MENU_BAR_ICONS.map(({ file }) => readMenuBarIcon(file)));
+    for (let y = 0; y < standard!.height; y++) {
+      for (let x = 0; x < standard!.width; x++) {
+        const alpha = alphaAt(standard!, x, y);
+        if (alpha !== 0 && alpha !== 255) continue;
+        const block = [
+          alphaAt(retina!, 2 * x, 2 * y),
+          alphaAt(retina!, 2 * x + 1, 2 * y),
+          alphaAt(retina!, 2 * x, 2 * y + 1),
+          alphaAt(retina!, 2 * x + 1, 2 * y + 1),
+        ];
+        const blockAlpha = block.reduce((sum, value) => sum + value, 0) / block.length;
+        expect(blockAlpha > 127, `pixel ${x},${y}`).toBe(alpha === 255);
+      }
+    }
   });
 });
 

@@ -1,13 +1,19 @@
 import { Menu, nativeImage, Tray, type NativeImage } from 'electron';
 import type { TrayMenuItem, TrayPort } from './adapters';
-import { renderTrayIconPng, TRAY_ICON_SIZES } from './tray-icon';
+import standardIcon from './menu-bar-iconTemplate.png?inline';
+import retinaIcon from './menu-bar-iconTemplate@2x.png?inline';
 
-const [STANDARD_SIZE, RETINA_SIZE] = TRAY_ICON_SIZES;
-
-/** Builds the template tray image: a 1x and a 2x rendition drawn in code, tinted by macOS for the menu bar. */
+/**
+ * Builds the template tray image from the 18 point menu-bar icon (`assets/brand/menu-bar-icon.svg`): its 1x
+ * and 2x renditions, inlined into the main bundle, tinted by macOS for light and dark menu bars.
+ *
+ * @throws Error when a rendition can't be decoded, because an empty image would leave mboard with no way
+ *   back once its window is closed.
+ */
 export function createTrayImage(): NativeImage {
-  const image = nativeImage.createFromBuffer(renderTrayIconPng(STANDARD_SIZE), { scaleFactor: 1 });
-  image.addRepresentation({ scaleFactor: 2, buffer: renderTrayIconPng(RETINA_SIZE) });
+  const image = nativeImage.createFromDataURL(standardIcon);
+  image.addRepresentation({ scaleFactor: 2, dataURL: retinaIcon });
+  if (image.isEmpty()) throw new Error('mboard could not load its menu bar icon.');
   image.setTemplateImage(true);
   return image;
 }
