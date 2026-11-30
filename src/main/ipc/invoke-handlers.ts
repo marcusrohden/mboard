@@ -95,6 +95,10 @@ function boardHandlers(dependencies: InvokeHandlerDependencies) {
       const [id, comment, at] = expectArguments(args, 3);
       return board.changeCommentDate(readTaskId(id), readTaskComment(comment), readText(at, "the comment's new date"));
     },
+    editComment: async (...args: unknown[]) => {
+      const [id, comment, text] = expectArguments(args, 3);
+      return board.editComment(readTaskId(id), readTaskComment(comment), readText(text, "the comment's new text"));
+    },
     moveTask: async (...args: unknown[]) => {
       const [id, status, beforeId, comment] = expectArguments(args, 4);
       return board.moveTask(

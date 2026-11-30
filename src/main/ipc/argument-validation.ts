@@ -33,6 +33,7 @@ const NEW_TASK_KEYS = ['description', 'due', 'project', 'status', 'title'] as co
 const TASK_EDIT_KEYS = ['field', 'value'] as const;
 const REVERT_EXPECTATION_KEYS = ['at', 'historyLength', 'text'] as const;
 const TASK_COMMENT_KEYS = ['at', 'text'] as const;
+const EDITED_TASK_COMMENT_KEYS = ['at', 'edited', 'text'] as const;
 const AGE_THRESHOLD_KEYS = ['nudgeFrom', 'staleFrom', 'stallingFrom'] as const;
 const AGENT_SETTINGS_KEYS = ['columns', 'command', 'terminal'] as const;
 const AGENT_PROMPT_DRAFT_KEYS = ['name', 'text'] as const;
@@ -131,13 +132,19 @@ export function readRevertExpectation(value: unknown): RevertExpectation {
 
 /** A comment as the renderer shows it, with exactly `at` and `text`. */
 export function readTaskComment(value: unknown): TaskComment {
-  if (!isPlainObject(value) || !hasExactKeys(value, TASK_COMMENT_KEYS)) {
-    throw invalidRequest(`a comment needs exactly: ${TASK_COMMENT_KEYS.join(', ')}`);
+  if (!isPlainObject(value) || !hasCommentKeys(value)) {
+    throw invalidRequest(`a comment needs exactly: ${TASK_COMMENT_KEYS.join(', ')}, and edited only when it is true`);
   }
-  return {
+  const comment = {
     at: readString(value['at'], "the comment's time"),
     text: readString(value['text'], "the comment's text"),
   };
+  return value['edited'] === true ? { ...comment, edited: true } : comment;
+}
+
+function hasCommentKeys(value: PlainObject): boolean {
+  if (hasExactKeys(value, TASK_COMMENT_KEYS)) return true;
+  return hasExactKeys(value, EDITED_TASK_COMMENT_KEYS) && value['edited'] === true;
 }
 
 /** A folder path, as sent back by the renderer to confirm a folder. */

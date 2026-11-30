@@ -24,6 +24,8 @@ interface MarkdownTextAreaProps extends TextareaProps {
   ref?: Ref<HTMLElement>;
   /** Classes for the rendered view, beside `className` for the textarea. */
   previewClassName?: string;
+  /** Opens on the source, focused with the caret at the end, instead of the rendered view. */
+  startInSource?: boolean;
 }
 
 function attributesForBoth(props: TextareaProps): Record<string, unknown> {
@@ -45,22 +47,25 @@ function hasSelectedText(): boolean {
  * Losing focus switches back, once any pointer press that took the focus is released (`afterPointerRelease`),
  * so the controls below don't move under the pointer mid-click. Losing focus because the window did keeps the
  * source open, so switching apps keeps the caret. An empty field always shows the textarea and its placeholder.
- * A read-only field only ever shows its text rendered, with links still working.
+ * A read-only field only ever shows its text rendered, with links still working. `startInSource` opens it on
+ * its source, as an edit that was asked for does.
  */
 export function MarkdownTextArea({
   value,
   label,
   ref,
   previewClassName,
+  startInSource = false,
   readOnly = false,
   onFocus,
   onBlur,
   ...textareaProps
 }: MarkdownTextAreaProps) {
-  const [isEditing, setIsEditing] = useState(false);
+  const opensInSource = startInSource && !readOnly;
+  const [isEditing, setIsEditing] = useState(opensInSource);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
-  const focusAfterSwitch = useRef<'source' | 'preview' | null>(null);
+  const focusAfterSwitch = useRef<'source' | 'preview' | null>(opensInSource ? 'source' : null);
   const cancelLeave = useRef<() => void>(() => undefined);
   const showsPreview = !isEditing && value.trim() !== '';
 

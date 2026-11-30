@@ -127,6 +127,11 @@
   font-size: var(--font-size-small);
 }
 
+.commentEditActions {
+  display: flex;
+  gap: var(--space-2);
+}
+
 .historyEntry {
   display: flex;
   flex-wrap: wrap;

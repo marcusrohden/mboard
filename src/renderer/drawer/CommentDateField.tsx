@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { TaskComment } from '../../shared/contract';
 import { CommentTime } from '../comments/CommentList';
 import { Button } from '../ui/Button';
@@ -12,6 +12,8 @@ interface CommentDateFieldProps {
   /** The latest date and time the input offers, `YYYY-MM-DDTHH:mm`. */
   max: string;
   onSave: (at: string) => Promise<boolean>;
+  /** Other controls for the comment, shown after Change date while the date isn't being changed. */
+  actions?: ReactNode;
 }
 
 function toInputValue(logTimestamp: string): string {
@@ -23,7 +25,7 @@ function toInputValue(logTimestamp: string): string {
  * them for a date-and-time input with Save date and Cancel; Enter saves too. The input closes once the save
  * succeeds, and stays open with what was entered when it fails.
  */
-export function CommentDateField({ comment, min, max, onSave }: CommentDateFieldProps) {
+export function CommentDateField({ comment, min, max, onSave, actions }: CommentDateFieldProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -52,10 +54,11 @@ export function CommentDateField({ comment, min, max, onSave }: CommentDateField
   if (!isEditing) {
     return (
       <div className={styles.commentDate}>
-        <CommentTime at={comment.at} />
+        <CommentTime comment={comment} />
         <Button variant="quiet" className={styles.commentDateButton} onClick={() => setDraft(original)}>
           {comment.at === '' ? 'Add date' : 'Change date'}
         </Button>
+        {actions}
       </div>
     );
   }

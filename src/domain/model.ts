@@ -15,10 +15,14 @@ export type LocalDate = string;
 /** A local date and time, `YYYY-MM-DDTHH:mm:ss`, with no offset. */
 export type LocalDateTime = string;
 
-/** A dated note on a task. `at` is `YYYY-MM-DD HH:mm`, or an empty string when the note has no date. */
+/**
+ * A dated note on a task. `at` is `YYYY-MM-DD HH:mm`, or an empty string when the note has no date. `edited` is
+ * present, and `true`, only on a dated comment whose text was changed in the app (ADR 0018).
+ */
 export interface TaskComment {
   at: string;
   text: string;
+  edited?: true;
 }
 
 /**

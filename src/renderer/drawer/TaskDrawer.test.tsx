@@ -520,6 +520,97 @@ describe('Task detail drawer comments and history', () => {
     expect(input(drawer, 'Comment date').value).toBe('');
   });
 
+  it("edits a comment's text, shows (edited) beside its date and leaves date updated as it was", async () => {
+    const { user, fake } = await renderBoard({ tasks: [SAMPLE()] });
+    const drawer = await openTask(user, 'Fix login');
+    expect(within(drawer).queryByText('(edited)')).toBeNull();
+    await user.click(within(commentItem(drawer, 'First comment')).getByRole('button', { name: 'Edit' }));
+
+    const editor = within(drawer).getByRole('textbox', { name: 'Edit comment' }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(editor);
+    expect(editor.value).toBe('First comment');
+    expect(editor.selectionStart).toBe('First comment'.length);
+    const save = within(drawer).getByRole('button', { name: /^Save comment/ }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+
+    await user.type(editor, ', revised');
+    await user.click(save);
+
+    expect(fake.api.editComment).toHaveBeenCalledWith(
+      'tasks/Fix login.md',
+      { at: '2026-11-11 09:00', text: 'First comment' },
+      'First comment, revised',
+    );
+    await waitFor(() => expect(within(drawer).queryByRole('textbox', { name: 'Edit comment' })).toBeNull());
+    const revised = commentItem(drawer, 'First comment, revised');
+    expect(revised.querySelector('time')?.textContent).toBe('11 Nov 2026, 09:00');
+    expect(within(revised).getByText('(edited)')).toBeTruthy();
+    expect(within(commentItem(drawer, 'Second comment')).queryByText('(edited)')).toBeNull();
+    expect(fake.tasks()[0]?.updated).toBe(SAMPLE().updated);
+  });
+
+  it('saves an edit with Cmd+Enter, and the edited comment can still change its date', async () => {
+    const { user, fake } = await renderBoard({ tasks: [SAMPLE()] });
+    const drawer = await openTask(user, 'Fix login');
+    await user.click(within(commentItem(drawer, 'Second comment')).getByRole('button', { name: 'Edit' }));
+    await user.keyboard(' again{Meta>}{Enter}{/Meta}');
+
+    expect(fake.api.editComment).toHaveBeenLastCalledWith(
+      'tasks/Fix login.md',
+      { at: '2026-11-12 10:30', text: 'Second comment' },
+      'Second comment again',
+    );
+    const revised = await waitFor(() => commentItem(drawer, 'Second comment again'));
+    await user.click(within(revised).getByRole('button', { name: 'Change date' }));
+    fireEvent.change(input(drawer, 'Comment date'), { target: { value: '2026-11-13T08:15' } });
+    await user.click(within(drawer).getByRole('button', { name: 'Save date' }));
+    expect(fake.api.changeCommentDate).toHaveBeenCalledWith(
+      'tasks/Fix login.md',
+      { at: '2026-11-12 10:30', text: 'Second comment again', edited: true },
+      '2026-11-13T08:15',
+    );
+  });
+
+  it('keeps the edit open with what was typed when saving fails, refuses empty text, and Cancel drops it', async () => {
+    const { user, fake } = await renderBoard({ tasks: [SAMPLE()] });
+    fake.api.editComment.mockRejectedValueOnce(new Error('That comment changed since you opened the task.'));
+    const drawer = await openTask(user, 'Fix login');
+    await user.click(within(commentItem(drawer, 'First comment')).getByRole('button', { name: 'Edit' }));
+    const editor = within(drawer).getByRole('textbox', { name: 'Edit comment' }) as HTMLTextAreaElement;
+    const save = () => within(drawer).getByRole('button', { name: /^Save comment/ }) as HTMLButtonElement;
+
+    await user.clear(editor);
+    await user.type(editor, '   ');
+    expect(save().disabled).toBe(true);
+    await user.clear(editor);
+    await user.type(editor, 'Kept');
+    await user.click(save());
+
+    expect(await screen.findByText('That comment changed since you opened the task.')).toBeTruthy();
+    await user.click(within(drawer).getByRole('group', { name: 'Edit comment' }));
+    expect((within(drawer).getByRole('textbox', { name: 'Edit comment' }) as HTMLTextAreaElement).value).toBe('Kept');
+    await user.click(within(drawer).getByRole('button', { name: 'Cancel' }));
+    expect(within(drawer).queryByRole('textbox', { name: 'Edit comment' })).toBeNull();
+    expect(shownComments(drawer)[1]).toEqual(['11 Nov 2026, 09:00', 'First comment']);
+  });
+
+  it('shows (edited) on an archived task without offering Edit', async () => {
+    const archived = buildTask({
+      id: 'archive/Shipped.md',
+      title: 'Shipped',
+      status: 'Done',
+      isArchived: true,
+      comments: [{ at: '2026-11-11 09:00', text: 'Fixed the typo', edited: true }],
+    });
+    const { user } = await renderBoard({ tasks: [archived] });
+    await user.click(screen.getByRole('button', { name: 'Archived' }));
+    await user.click(screen.getByRole('button', { name: 'Shipped' }));
+    const drawer = screen.getByRole('complementary', { name: 'Task details' });
+    const comment = commentItem(drawer, 'Fixed the typo');
+    expect(within(comment).getByText('(edited)')).toBeTruthy();
+    expect(within(comment).queryByRole('button', { name: 'Edit' })).toBeNull();
+  });
+
   it('adds a comment with the button and with Cmd+Enter, ignoring blanks', async () => {
     const { user, fake } = await renderBoard({ tasks: [SAMPLE()] });
     const drawer = await openTask(user, 'Fix login');

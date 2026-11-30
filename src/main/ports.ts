@@ -81,6 +81,8 @@ export interface BoardService {
   addComment(id: TaskId, text: string): Promise<Task>;
   /** Gives a live task's comment another date; date updated follows only the latest comment (ADR 0015). */
   changeCommentDate(id: TaskId, comment: TaskComment, at: string): Promise<Task>;
+  /** Changes the text of a live task's comment and marks it edited; date updated stays (ADR 0018). */
+  editComment(id: TaskId, comment: TaskComment, text: string): Promise<Task>;
   moveTask(id: TaskId, status: Status, beforeId: TaskId | null, comment?: string | null): Promise<Task>;
   archiveTask(id: TaskId): Promise<Task>;
   archiveAllDone(): Promise<number>;

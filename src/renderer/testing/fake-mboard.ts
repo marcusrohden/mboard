@@ -6,6 +6,7 @@ import {
   addAgentPrompt,
   addAgentPromptVersion,
   changeCommentDate,
+  editComment,
   removeAgentPrompt,
   selectAgentPrompt,
   startAgentPromptLibrary,
@@ -286,6 +287,12 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
       const task = find(id);
       if (task.isArchived) throw new Error("Archived tasks can't be changed. Restore the task first.");
       const result = changeCommentDate(documentOf(task), comment, at, new Date(now));
+      return result.changed ? replace(id, toTask(result.document, id, false)) : structuredClone(task);
+    }),
+    editComment: vi.fn(async (id, comment, text) => {
+      const task = find(id);
+      if (task.isArchived) throw new Error("Archived tasks can't be changed. Restore the task first.");
+      const result = editComment(documentOf(task), comment, text, new Date(now));
       return result.changed ? replace(id, toTask(result.document, id, false)) : structuredClone(task);
     }),
     moveTask: vi.fn(async (id, status, beforeId, comment) => {

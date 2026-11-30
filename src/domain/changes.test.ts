@@ -8,6 +8,7 @@ import {
   changeProjectQuietly,
   COMMENT_DATE_MESSAGES,
   createTaskDocument,
+  editComment,
   moveToColumn,
   restoreDocument,
   setOrder,
@@ -294,6 +295,83 @@ describe('changeCommentDate', () => {
   it('writes a file that reads back the same', () => {
     const { document } = redate(latest, '2026-11-16 15:20');
     const parsed = parseTaskFile(serialiseTaskFile(document), FALLBACK);
+    expect(parsed.kind === 'ok' && parsed.document).toEqual(asReadBack(document));
+  });
+
+  it('keeps an edited comment marked edited', () => {
+    const edited: TaskComment = { ...latest, edited: true };
+    const { document } = redate(edited, '2026-11-16 15:20', makeDocument({ comments: [older, edited] }));
+    expect(document.comments[1]).toEqual({ at: '2026-11-16 15:20', text: 'Client replied', edited: true });
+  });
+});
+
+describe('editComment', () => {
+  const older = { at: '2026-11-16 11:00', text: 'Asked the client' };
+  const latest = { at: '2026-11-17 09:00', text: 'Client replied' };
+  const base = makeDocument({ comments: [older, latest], updated: '2026-11-17T09:00:00' });
+
+  function revise(comment: TaskComment, text: string, document: TaskDocument = base) {
+    return editComment(document, comment, text, NOW);
+  }
+
+  it('changes the text in place, marks it edited and records the edit without bumping date updated', () => {
+    const { changed, document } = revise(older, '  Asked the client for **staging** access\n');
+    const revised = { at: '2026-11-16 11:00', text: 'Asked the client for **staging** access', edited: true };
+    expect(changed).toBe(true);
+    expect(document.comments).toEqual([revised, latest]);
+    expect(document.updated).toBe(base.updated);
+    expect(document.history.at(-1)).toEqual({
+      at: NOW_LOG,
+      text: 'Comment from 2026-11-16 11:00 edited',
+      ledger: { v: 1, at: NOW_FIELD, changes: [{ field: 'comments', added: [revised], removed: [older] }] },
+    });
+  });
+
+  it('records the edited comment as it was when it is edited again', () => {
+    const once = revise(latest, 'Client replied on Friday').document;
+    const twice = revise(once.comments[1] as TaskComment, 'Client replied on Friday morning', once).document;
+    expect(twice.history.at(-1)?.ledger?.changes).toEqual([
+      {
+        field: 'comments',
+        added: [{ at: latest.at, text: 'Client replied on Friday morning', edited: true }],
+        removed: [{ at: latest.at, text: 'Client replied on Friday', edited: true }],
+      },
+    ]);
+  });
+
+  it('never marks an undated comment, which has no heading to carry the mark', () => {
+    const undated = { at: '', text: 'Imported note' };
+    const { document } = revise(undated, 'Imported from the old board', makeDocument({ comments: [undated] }));
+    expect(document.comments).toEqual([{ at: '', text: 'Imported from the old board' }]);
+    expect(document.history.at(-1)?.text).toBe('Undated comment edited');
+  });
+
+  it('changes nothing when the text is the same once trimmed', () => {
+    const result = revise(latest, '\n  Client replied  ');
+    expect(result.changed).toBe(false);
+    expect(result.document).toBe(base);
+  });
+
+  it('refuses a comment that is no longer on the task', () => {
+    expect(() => revise({ at: latest.at, text: 'Edited in Obsidian' }, 'New text')).toThrow(
+      COMMENT_DATE_MESSAGES.missing,
+    );
+  });
+
+  it.each([
+    ['empty text', '  \n ', "A comment can't be empty."],
+    ['a dated heading', 'One\n\n### 2026-11-16 10:00\n\nTwo', 'dated "### " heading'],
+    ['an edited dated heading', 'One\n\n### 2026-11-16 10:00 (edited)\n\nTwo', 'dated "### " heading'],
+    ['a History heading', 'One\n## History', '"## History"'],
+  ])('refuses %s', (_case, text, message) => {
+    expect(() => revise(latest, text)).toThrow(message);
+  });
+
+  it('writes a file that reads back the same', () => {
+    const { document } = revise(latest, 'Client replied, see thread');
+    const file = serialiseTaskFile(document);
+    expect(file).toContain('### 2026-11-17 09:00 (edited)\n\nClient replied, see thread\n');
+    const parsed = parseTaskFile(file, FALLBACK);
     expect(parsed.kind === 'ok' && parsed.document).toEqual(asReadBack(document));
   });
 });

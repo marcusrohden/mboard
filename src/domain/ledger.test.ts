@@ -129,12 +129,37 @@ describe('splitLedgerComment', () => {
       'Edited <!-- mboard-ledger {"v":1,"at":"2026-11-16T14:02:37","changes":[{"field":"due","from":null,"to":"2026-02-30"}]} -->',
     ],
     [
+      'a comment whose edited mark is false',
+      'Edited <!-- mboard-ledger {"v":1,"at":"2026-11-16T14:02:37","changes":[{"field":"comments","added":[{"at":"2026-11-16 14:02","text":"x","edited":false}],"removed":[]}]} -->',
+    ],
+    [
       'a malformed comment',
       'Edited <!-- mboard-ledger {"v":1,"at":"2026-11-16T14:02:37","changes":[{"field":"comments","added":[{"at":"now","text":"x"}],"removed":[]}]} -->',
     ],
     ['an empty payload', 'Edited <!-- mboard-ledger  -->'],
   ])('keeps a line with %s as legacy text', (_label, line) => {
     expect(splitLedgerComment(line)).toEqual({ text: line, ledger: null });
+  });
+
+  it('reads and writes back the edited mark of a comment, and leaves it out of one never edited', () => {
+    const ledger: HistoryLedger = {
+      v: 1,
+      at: '2026-11-16T14:02:37',
+      changes: [
+        {
+          field: 'comments',
+          added: [{ at: '2026-11-16 14:02', text: 'Revised', edited: true }],
+          removed: [{ at: '2026-11-16 14:02', text: 'First draft' }],
+        },
+      ],
+    };
+    const encoded = encodeLedgerComment(ledger);
+    expect(encoded).toContain('"added":[{"at":"2026-11-16 14:02","text":"Revised","edited":true}]');
+    expect(encoded).toContain('"removed":[{"at":"2026-11-16 14:02","text":"First draft"}]');
+    expect(splitLedgerComment(`Comment from 2026-11-16 14:02 edited ${encoded}`)).toEqual({
+      text: 'Comment from 2026-11-16 14:02 edited',
+      ledger,
+    });
   });
 
   it('keeps a change to a field it does not know, so files from other versions still read', () => {

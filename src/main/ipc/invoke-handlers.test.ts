@@ -29,6 +29,7 @@ const THRESHOLDS: AgeThresholds = { nudgeFrom: 3, stallingFrom: 5, staleFrom: 8 
 const EXPECTED: RevertExpectation = { historyLength: 4, at: '2026-11-16 09:30', text: 'Moved from To do to Done' };
 const PROMPTS = startAgentPromptLibrary('timesheet', 'List my work.', new Date(2026, 10, 23, 9, 30));
 const COMMENT: TaskComment = { at: '2026-11-17 09:00', text: 'Client replied' };
+const EDITED_COMMENT: TaskComment = { ...COMMENT, edited: true };
 const DRAFT: AgentPromptDraft = { name: 'Standup', text: 'Summarise yesterday.' };
 const NEW_TASK: NewTaskInput = {
   title: 'A',
@@ -45,6 +46,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     editTask: vi.fn(async () => TASK),
     addComment: vi.fn(async () => TASK),
     changeCommentDate: vi.fn(async () => TASK),
+    editComment: vi.fn(async () => TASK),
     moveTask: vi.fn(async () => TASK),
     archiveTask: vi.fn(async () => TASK),
     archiveAllDone: vi.fn(async () => 2),
@@ -129,6 +131,8 @@ describe('createInvokeHandlers', () => {
     await expect(handlers.getSnapshot()).resolves.toBe(SNAPSHOT);
     await handlers.revertTask('tasks/A.md', 2, EXPECTED);
     await handlers.changeCommentDate('tasks/A.md', COMMENT, '2026-11-16T09:00');
+    await handlers.changeCommentDate('tasks/A.md', EDITED_COMMENT, '2026-11-16T09:00');
+    await handlers.editComment('tasks/A.md', EDITED_COMMENT, 'Client replied on Friday');
     await handlers.setProjectColour('Acme', 'teal');
     await handlers.setProjectColour('Acme', null);
     await expect(handlers.renameProject('Acme', 'Globex')).resolves.toEqual({
@@ -143,6 +147,8 @@ describe('createInvokeHandlers', () => {
     expect(board.moveTask).toHaveBeenCalledWith('tasks/A.md', 'With client', 'tasks/B.md', 'Sent the quote');
     expect(board.revertTask).toHaveBeenCalledWith('tasks/A.md', 2, EXPECTED);
     expect(board.changeCommentDate).toHaveBeenCalledWith('tasks/A.md', COMMENT, '2026-11-16T09:00');
+    expect(board.changeCommentDate).toHaveBeenCalledWith('tasks/A.md', EDITED_COMMENT, '2026-11-16T09:00');
+    expect(board.editComment).toHaveBeenCalledWith('tasks/A.md', EDITED_COMMENT, 'Client replied on Friday');
     expect(board.setProjectColour).toHaveBeenNthCalledWith(1, 'Acme', 'teal');
     expect(board.setProjectColour).toHaveBeenNthCalledWith(2, 'Acme', null);
     expect(board.renameProject).toHaveBeenCalledWith('Acme', 'Globex');
@@ -190,6 +196,14 @@ describe('createInvokeHandlers', () => {
       'changeCommentDate',
       ['tasks/A.md', { ...COMMENT, at: null }, '2026-11-16 09:00'],
     ],
+    [
+      'changeCommentDate with a false edited mark',
+      'changeCommentDate',
+      ['tasks/A.md', { ...COMMENT, edited: false }, '2026-11-16 09:00'],
+    ],
+    ['editComment without text', 'editComment', ['tasks/A.md', COMMENT]],
+    ['editComment with numeric text', 'editComment', ['tasks/A.md', COMMENT, 7]],
+    ['editComment with an extra comment key', 'editComment', ['tasks/A.md', { ...COMMENT, ledger: {} }, 'New']],
     ['deleteTask with an object id', 'deleteTask', [{ id: 'tasks/A.md' }]],
     ['setOpenAtLogin with text', 'setOpenAtLogin', ['yes']],
     ['setProjectColour with a colour outside the palette', 'setProjectColour', ['Acme', 'magenta']],

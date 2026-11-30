@@ -40,7 +40,8 @@ const HISTORY_SEPARATOR = '—';
 const COMMENTS_HEADING = /^##[ \t]+comments[ \t]*$/i;
 const HISTORY_HEADING = /^##[ \t]+history[ \t]*$/i;
 const DESCRIPTION_HEADING = /^##[ \t]+description[ \t]*$/i;
-const COMMENT_HEADING = /^###[ \t]+(.+?)[ \t]*$/;
+const COMMENT_HEADING = /^###[ \t]+(.+?)(?:[ \t]+(\(edited\)))?[ \t]*$/i;
+const EDITED_MARK = '(edited)';
 const HISTORY_LINE = /^-[ \t]+(.*)$/;
 const DATED_HISTORY_TEXT = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2})[ \t]+[—–-][ \t]+(.*)$/;
 const DUE_PREFIX = /^\d{4}-\d{2}-\d{2}(?=$|[T ])/;
@@ -153,25 +154,43 @@ function readDescription(lines: readonly string[]): string {
   return trimBlankLines(withoutHeading.join('\n'));
 }
 
+/** What a comment's `### ` heading says: its date and time, and whether the comment was edited. */
+export interface CommentHeading {
+  at: string;
+  edited: boolean;
+}
+
+/**
+ * Reads a line as a comment heading: `### ` and a date and time in any form `normaliseLogTimestamp` reads,
+ * optionally followed by `(edited)`, ignoring case (ADR 0018). `null` when the line is anything else, which
+ * makes it comment text.
+ */
+export function readCommentHeading(line: string): CommentHeading | null {
+  const match = COMMENT_HEADING.exec(line);
+  const stamp = match?.[1];
+  const at = stamp === undefined ? null : normaliseLogTimestamp(stamp);
+  return at === null ? null : { at, edited: match?.[2] !== undefined };
+}
+
 function readComments(lines: readonly string[]): TaskComment[] {
   const comments: TaskComment[] = [];
-  let currentAt = '';
+  let current: CommentHeading = { at: '', edited: false };
   let currentLines: string[] = [];
 
   const flush = (): void => {
     const text = trimBlankLines(currentLines.join('\n'));
-    if (currentAt !== '' || text !== '') comments.push({ at: currentAt, text });
+    if (current.at === '' && text === '') return;
+    comments.push(current.edited ? { at: current.at, text, edited: true } : { at: current.at, text });
   };
 
   for (const line of lines) {
-    const headingText = COMMENT_HEADING.exec(line)?.[1];
-    const at = headingText === undefined ? null : normaliseLogTimestamp(headingText);
-    if (at === null) {
+    const heading = readCommentHeading(line);
+    if (heading === null) {
       currentLines.push(line);
       continue;
     }
     flush();
-    currentAt = at;
+    current = heading;
     currentLines = [];
   }
   flush();
@@ -276,9 +295,10 @@ function section(heading: string, content: string): string {
   return content === '' ? `## ${heading}\n` : `## ${heading}\n\n${content}\n`;
 }
 
-function commentBlock({ at, text }: TaskComment): string {
+function commentBlock({ at, text, edited }: TaskComment): string {
   if (at === '') return text;
-  return text === '' ? `### ${at}` : `### ${at}\n\n${text}`;
+  const heading = edited === true ? `### ${at} ${EDITED_MARK}` : `### ${at}`;
+  return text === '' ? heading : `${heading}\n\n${text}`;
 }
 
 function historyLine({ at, text, ledger }: HistoryEntry): string {
