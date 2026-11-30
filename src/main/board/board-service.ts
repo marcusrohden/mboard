@@ -11,6 +11,7 @@ import {
   changeProjectQuietly,
   columnTasks,
   createTaskDocument,
+  editComment as reviseComment,
   fileNameForTitle,
   formatLocalDate,
   formatLocalDateTime,
@@ -30,6 +31,7 @@ import {
   revertDocument,
   setOrder,
   type ChangeContext,
+  type ChangeResult,
   type OrderAssignment,
   type ProjectColour,
   type ProjectsFileContent,
@@ -278,10 +280,20 @@ export class FileBoardService implements BoardService {
    * comment (ADR 0015).
    */
   changeCommentDate(id: TaskId, comment: TaskComment, at: string): Promise<Task> {
+    return this.changeLiveTask(id, (document, now) => redateComment(document, comment, at, now));
+  }
+
+  /** Changes the text of a live task's comment and marks it edited, leaving date updated as it was (ADR 0018). */
+  editComment(id: TaskId, comment: TaskComment, text: string): Promise<Task> {
+    return this.changeLiveTask(id, (document, now) => reviseComment(document, comment, text, now));
+  }
+
+  /** Reads a live task, applies `change` and writes the result, unless it changed nothing. */
+  private changeLiveTask(id: TaskId, change: (document: TaskDocument, now: Date) => ChangeResult): Promise<Task> {
     return this.mutate(async (board) => {
       const location = this.locateLiveTask(board, id);
       const current = await board.files.read(location);
-      const result = redateComment(current.document, comment, at, this.now());
+      const result = change(current.document, this.now());
       if (!result.changed) return taskAt(current.document, location);
       const destination = placementOf(location.folder, result.document, location.fileName);
       const saved = await board.files.save(location, current, result.document, destination);

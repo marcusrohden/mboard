@@ -203,6 +203,7 @@ function TaskDrawerPanel({
           today={today}
           onAdd={(text) => commands.addComment(task.id, text)}
           onChangeDate={(comment, at) => commands.changeCommentDate(task.id, comment, at)}
+          onEdit={(comment, text) => commands.editComment(task.id, comment, text)}
         />
         <HistorySection
           task={task}

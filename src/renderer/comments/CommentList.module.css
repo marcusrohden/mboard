@@ -12,9 +12,14 @@
   flex-direction: column;
 }
 
-.time {
+.stamp {
   color: var(--color-text-muted);
   font-size: var(--font-size-small);
+}
+
+.edited {
+  margin-left: var(--space-1);
+  font-style: italic;
 }
 
 .text {

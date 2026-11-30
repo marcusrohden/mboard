@@ -6,6 +6,7 @@ import {
   changeCommentDate,
   changeProjectQuietly,
   createTaskDocument,
+  editComment,
   moveToColumn,
   restoreDocument,
 } from './changes';
@@ -172,6 +173,16 @@ describe('revertDocument', () => {
       { at: '2026-11-16 09:03', text: 'Second' },
     ]);
     expect(revert(redated, 1).comments).toEqual([{ at: '2026-11-16 09:02', text: 'First' }]);
+  });
+
+  it("puts a comment's old text back, edited mark included, when it reverts past an edit", () => {
+    const document = commented(created(), 'Frist');
+    const once = editComment(document, { at: '2026-11-16 09:02', text: 'Frist' }, 'First', nextMoment()).document;
+    const twice = editComment(once, { at: '2026-11-16 09:02', text: 'First' }, 'First!', nextMoment()).document;
+    expect(twice.comments).toEqual([{ at: '2026-11-16 09:02', text: 'First!', edited: true }]);
+
+    expect(revert(twice, 2).comments).toEqual([{ at: '2026-11-16 09:02', text: 'First', edited: true }]);
+    expect(revert(twice, 1).comments).toEqual([{ at: '2026-11-16 09:02', text: 'Frist' }]);
   });
 
   it('skips a comment that was already deleted outside the app', () => {

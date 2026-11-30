@@ -416,6 +416,38 @@ describe('changing a comment date', () => {
   });
 });
 
+describe('editing a comment', () => {
+  const id = 'tasks/Acme website/Fix login bug.md';
+
+  it('writes the new text under a heading marked (edited) and leaves date updated as it was', async () => {
+    await openBoard();
+    await service.createTask(NEW_TASK);
+    clock.advanceMinutes(30);
+    const before = await service.addComment(id, 'Asked for the credentails.');
+    clock.advanceMinutes(60);
+
+    const task = await service.editComment(id, before.comments[0] as TaskComment, 'Asked for the credentials.');
+
+    expect(task.comments).toEqual([{ at: '2026-11-16 10:00', text: 'Asked for the credentials.', edited: true }]);
+    expect(task.updated).toBe(before.updated);
+    expect(task.history.at(-1)?.text).toBe('Comment from 2026-11-16 10:00 edited');
+    expect(await read(id)).toContain('### 2026-11-16 10:00 (edited)\n\nAsked for the credentials.\n');
+    expect(service.snapshot().tasks.find((candidate) => candidate.id === id)?.comments[0]?.edited).toBe(true);
+  });
+
+  it('refuses a comment that changed since it was shown and writes nothing', async () => {
+    await openBoard();
+    await service.createTask(NEW_TASK);
+    await service.addComment(id, 'Original');
+    const file = await read(id);
+
+    await expect(service.editComment(id, { at: '2026-11-16 09:30', text: 'Stale' }, 'New')).rejects.toThrow(
+      'That comment changed since you opened the task.',
+    );
+    expect(await read(id)).toBe(file);
+  });
+});
+
 describe('moving and reordering', () => {
   beforeEach(async () => {
     await seedTask('tasks/A.md', { title: 'A', status: 'To do', order: 1 });
@@ -603,6 +635,9 @@ describe('archiving and restoring', () => {
     await expect(
       service.changeCommentDate('archive/Shipped.md', { at: '', text: 'Hello' }, '2026-11-16 09:00'),
     ).rejects.toThrow(BoardMessage.archivedReadOnly);
+    await expect(service.editComment('archive/Shipped.md', { at: '', text: 'Hello' }, 'Hi')).rejects.toThrow(
+      BoardMessage.archivedReadOnly,
+    );
     await expect(service.moveTask('archive/Shipped.md', 'To do', null)).rejects.toThrow(BoardMessage.archivedReadOnly);
     await expect(service.archiveTask('archive/Shipped.md')).rejects.toThrow(BoardMessage.alreadyArchived);
     await expect(service.restoreTask('tasks/Working.md')).rejects.toThrow(BoardMessage.notArchived);

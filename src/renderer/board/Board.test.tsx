@@ -472,7 +472,7 @@ describe('Adding a comment from a card', () => {
         buildTask({
           title: 'Report',
           comments: [
-            { at: '2026-11-12 10:00', text: 'Asked for the figures' },
+            { at: '2026-11-12 10:00', text: 'Asked for the figures', edited: true },
             { at: '2026-11-14 09:30', text: 'Figures arrived' },
             { at: '2026-11-10 08:00', text: 'Started the draft' },
           ],
@@ -491,6 +491,7 @@ describe('Adding a comment from a card', () => {
         .map((item) => item.querySelector('p')?.textContent),
     ).toEqual(['Figures arrived', 'Asked for the figures', 'Started the draft']);
     expect(within(previous).getByText('14 Nov 2026, 09:30')).toBeTruthy();
+    expect(within(previous).getAllByText('(edited)')).toHaveLength(1);
     expect(document.activeElement).toBe(within(dialog).getByLabelText('Comment'));
 
     await user.keyboard('Sent to the client{Enter}');

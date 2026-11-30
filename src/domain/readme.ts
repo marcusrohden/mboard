@@ -91,7 +91,7 @@ Asked the client for the staging credentials.
 | Heading | Content |
 | --- | --- |
 | \`## Description\` | Free markdown. Other headings inside it are fine, except the two below |
-| \`## Comments\` | One \`### YYYY-MM-DD HH:mm\` heading per comment, then the comment text. Oldest first |
+| \`## Comments\` | One \`### YYYY-MM-DD HH:mm\` heading per comment, then the comment text. Oldest first. mboard adds \` (edited)\` after the date when a comment's text was edited in the app |
 | \`## History\` | One line per change, \`- YYYY-MM-DD HH:mm — <what changed>\`, oldest first, usually followed by a hidden \`<!-- mboard-ledger {…} -->\` comment |
 
 ## Project notes and colours

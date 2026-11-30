@@ -383,6 +383,33 @@ describe('body sections', () => {
     ]);
   });
 
+  it('reads (edited) after a comment heading as the edited mark, ignoring case, and writes it back', () => {
+    const file =
+      '---\ntitle: T\n---\n\n## Comments\n\n### 2026-11-16 10:00 (edited)\n\nRevised\n\n### 2026-11-16 11:00 (Edited)\n\nAlso\n\n### 2026-11-16 12:00\n\nPlain\n';
+    const document = parseOk(file);
+    expect(document.comments).toEqual([
+      { at: '2026-11-16 10:00', text: 'Revised', edited: true },
+      { at: '2026-11-16 11:00', text: 'Also', edited: true },
+      { at: '2026-11-16 12:00', text: 'Plain' },
+    ]);
+    expect(serialiseTaskFile(document)).toContain(
+      '### 2026-11-16 10:00 (edited)\n\nRevised\n\n### 2026-11-16 11:00 (edited)\n\nAlso\n\n### 2026-11-16 12:00\n\nPlain\n',
+    );
+  });
+
+  it.each(['### Follow-ups (edited)', '### 2026-11-16 10:00 (edited) later', '### 2026-11-16 10:00 edited'])(
+    'keeps %j as comment text',
+    (heading) => {
+      const document = parseOk(`---\ntitle: T\n---\n\n## Comments\n\n### 2026-11-16 09:00\n\nFirst\n\n${heading}\n`);
+      expect(document.comments).toEqual([{ at: '2026-11-16 09:00', text: `First\n\n${heading}` }]);
+    },
+  );
+
+  it('writes an undated comment without a mark, since it has no heading', () => {
+    const written = serialiseTaskFile(parseOk('---\ntitle: T\n---\n\n## Comments\n\nLoose note\n'));
+    expect(written).toContain('## Comments\n\nLoose note\n');
+  });
+
   it('keeps text before the first comment heading as an undated comment', () => {
     const document = parseOk('---\ntitle: T\n---\n\n## Comments\n\nLoose note\n\n### 2026-11-16 10:00\n\nDated\n');
     expect(document.comments).toEqual([

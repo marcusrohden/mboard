@@ -143,6 +143,11 @@ export interface MboardInvokeApi {
    */
   changeCommentDate(id: TaskId, comment: TaskComment, at: string): Promise<Task>;
   /**
+   * Gives `comment`, as the person saw it, the text `text`, trimmed and not empty, and marks it edited unless it
+   * is undated. It keeps its date, and date updated stays as it was (ADR 0018).
+   */
+  editComment(id: TaskId, comment: TaskComment, text: string): Promise<Task>;
+  /**
    * Puts a task in `status` above `beforeId`, or at the end with `null`. A `comment` that isn't empty is
    * added by the same update as the move.
    */
@@ -270,6 +275,7 @@ export const IPC = {
     editTask: 'board:editTask',
     addComment: 'board:addComment',
     changeCommentDate: 'board:changeCommentDate',
+    editComment: 'board:editComment',
     moveTask: 'board:moveTask',
     archiveTask: 'board:archiveTask',
     archiveAllDone: 'board:archiveAllDone',

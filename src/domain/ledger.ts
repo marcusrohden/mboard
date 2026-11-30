@@ -1,3 +1,4 @@
+import { copyComment } from './comments';
 import type {
   HistoryLedger,
   LedgerChange,
@@ -111,10 +112,6 @@ function commentsChange(delta: CommentsDelta | null): LedgerCommentsChange[] {
   ];
 }
 
-function copyComment({ at, text }: TaskComment): TaskComment {
-  return { at, text };
-}
-
 /** The ledger for an update that turned `before` into `after` at `now`, plus any comments it added or removed. */
 export function buildLedger(
   before: TaskDocument,
@@ -183,12 +180,18 @@ function readStoredValue(value: unknown): string | null | undefined {
   return value === null || typeof value === 'string' ? value : undefined;
 }
 
+function hasCommentKeys(value: PlainObject): boolean {
+  return (
+    hasExactKeys(value, ['at', 'text']) || (hasExactKeys(value, ['at', 'text', 'edited']) && value['edited'] === true)
+  );
+}
+
 function readComment(value: unknown): TaskComment | null {
-  if (!isPlainObject(value) || !hasExactKeys(value, ['at', 'text'])) return null;
+  if (!isPlainObject(value) || !hasCommentKeys(value)) return null;
   const { at, text } = value;
   if (typeof at !== 'string' || typeof text !== 'string') return null;
   if (at !== '' && normaliseLogTimestamp(at) !== at) return null;
-  return { at, text };
+  return value['edited'] === true ? { at, text, edited: true } : { at, text };
 }
 
 function readComments(value: unknown): TaskComment[] | null {

@@ -1,10 +1,10 @@
 import type { LocalDate, NewTaskInput, Status, TaskComment, TaskDocument, TaskEdit } from './model';
-import { isSameComment, latestCommentPosition, withCommentInDateOrder } from './comments';
+import { editedComment, isSameComment, latestCommentPosition, withCommentInDateOrder } from './comments';
 import { buildLedger, initialLedger, type CommentsDelta } from './ledger';
 import { COLUMNS, isStatus } from './model';
 import { projectSpellingAfterUpdate } from './projectLink';
 import { canonicalProject } from './projects';
-import { trimBlankLines } from './taskFile';
+import { readCommentHeading, trimBlankLines } from './taskFile';
 import { formatLocalDateTime, formatLogTimestamp, normaliseLogTimestamp, parseLocalDate, parseTimestamp } from './time';
 
 /** The result of a change. When `changed` is false, `document` is the document that was passed in. */
@@ -26,7 +26,6 @@ export interface CreateContext extends ChangeContext {
 
 const NO_VALUE_LABEL = '(none)';
 const STRUCTURAL_HEADING = /^##[ \t]+(comments|history)[ \t]*$/i;
-const COMMENT_DATE_HEADING = /^###[ \t]+(.+?)[ \t]*$/;
 
 function unchanged(document: TaskDocument): ChangeResult {
   return { changed: false, document };
@@ -78,17 +77,12 @@ function validateStatus(status: Status): Status {
 }
 
 function assertSafeBodyText(text: string, subject: string): void {
-  const clashes = text.split('\n').some((line) => STRUCTURAL_HEADING.test(line) || isDatedCommentHeading(line));
+  const clashes = text.split('\n').some((line) => STRUCTURAL_HEADING.test(line) || readCommentHeading(line) !== null);
   if (clashes) {
     throw new Error(
       `The ${subject} can't contain a line that is just "## Comments", "## History" or a dated "### " heading, because the file would read back differently.`,
     );
   }
-}
-
-function isDatedCommentHeading(line: string): boolean {
-  const headingText = COMMENT_DATE_HEADING.exec(line)?.[1];
-  return headingText !== undefined && normaliseLogTimestamp(headingText) !== null;
 }
 
 function describeProject(project: string | null): string {
@@ -213,11 +207,15 @@ function normaliseCommentText(text: string): string {
   return text.replace(/\r\n?/g, '\n').trim();
 }
 
-function newComment(text: string, now: Date): TaskComment {
+function validCommentText(text: string): string {
   const trimmed = normaliseCommentText(text);
   if (trimmed === '') throw new Error("A comment can't be empty.");
   assertSafeBodyText(trimmed, 'comment');
-  return { at: formatLogTimestamp(now), text: trimmed };
+  return trimmed;
+}
+
+function newComment(text: string, now: Date): TaskComment {
+  return { at: formatLogTimestamp(now), text: validCommentText(text) };
 }
 
 function commentAdded(document: TaskDocument, comment: TaskComment): Partial<TaskDocument> {
@@ -241,9 +239,22 @@ export function addComment(document: TaskDocument, text: string, now: Date): Tas
   return recordComment(document, newComment(text, now), now);
 }
 
+const COMMENT_CHANGED_MESSAGE = 'That comment changed since you opened the task. Check it and try again.';
+
+/**
+ * Where `comment`, as the person saw it, is in the document: the last one with the same time and text.
+ *
+ * @throws Error with a user-presentable message when the document no longer has it.
+ */
+function positionOfComment(document: TaskDocument, comment: TaskComment): number {
+  const position = document.comments.findLastIndex((candidate) => isSameComment(candidate, comment));
+  if (position === -1) throw new Error(COMMENT_CHANGED_MESSAGE);
+  return position;
+}
+
 /** Why a comment's date can't be changed, as main tells the person. */
 export const COMMENT_DATE_MESSAGES = {
-  missing: 'That comment changed since you opened the task. Check it and try again.',
+  missing: COMMENT_CHANGED_MESSAGE,
   invalid: "A comment's date must be a real date and time.",
   future: "A comment can't be dated in the future.",
   beforeCreated: "A comment can't be dated before the task was created.",
@@ -277,17 +288,44 @@ function describeCommentStamp(at: string): string {
  *   between the task's creation and `now`.
  */
 export function changeCommentDate(document: TaskDocument, comment: TaskComment, at: string, now: Date): ChangeResult {
-  const position = document.comments.findLastIndex((candidate) => isSameComment(candidate, comment));
-  const target = document.comments[position];
-  if (target === undefined) throw new Error(COMMENT_DATE_MESSAGES.missing);
+  const position = positionOfComment(document, comment);
+  const target = document.comments[position] as TaskComment;
   const moment = commentMoment(document, at, now);
-  const redated: TaskComment = { at: formatLogTimestamp(moment), text: target.text };
+  const redated: TaskComment = { ...target, at: formatLogTimestamp(moment) };
   if (redated.at === target.at) return unchanged(document);
   const comments = withCommentInDateOrder(document.comments.toSpliced(position, 1), redated);
   const text = `Comment date changed from ${describeCommentStamp(target.at)} to ${redated.at}`;
   const recorded = withHistoryEntry(document, { comments }, text, now, { added: [redated], removed: [target] });
   const wasLatest = latestCommentPosition(document.comments) === position;
   return { changed: true, document: wasLatest ? { ...recorded, updated: formatLocalDateTime(moment) } : recorded };
+}
+
+function describeEditedComment(at: string): string {
+  return at === '' ? 'Undated comment edited' : `Comment from ${at} edited`;
+}
+
+/**
+ * Replaces the text of `comment` with `text`, trimmed, and records `Comment from <date> edited`, or
+ * `Undated comment edited` (ADR 0018). The comment keeps its date and its place in the file, and is marked
+ * edited unless it is undated. Its ledger records it as removed with its old text and added with its new one, so
+ * a revert puts the old text back. Like a comment date change, it isn't an update: date updated stays as it was,
+ * so the task's age doesn't change. Text that is the same once trimmed changes nothing.
+ *
+ * `comment` is the comment as the person saw it: the last one with the same time and text is changed.
+ *
+ * @throws Error with a user-presentable message when that comment is gone, or the new text is empty or would
+ *   read back as more than one comment.
+ */
+export function editComment(document: TaskDocument, comment: TaskComment, text: string, now: Date): ChangeResult {
+  const position = positionOfComment(document, comment);
+  const target = document.comments[position] as TaskComment;
+  const revisedText = validCommentText(text);
+  if (revisedText === target.text) return unchanged(document);
+  const revised = editedComment(target.at, revisedText);
+  const comments = document.comments.toSpliced(position, 1, revised);
+  const historyText = describeEditedComment(target.at);
+  const delta = { added: [revised], removed: [target] };
+  return { changed: true, document: withHistoryEntry(document, { comments }, historyText, now, delta) };
 }
 
 /**

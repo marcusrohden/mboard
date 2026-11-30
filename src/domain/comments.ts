@@ -28,13 +28,26 @@ export function latestCommentPosition(comments: readonly TaskComment[]): number 
   return positionsNewestFirst(comments)[0] ?? -1;
 }
 
-/** Whether two comments have the same time and text. */
+/** Whether two comments have the same time and text. Whether either was edited doesn't matter. */
 export function isSameComment(a: TaskComment, b: TaskComment): boolean {
   return a.at === b.at && a.text === b.text;
+}
+
+/**
+ * A comment with this time and text, marked edited (ADR 0018). An undated comment has no heading to carry the
+ * mark, so it is never marked.
+ */
+export function editedComment(at: string, text: string): TaskComment {
+  return at === '' ? { at, text } : { at, text, edited: true };
+}
+
+/** A copy of `comment` with only the keys a comment has, keeping `edited` only when it is set. */
+export function copyComment({ at, text, edited }: TaskComment): TaskComment {
+  return edited === true ? { at, text, edited } : { at, text };
 }
 
 /** A copy of `comments` with `added` placed after the last comment dated no later than it. */
 export function withCommentInDateOrder(comments: readonly TaskComment[], added: TaskComment): TaskComment[] {
   const position = comments.findLastIndex((comment) => comment.at <= added.at) + 1;
-  return comments.toSpliced(position, 0, { ...added });
+  return comments.toSpliced(position, 0, copyComment(added));
 }
