@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.14.0](https://github.com/marcusrohden/mboard/compare/v0.13.0...v0.14.0) (2026-11-30)
+
+### Features
+
+* move the delete bin to a card's bottom right ([#41](https://github.com/marcusrohden/mboard/pull/41)) ([92495c3](https://github.com/marcusrohden/mboard/commit/92495c3ddd9a76a61370aedc8c4c4b679e316f69))
+
 ## [0.13.0](https://github.com/marcusrohden/mboard/compare/v0.12.0...v0.13.0) (2026-11-25)
 
 ### Features
