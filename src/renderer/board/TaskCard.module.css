@@ -85,7 +85,7 @@
 
 .bottom > .iconButton {
   flex: none;
-  margin: 0 0 -3px -6px;
+  margin: 0 -6px -3px 0;
 }
 
 .dates {

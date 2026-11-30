@@ -90,7 +90,7 @@ const PREVIEW_ACTIONS: TaskCardActions = {
  * own. A due date that is today or overdue gets a coloured chip, and the updated date the age chip, whose
  * staleness tier also colours the left edge. The top right corner always shows two icon buttons: a speech bubble
  * with the comment count, which adds a comment, and a tick that completes the task (moving it to Done after the
- * move comment), or, in Done, an archive box. The bottom left corner, before the dates, always shows a bin that
+ * move comment), or, in Done, an archive box. The bottom right corner, after the dates, always shows a bin that
  * deletes the task once confirmed. The whole card is the drag handle; while it is dragged it stays in its list as
  * an empty slot showing where it will land. Clicking it, or pressing Enter on it, opens the detail drawer, and
  * the task shortcuts act on it while it has focus.
@@ -204,15 +204,6 @@ function TaskCardContent({ task, today, onArchive, onComplete, onComment, onDele
         </p>
       )}
       <div className={styles.bottom}>
-        <CardIconButton
-          label="Delete"
-          tooltip="Delete"
-          shortcut="deleteTask"
-          action="delete"
-          onPress={() => onDelete(task.id)}
-        >
-          <TrashIcon />
-        </CardIconButton>
         <div className={styles.dates}>
           {task.due !== null && (
             <div className={styles.dateLine}>
@@ -232,6 +223,15 @@ function TaskCardContent({ task, today, onArchive, onComplete, onComment, onDele
             <AgeChip task={task} today={today} />
           </div>
         </div>
+        <CardIconButton
+          label="Delete"
+          tooltip="Delete"
+          shortcut="deleteTask"
+          action="delete"
+          onPress={() => onDelete(task.id)}
+        >
+          <TrashIcon />
+        </CardIconButton>
       </div>
     </>
   );
