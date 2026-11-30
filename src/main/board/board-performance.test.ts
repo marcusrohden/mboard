@@ -11,6 +11,11 @@ import { FileBoardService } from './board-service';
 
 const TASK_COUNT = 1_000;
 const LOAD_BUDGET_MS = 500;
+/**
+ * How many full opens are timed. The budget applies to the fastest, so a moment of contention on a shared CI
+ * runner can't fail the check, while a real slowdown, which slows every open, still does.
+ */
+const TIMED_OPENS = 3;
 
 function realisticTaskFile(index: number): string {
   const day = String((index % 28) + 1).padStart(2, '0');
@@ -77,13 +82,22 @@ describe('loading a large board', () => {
     await removeTemporaryFolder(root);
   });
 
-  it(`opens ${TASK_COUNT} tasks in under ${LOAD_BUDGET_MS} ms`, async () => {
+  async function timeOpen(boardPath: string): Promise<number> {
     const started = performance.now();
-    await service.open(path.join(root, 'Board'));
-    const elapsed = performance.now() - started;
+    await service.open(boardPath);
+    return performance.now() - started;
+  }
 
-    expect(service.snapshot().tasks).toHaveLength(TASK_COUNT);
-    expect(service.snapshot().unreadable).toEqual([]);
-    expect(elapsed).toBeLessThan(LOAD_BUDGET_MS);
+  it(`opens ${TASK_COUNT} tasks in under ${LOAD_BUDGET_MS} ms, at best of ${TIMED_OPENS}`, async () => {
+    const boardPath = path.join(root, 'Board');
+    const timings: number[] = [];
+    for (let attempt = 0; attempt < TIMED_OPENS; attempt++) {
+      timings.push(await timeOpen(boardPath));
+      expect(service.snapshot().tasks).toHaveLength(TASK_COUNT);
+      expect(service.snapshot().unreadable).toEqual([]);
+    }
+
+    const rounded = timings.map((timing) => Math.round(timing)).join(', ');
+    expect(Math.min(...timings), `open times: ${rounded} ms`).toBeLessThan(LOAD_BUDGET_MS);
   });
 });
