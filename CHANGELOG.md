@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.14.1](https://github.com/marcusrohden/mboard/compare/v0.14.0...v0.14.1) (2026-11-30)
+
+### Bug Fixes
+
+* keep macOS permissions across updates ([#42](https://github.com/marcusrohden/mboard/pull/42)) ([460a25b](https://github.com/marcusrohden/mboard/commit/460a25bb3e2f73cd4047bc55356cdb538f32caa2))
+
 ## [0.14.0](https://github.com/marcusrohden/mboard/compare/v0.13.0...v0.14.0) (2026-11-30)
 
 ### Features
