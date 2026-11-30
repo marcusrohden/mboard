@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.15.0](https://github.com/marcusrohden/mboard/compare/v0.14.1...v0.15.0) (2026-11-30)
+
+### Features
+
+* give mboard its own app and menu bar icons ([#43](https://github.com/marcusrohden/mboard/pull/43)) ([01e8d6c](https://github.com/marcusrohden/mboard/commit/01e8d6c10f22fdd7095a717b6655ff130992ca6e))
+
 ## [0.14.1](https://github.com/marcusrohden/mboard/compare/v0.14.0...v0.14.1) (2026-11-30)
 
 ### Bug Fixes
