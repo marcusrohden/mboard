@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.16.0](https://github.com/marcusrohden/mboard/compare/v0.15.0...v0.16.0) (2026-11-30)
+
+### Features
+
+* let a comment's text be edited, showing (edited) beside its date ([#46](https://github.com/marcusrohden/mboard/pull/46)) ([b41bee9](https://github.com/marcusrohden/mboard/commit/b41bee9cd8a0ef976586324fad8364d12cd771cc))
+
 ## [0.15.0](https://github.com/marcusrohden/mboard/compare/v0.14.1...v0.15.0) (2026-11-30)
 
 ### Features
