@@ -63,11 +63,14 @@ mboard keeps running in the menu bar when you close its window, so reminders sti
 
 mboard checks for a new version every 6 hours and shows a notice when one is out. Click **Install and restart**, or use **Check for updates** in Settings at any time.
 
+Every release is signed with the same certificate, so a new version keeps what you've allowed mboard to do, such as reaching your board folder. Updating from 0.14.0 or earlier asks for that once more. After that, versions don't ask again, and mboard no longer asks for your login password.
+
 ## Uninstalling
 
 1. Turn off **Open at login** in Settings, then quit mboard.
 2. Move `/Applications/mboard.app` to the Bin.
 3. To remove its settings too, delete `~/Library/Application Support/mboard`.
+4. Versions up to 0.14.0 left an item called **mboard Safe Storage** in your login keychain. Newer versions don't use it, so you can delete it in Keychain Access.
 
 Your board folder and its task files are never touched.
 

@@ -23,7 +23,7 @@ pnpm install --frozen-lockfile --store-dir "$TMPDIR/pnpm-store" --package-import
 pnpm run typecheck      # tsc -b over main, preload, renderer, domain, shared and tests
 pnpm test               # vitest, unit and integration
 pnpm start              # dev: Forge with the Vite dev server
-pnpm run package        # out/mboard-darwin-arm64/mboard.app, ad-hoc signed
+pnpm run package        # out/mboard-darwin-arm64/mboard.app, ad-hoc signed unless MBOARD_SIGNING_IDENTITY is set
 pnpm run make           # out/make/zip/darwin/arm64/mboard-darwin-arm64-<version>.zip, the release asset
 pnpm exec playwright test   # e2e against the built output (.vite/build), run package first
 pnpm run test:e2e       # package, then e2e
@@ -38,7 +38,7 @@ export electron_config_cache="$TMPDIR/electron-cache"
 ## Running inside the Claude Code sandbox
 
 - **Install:** `pnpm install` must run with the sandbox disabled, because the seatbelt refuses writes to `.vscode/` folders inside `node_modules`. With `--package-import-method copy` it reuses the store and takes seconds.
-- **Packaging:** `pnpm run package` runs sandboxed once `electron_config_cache` points into `$TMPDIR`.
+- **Packaging:** `pnpm run package` runs sandboxed once `electron_config_cache` points into `$TMPDIR`. A build signed with `MBOARD_SIGNING_IDENTITY` needs the sandbox disabled: the keychain is out of reach, and `codesign --verify` reports a self-signed signature as `CSSMERR_TP_NOT_TRUSTED` without the trust service.
 - **e2e:** Playwright e2e (`pnpm exec playwright test`) must run with the sandbox disabled, because Electron can't start inside the seatbelt.
 - **Dev server:** `pnpm start` binds a local port, which the sandbox may refuse. e2e never depends on it.
 - **No `open`:** never use `open` to launch the app, and never point tests at the real Obsidian vault.
@@ -73,7 +73,7 @@ Every feature or fix merged into `main` is released by itself: one pull request,
    - `fix` releases a patch version and `feat` a minor one. A breaking change (`feat!:`, or a `BREAKING CHANGE:` footer) releases a major version, or a minor one before 1.0.
    - Anything else, such as `chore`, `docs`, `ci` or `refactor`, releases nothing. It goes out with the next feature or fix.
 3. `release.yml` runs `scripts/release/release.mts plan`, which counts every commit since the last `vX.Y.Z` tag and writes the release notes.
-4. On `macos-latest` it installs, runs typecheck, oxlint, the oxfmt check and the tests, sets the version in `package.json`, runs `pnpm run make`, and checks the app was built as that version.
+4. On `macos-latest` it installs, runs typecheck, oxlint, the oxfmt check and the tests, and sets the version in `package.json`. It loads the release signing certificate into a keychain of its own (`scripts/release/load-signing-certificate.sh`), runs `pnpm run make`, and checks the app was built as that version and signed with that certificate (ADR 0017).
 5. It publishes the GitHub release, tagging the merged commit `vX.Y.Z`, with `mboard-darwin-arm64-X.Y.Z.zip` attached.
 6. Last, it commits the version and the new `CHANGELOG.md` entry to `main` as `chore(release): X.Y.Z`. Pushes made with the workflow's own token don't start workflows, so this doesn't release again.
 7. Copies of mboard find the new version within 6 hours, or straight away with **Check for updates** in Settings. Until the zip is attached, the release doesn't count.
@@ -91,14 +91,21 @@ Merges are released one at a time, in order. A merge made while an earlier one i
 - Make the repository public, so the app can read releases without a token.
 - Leave `main` without branch protection that blocks pushes, or let GitHub Actions bypass it, so the release workflow can commit the version back.
 - **Settings › General › Pull Requests:** allow only **squash merging**, and set the default commit message to **Pull request title**.
+- **The release signing certificate:** run `scripts/release/create-signing-certificate.sh` once, on a Mac signed in to `gh` with access to the repository. It creates "mboard release signing", keeps it in the login keychain, and sets the `MBOARD_SIGNING_CERTIFICATE` and `MBOARD_SIGNING_CERTIFICATE_PASSWORD` Actions secrets. A release fails until they're set. GitHub secrets can't be read back, so export the certificate from Keychain Access (File › Export Items…, as .p12) to keep a copy off the Mac. Replacing it gives mboard a new identity, and every Mac asks for its permissions once more (ADR 0017).
 
 ### Installing
 
-- **First install:** download the zip from the latest release, unzip it, move `mboard.app` to `/Applications`, then run `xattr -dr com.apple.quarantine /Applications/mboard.app` once before opening it. The build is ad-hoc signed (re-signed after packaging, so `codesign --verify --deep --strict` passes) but not notarised, so macOS refuses a quarantined copy as from an unidentified developer until the quarantine flag is removed, or until you allow it under System Settings › Privacy & Security › Open Anyway.
-- **Later versions:** **Install and restart** in the new version notice or in Settings downloads, checks and installs the release, then reopens mboard. mboard needs to be able to write to the folder it's in, and mustn't be running from a translocated copy (one opened straight from Downloads while quarantined).
+- **First install:** download the zip from the latest release, unzip it, move `mboard.app` to `/Applications`, then run `xattr -dr com.apple.quarantine /Applications/mboard.app` once before opening it. A release is signed with the self-signed release certificate (re-signed after packaging, so `codesign --verify --deep --strict` passes) but not notarised, so macOS refuses a quarantined copy as from an unidentified developer until the quarantine flag is removed, or until you allow it under System Settings › Privacy & Security › Open Anyway.
+- **Later versions:** **Install and restart** in the new version notice or in Settings downloads, checks and installs the release, then reopens mboard. mboard needs to be able to write to the folder it's in, and mustn't be running from a translocated copy (one opened straight from Downloads while quarantined). Every release has the same signing identity, so macOS keeps what was allowed, such as access to the board folder, from one version to the next. Updating from an ad-hoc version, 0.14.0 or earlier, asks once more (ADR 0017).
 
 ## Daily use from source
 
 1. Run `pnpm run package`.
 2. Copy `out/mboard-darwin-arm64/mboard.app` to `/Applications` and launch it from Finder.
 3. The build is ad-hoc signed and not notarised. A local build isn't quarantined. If a copy ever is, run `xattr -dr com.apple.quarantine /Applications/mboard.app`.
+
+An ad-hoc build is a new app to macOS every time, so it asks for access to the board folder again after each rebuild. On the Mac that holds the release certificate, sign it with that instead, outside the Claude Code sandbox, and it keeps its permissions like a release. macOS may ask once to let `codesign` use the key.
+
+```bash
+MBOARD_SIGNING_IDENTITY="mboard release signing" pnpm run package
+```
