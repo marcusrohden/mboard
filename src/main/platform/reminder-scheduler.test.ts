@@ -6,7 +6,7 @@ import { makeTask } from '../../domain/testHelpers';
 import type { Task } from '../../shared/contract';
 import { createFileFiredKeysStore, REMINDERS_FILE_NAME } from './fired-keys-store';
 import { createReminderScheduler, type ReminderDelivery } from './reminder-scheduler';
-import { FakeBoard, FakeClock, FakeNotifier } from './testing/fakes';
+import { FAKE_BOARD_PATH, FakeBoard, FakeClock, FakeNotifier, MemoryFiredKeysStore } from './testing/fakes';
 
 const KEY_A = '2026-11-01T09:00:00|2026-11-16';
 
@@ -37,8 +37,12 @@ describe('reminder scheduler with reminders.json', () => {
     return { scheduler, deliveries };
   }
 
-  async function readFiredKeysFile(): Promise<{ firedKeys: string[] }> {
+  async function readFiredKeysFile(): Promise<{ boards: Record<string, string[]> }> {
     return JSON.parse(await readFile(path.join(userData, REMINDERS_FILE_NAME), 'utf8'));
+  }
+
+  async function savedKeys(boardPath = FAKE_BOARD_PATH): Promise<string[] | undefined> {
+    return (await readFiredKeysFile()).boards[boardPath];
   }
 
   it('writes fired keys to reminders.json after a delivery', async () => {
@@ -49,7 +53,7 @@ describe('reminder scheduler with reminders.json', () => {
 
     await scheduler.tick();
 
-    expect(await readFiredKeysFile()).toEqual({ firedKeys: [KEY_A] });
+    expect(await readFiredKeysFile()).toEqual({ boards: { [FAKE_BOARD_PATH]: [KEY_A] } });
   });
 
   it('keeps fired keys across a restart, so nothing fires twice', async () => {
@@ -82,7 +86,7 @@ describe('reminder scheduler with reminders.json', () => {
         bannerItems: [{ taskId: 'tasks/A.md', title: 'tasks/A.md', due: '2026-11-16', overdue: false }],
       },
     ]);
-    expect((await readFiredKeysFile()).firedKeys).toEqual([KEY_A]);
+    expect(await savedKeys()).toEqual([KEY_A]);
   });
 
   it('prunes keys of tasks that no longer exist, and keeps keys of Done and archived tasks', async () => {
@@ -93,7 +97,7 @@ describe('reminder scheduler with reminders.json', () => {
     const goneKey = '2026-11-04T09:00:00|2026-11-14';
     await writeFile(
       path.join(userData, REMINDERS_FILE_NAME),
-      JSON.stringify({ firedKeys: [doneKey, archivedKey, goneKey, KEY_A] }),
+      JSON.stringify({ boards: { [FAKE_BOARD_PATH]: [doneKey, archivedKey, goneKey, KEY_A] } }),
     );
     board.tasks = [
       task('tasks/A.md'),
@@ -104,7 +108,7 @@ describe('reminder scheduler with reminders.json', () => {
 
     await scheduler.tick();
 
-    expect((await readFiredKeysFile()).firedKeys).toEqual([archivedKey, doneKey, KEY_A].sort());
+    expect(await savedKeys()).toEqual([archivedKey, doneKey, KEY_A].sort());
   });
 
   it('writes atomically, leaving no temporary file behind', async () => {
@@ -125,14 +129,17 @@ describe('reminder scheduler with reminders.json', () => {
     await buildScheduler(clock, board, notifier).scheduler.tick();
 
     expect(notifier.requests).toHaveLength(1);
-    expect((await readFiredKeysFile()).firedKeys).toEqual([KEY_A]);
+    expect(await savedKeys()).toEqual([KEY_A]);
   });
 
   it('ignores non-string entries in reminders.json', async () => {
     const clock = new FakeClock('2026-11-16T09:00:00');
     const board = new FakeBoard();
     board.tasks = [task('tasks/A.md')];
-    await writeFile(path.join(userData, REMINDERS_FILE_NAME), JSON.stringify({ firedKeys: [1, null, KEY_A] }));
+    await writeFile(
+      path.join(userData, REMINDERS_FILE_NAME),
+      JSON.stringify({ boards: { [FAKE_BOARD_PATH]: [1, null, KEY_A] } }),
+    );
     const notifier = new FakeNotifier();
 
     await buildScheduler(clock, board, notifier).scheduler.tick();
@@ -158,5 +165,74 @@ describe('reminder scheduler with reminders.json', () => {
     await Promise.all([scheduler.tick(), scheduler.tick(), scheduler.tick()]);
 
     expect(notifier.requests).toHaveLength(1);
+  });
+  it('gives the keys an earlier mboard kept to the first board it opens, so nothing fires twice', async () => {
+    const clock = new FakeClock('2026-11-16T09:00:00');
+    const board = new FakeBoard();
+    board.tasks = [task('tasks/A.md')];
+    await writeFile(path.join(userData, REMINDERS_FILE_NAME), JSON.stringify({ firedKeys: [KEY_A] }));
+    const notifier = new FakeNotifier();
+
+    await buildScheduler(clock, board, notifier).scheduler.tick();
+
+    expect(notifier.requests).toHaveLength(0);
+    expect(await readFiredKeysFile()).toEqual({ boards: { [FAKE_BOARD_PATH]: [KEY_A] } });
+  });
+
+  it("keeps each board's keys through a switch of profile and back, so nothing fires twice", async () => {
+    const clock = new FakeClock('2026-11-16T09:00:00');
+    const board = new FakeBoard();
+    const workTask = task('tasks/A.md');
+    const homeTask = task('tasks/A.md', { created: '2026-11-05T09:00:00' });
+    board.tasks = [workTask];
+    const notifier = new FakeNotifier();
+    const { scheduler } = buildScheduler(clock, board, notifier);
+
+    await scheduler.tick();
+    board.switchTo('/vault/home', [homeTask]);
+    await scheduler.tick();
+    board.switchTo(FAKE_BOARD_PATH, [workTask]);
+    await scheduler.tick();
+    await buildScheduler(clock, board, notifier).scheduler.tick();
+
+    expect(notifier.requests.map((request) => request.taskId)).toEqual(['tasks/A.md', 'tasks/A.md']);
+    expect(await readFiredKeysFile()).toEqual({
+      boards: { [FAKE_BOARD_PATH]: [KEY_A], '/vault/home': ['2026-11-05T09:00:00|2026-11-16'] },
+    });
+  });
+
+  it('does nothing while no board is open', async () => {
+    const clock = new FakeClock('2026-11-16T09:00:00');
+    const board = new FakeBoard();
+    board.boardPath = null;
+    const notifier = new FakeNotifier();
+
+    await buildScheduler(clock, board, notifier).scheduler.tick();
+
+    expect(notifier.requests).toHaveLength(0);
+    expect(await readdir(userData)).toEqual([]);
+  });
+});
+
+describe('reminder scheduler during a switch of profile', () => {
+  it("skips a tick whose board changed while its keys loaded, so no board's keys are pruned against another's", async () => {
+    const clock = new FakeClock('2026-11-16T09:00:00');
+    const board = new FakeBoard();
+    board.tasks = [task('tasks/A.md')];
+    const firedKeys = new MemoryFiredKeysStore([KEY_A]);
+    const loadKeys = firedKeys.load;
+    firedKeys.load = async (boardPath) => {
+      const keys = await loadKeys(boardPath);
+      board.switchTo('/vault/home', [task('tasks/B.md', { created: '2026-11-05T09:00:00' })]);
+      return keys;
+    };
+    const notifier = new FakeNotifier();
+    const scheduler = createReminderScheduler({ board, clock, notifier, firedKeys, onDelivery: () => undefined });
+
+    await scheduler.tick();
+
+    expect(notifier.requests).toHaveLength(0);
+    expect(firedKeys.saveCount).toBe(0);
+    expect(firedKeys.keys).toEqual(new Set([KEY_A]));
   });
 });

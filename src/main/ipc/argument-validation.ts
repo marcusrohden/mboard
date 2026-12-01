@@ -3,12 +3,14 @@ import {
   AGENT_PROMPT_NAME_MAX_LENGTH,
   AGENT_TERMINALS,
   COLUMNS,
+  PROFILE_NAME_MAX_LENGTH,
   PROJECT_COLOURS,
   ageThresholdsProblem,
   agentSettingsProblem,
   isAgentPromptId,
   isAgentTerminal,
   isOpenableLink,
+  isProfileId,
   isProjectColour,
   isStatus,
 } from '../../domain';
@@ -19,6 +21,7 @@ import type {
   AgentSettings,
   LocalDate,
   NewTaskInput,
+  ProfileId,
   ProjectColour,
   RevertExpectation,
   Status,
@@ -276,4 +279,15 @@ export function readAgentPromptDraft(value: unknown): AgentPromptDraft {
     name: readBoundedString(value['name'], "the prompt's name", AGENT_PROMPT_NAME_MAX_LENGTH),
     text: readBoundedString(value['text'], 'the prompt', AGENT_PROMPT_MAX_LENGTH),
   };
+}
+
+/** A profile's id, as main made it. Whether a profile has it is the profile store's decision. */
+export function readProfileId(value: unknown): ProfileId {
+  if (!isProfileId(value)) throw invalidRequest('the profile id must be letters, digits, - or _');
+  return value;
+}
+
+/** A profile's name as typed. Whether it can be used, for example whether it is taken, is the profile store's decision. */
+export function readProfileName(value: unknown): string {
+  return readBoundedString(value, "the profile's name", PROFILE_NAME_MAX_LENGTH);
 }

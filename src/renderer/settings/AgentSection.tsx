@@ -9,6 +9,7 @@ import {
   type AgentTerminal,
   type Status,
 } from '../../domain';
+import { useProfiles } from '../profiles/ProfilesProvider';
 import { ShortcutHint, shortcutAttributes, useShortcut } from '../shortcuts/shortcuts';
 import { useRunCommand } from '../state/use-run-command';
 import fields from '../ui/fields.module.css';
@@ -43,10 +44,13 @@ function sameSettings(a: AgentSettings, b: AgentSettings): boolean {
  * Tasks (the columns whose tasks follow the prompt). The prompts themselves are kept in the Open agent dialog.
  * The terminal saves as soon as it is picked, or switched with ⌘T, and a column as soon as it is ticked; the last
  * ticked column can't be unticked. The command saves when its field is left, Enter is pressed in it, or Settings
- * closes. Settings that can't be saved show the reason under their group and save nothing.
+ * closes, but never to another profile than the one it was typed for. Settings that can't be saved show the
+ * reason under their group and save nothing.
  */
 export function AgentSection() {
   const run = useRunCommand();
+  const { active, isActive } = useProfiles();
+  const [profileId] = useState(() => active?.id ?? null);
   const ids = { terminal: useId(), command: useId(), commandHint: useId() };
   const [saved, setSaved] = useState<AgentSettings | null>(null);
   const [draft, setDraft] = useState<AgentSettings | null>(null);
@@ -70,11 +74,12 @@ export function AgentSection() {
   useEffect(
     () => () => {
       const { saved: lastSaved, draft: lastDraft } = latest.current;
+      if (profileId !== null && !isActive(profileId)) return;
       if (lastSaved === null || lastDraft === null || sameSettings(lastSaved, lastDraft)) return;
       if (submitted.current !== null && sameSettings(submitted.current, lastDraft)) return;
       if (agentSettingsProblem(lastDraft) === null) void run((api) => api.setAgentSettings(lastDraft));
     },
-    [run],
+    [run, profileId, isActive],
   );
 
   async function save(next: AgentSettings, field: Field): Promise<void> {

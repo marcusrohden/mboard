@@ -3,6 +3,7 @@ import styles from './App.module.css';
 import { AppUpdateNotice } from './app-update/AppUpdateNotice';
 import { AppUpdateProvider } from './app-update/AppUpdateProvider';
 import { ToastProvider } from './notices/ToastProvider';
+import { ProfilesProvider } from './profiles/ProfilesProvider';
 import { BoardScreen } from './screens/BoardScreen';
 import { SetupScreen } from './screens/SetupScreen';
 import { UnavailableScreen } from './screens/UnavailableScreen';
@@ -42,7 +43,7 @@ function AppRoutes({ load, applyState }: AppRoutesProps) {
     case 'unavailable':
       return <UnavailableScreen path={state.path} reason={state.reason} onState={applyState} />;
     case 'ready':
-      return <BoardScreen boardName={state.boardName} />;
+      return <BoardScreen key={state.boardPath} boardName={state.boardName} />;
   }
 }
 
@@ -51,14 +52,16 @@ function AppShell() {
   return (
     <AppUpdateProvider>
       <AgeThresholdsProvider>
-        <SettingsProvider appState={load.status === 'loaded' ? load.state : null} onAppState={applyState}>
-          <div className={styles.app}>
-            <AppUpdateNotice />
-            <div className={styles.content}>
-              <AppRoutes load={load} applyState={applyState} />
+        <ProfilesProvider>
+          <SettingsProvider appState={load.status === 'loaded' ? load.state : null} onAppState={applyState}>
+            <div className={styles.app}>
+              <AppUpdateNotice />
+              <div className={styles.content}>
+                <AppRoutes load={load} applyState={applyState} />
+              </div>
             </div>
-          </div>
-        </SettingsProvider>
+          </SettingsProvider>
+        </ProfilesProvider>
       </AgeThresholdsProvider>
     </AppUpdateProvider>
   );
@@ -66,8 +69,9 @@ function AppShell() {
 
 /**
  * The application root: shows the setup screen, the "Can't open your board" screen or the board,
- * following the app state from the main process. Settings, the new version notice and the Command
- * shortcuts work on every screen.
+ * following the app state from the main process. Each board folder gets a board screen of its own, so a switch
+ * of profile starts from a fresh view. Settings, the profiles, the new version notice and the Command shortcuts
+ * work on every screen.
  */
 export function App() {
   return (

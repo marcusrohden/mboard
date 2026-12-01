@@ -3,8 +3,8 @@ import path from 'node:path';
 import { app, dialog, session, shell } from 'electron';
 import type { TaskId } from '../shared/contract';
 import { TerminalAgentLauncher } from './agent/agent-launcher';
-import { FileAgentPromptStore } from './agent/agent-prompt-store';
 import { loginShell } from './agent/login-shell';
+import { ProfileAgentPromptStore } from './agent/profile-agent-prompt-store';
 import { createTerminalOpener } from './agent/terminal-opener';
 import { registerAppSchemeAsPrivileged, serveRendererBundle } from './app-protocol';
 import { createAppUpdateService } from './app-update';
@@ -18,9 +18,14 @@ import { readLaunchConfig, type LaunchConfig } from './launch-config';
 import { obsidianOpenUrl } from './obsidian-link';
 import { createPlatform } from './platform';
 import type { BoardService } from './ports';
+import { profileBoardFolderOwners } from './profiles/board-folder-owners';
+import { trashProfileData } from './profiles/profile-data';
+import { ProfileService } from './profiles/profile-service';
+import { FileProfileStore } from './profiles/profile-store';
 import { resolveRendererSource, type RendererSource } from './renderer-source';
+import { ActiveProfileSettings } from './settings/active-profile-settings';
 import { StoredAgeThresholds } from './settings/age-thresholds-setting';
-import { FileSettingsStore } from './settings/settings-store';
+import { FileAppSettingsStore } from './settings/settings-store';
 import { FileBoardSetupService } from './setup/board-setup-service';
 import { MenuFolderChange } from './setup/menu-folder-change';
 import { createTrash } from './trash/create-trash';
@@ -64,9 +69,11 @@ function applyLaunchConfig(config: LaunchConfig): void {
 }
 
 /**
- * The composition root: builds the clock, settings, saved prompts, board, setup, platform, agent launcher and app
- * updates, wires IPC, push events, the app menu and the window, then resolves the launch state before showing
- * the window.
+ * The composition root: builds the clock, profiles, settings, saved prompts, board, setup, platform, agent launcher
+ * and app updates, wires IPC, push events, the app menu and the window, then resolves the launch state before
+ * showing the window. The profiles are read first, so the board an earlier mboard kept becomes the first profile
+ * before anything else runs (ADR 0019); when they can't be read or saved, mboard doesn't start, and nothing is
+ * written.
  */
 async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSource): Promise<void> {
   denyPermissionRequests(session.defaultSession);
@@ -74,20 +81,30 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
 
   const userDataPath = app.getPath('userData');
   const clock = createClock(launchConfig);
-  const settings = new FileSettingsStore(userDataPath);
-  const agentPrompts = new FileAgentPromptStore({
+  const trash = createTrash(launchConfig);
+  const appSettings = new FileAppSettingsStore(userDataPath);
+  const profileStore = new FileProfileStore({
     userDataPath,
     clock,
-    legacyPrompt: () => settings.legacyAgentPrompt(),
+    legacyBoardSettings: () => appSettings.legacyBoardSettings(),
+  });
+  await profileStore.load();
+  const settings = new ActiveProfileSettings(appSettings, profileStore);
+  const agentPrompts = new ProfileAgentPromptStore({
+    userDataPath,
+    clock,
+    profiles: profileStore,
+    legacyPrompt: () => appSettings.legacyAgentPrompt(),
   });
   await startAgentPrompts(agentPrompts);
   const ageThresholds = new StoredAgeThresholds(settings);
-  const board = new FileBoardService({ clock, trash: createTrash(launchConfig) });
+  const board = new FileBoardService({ clock, trash });
   const platform = createPlatform({ userDataPath, launchConfig });
   const appUpdates = createAppUpdateService({ clock, launchConfig });
   const setup = new FileBoardSetupService({
     settings,
     board,
+    boardFolderOwners: profileBoardFolderOwners(profileStore),
     launchBoardPath: launchConfig.boardPath,
     onFirstSetup: async () => platform.setOpenAtLogin((await settings.read()).openAtLogin),
   });
@@ -103,6 +120,19 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     temporaryFolder: os.tmpdir(),
     openInTerminal: createTerminalOpener(runCommand),
     clock,
+  });
+  const profiles = new ProfileService({
+    store: profileStore,
+    setup,
+    followActiveProfile: async () => {
+      platform.dismissReminderBanner();
+      await ageThresholds.load();
+      await agent.reloadSettings();
+    },
+    removeProfileData: async (id) => {
+      agentPrompts.forget(id);
+      await trashProfileData(userDataPath, id, trash);
+    },
   });
   const windows = new MainWindowController({
     rendererSource,
@@ -128,6 +158,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     rendererSource.trustedOrigin,
     createInvokeHandlers({
       setup,
+      profiles,
       board,
       platform,
       ageThresholds,
@@ -140,8 +171,11 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       openExternal: (url) => shell.openExternal(url),
     }),
   );
+  setup.onStateChange(() => {
+    profiles.refresh().catch((error: unknown) => console.error('mboard could not read its profiles:', error));
+  });
   const stopRendererEvents = bridgeRendererEvents(
-    { board, setup, platform, ageThresholds, agent, appUpdates },
+    { board, setup, profiles, platform, ageThresholds, agent, appUpdates },
     windows.send,
   );
   installAppMenu({ openSettings, changeBoardFolder });
@@ -168,11 +202,11 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
 }
 
 /**
- * Reads the saved prompts before anything can write `settings.json`, so a first launch after the prompts got a
- * file of their own starts them with the prompt Settings kept (ADR 0014). A failure only means the Open agent
- * dialog says so later, so it never stops mboard starting.
+ * Reads the active profile's saved prompts at launch, so a first launch after the prompts got a file of their own
+ * starts them with the prompt Settings kept (ADR 0014). A failure only means the Open agent dialog says so later,
+ * so it never stops mboard starting.
  */
-async function startAgentPrompts(agentPrompts: FileAgentPromptStore): Promise<void> {
+async function startAgentPrompts(agentPrompts: ProfileAgentPromptStore): Promise<void> {
   try {
     await agentPrompts.load();
   } catch (error) {

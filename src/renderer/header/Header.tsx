@@ -1,6 +1,7 @@
 import type { Ref } from 'react';
 import type { FilterCriteria } from '../../domain';
 import type { FilterAction } from '../lib/filters';
+import { ProfileMenu } from '../profiles/ProfileMenu';
 import { ShortcutHint, shortcutAttributes } from '../shortcuts/shortcuts';
 import { Button } from '../ui/Button';
 import { FilterControls } from './FilterControls';
@@ -9,6 +10,8 @@ import { SettingsIcon } from './SettingsIcon';
 
 interface HeaderProps {
   boardName: string;
+  /** Why switching profile is off for now, such as an open task, or `null` when it is on. */
+  profileSwitchBlockedReason: string | null;
   criteria: FilterCriteria;
   projects: readonly string[];
   isArchivedView: boolean;
@@ -25,12 +28,13 @@ interface HeaderProps {
 }
 
 /**
- * The board header: name, search, filters, Clear, the Archived toggle, Open agent, New task and the Settings
- * gear, each showing its Command shortcut. Open agent opens the dialog where a saved prompt is chosen, edited and
+ * The board header: the active profile's name, which opens the list of profiles, search, filters, Clear, the
+ * Archived toggle, Open agent, New task and the Settings gear, each showing its Command shortcut. Open agent opens the dialog where a saved prompt is chosen, edited and
  * started, so it works even while the agent's columns are empty.
  */
 export function Header({
   boardName,
+  profileSwitchBlockedReason,
   criteria,
   projects,
   isArchivedView,
@@ -46,7 +50,9 @@ export function Header({
 }: HeaderProps) {
   return (
     <header className={styles.header}>
-      <h1 className={styles.name}>{boardName}</h1>
+      <h1 className={styles.name}>
+        <ProfileMenu fallbackName={boardName} blockedReason={profileSwitchBlockedReason} />
+      </h1>
       <span className={styles.searchBox}>
         <input
           ref={searchRef}

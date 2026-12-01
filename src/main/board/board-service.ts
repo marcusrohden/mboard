@@ -190,6 +190,10 @@ export class FileBoardService implements BoardService {
     });
   }
 
+  openBoardPath(): string | null {
+    return this.board?.files.boardPath ?? null;
+  }
+
   snapshot(): BoardSnapshot {
     const now = this.options.clock.now();
     const tasks = [...(this.board?.index.tasks() ?? [])];

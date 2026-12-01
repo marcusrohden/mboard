@@ -6,13 +6,22 @@ import { SerialQueue } from '../fs/serial-queue';
 import type { BoardService, BoardSetupService, SettingsStore } from '../ports';
 import { checkBoardFolder, createBoardStructure, probeFolder } from './board-folder';
 
+/** Which board folders the profiles use (ADR 0019). */
+export interface BoardFolderOwners {
+  /** The name of a profile other than the active one whose board folder is `folder`, or `null` when none is. */
+  otherOwnerOf(folder: string): Promise<string | null>;
+  /** Whether any profile has a board folder yet. */
+  hasAnyBoardFolder(): Promise<boolean>;
+}
+
 /** What board setup needs from the rest of main. */
 export interface BoardSetupOptions {
   settings: SettingsStore;
   board: BoardService;
+  boardFolderOwners: BoardFolderOwners;
   /** The board path from `MBOARD_BOARD_PATH`, which wins over settings at launch. */
   launchBoardPath?: string;
-  /** Runs once after the very first board folder is saved, to apply the login item. */
+  /** Runs once after the very first board folder of any profile is saved, to apply the login item. */
   onFirstSetup?: () => Promise<unknown>;
 }
 
@@ -26,6 +35,11 @@ export const UNUSABLE_FOLDER_MESSAGES: Readonly<Record<UnavailableReason, string
 
 export const INVALID_FOLDER_PATH_MESSAGE = "That isn't a valid folder path.";
 export const CONFIRMATION_EXPIRED_MESSAGE = 'Choose the folder again, then confirm it.';
+
+/** Why a folder another profile already uses can't be this profile's board folder too. */
+export function folderInUseMessage(profileName: string): string {
+  return `This folder is already the board for the profile “${profileName}”.`;
+}
 
 const NEEDS_SETUP: AppState = { kind: 'needsSetup' };
 
@@ -41,12 +55,13 @@ function readyState(boardPath: string): AppState {
 }
 
 /**
- * Chooses, checks and reopens the board folder (spec section 4). It owns the app state: which board folder
- * is in use, and whether it is ready, unavailable or still to be set up. Every operation runs one at a time,
- * and listeners hear about every state it settles on.
+ * Chooses, checks and reopens the active profile's board folder (spec section 4). It owns the app state: which
+ * board folder is in use, and whether it is ready, unavailable or still to be set up. Every operation, a switch of
+ * profile included, runs one at a time, and listeners hear about every state it settles on. A folder another
+ * profile uses is refused (ADR 0019).
  *
- * `MBOARD_BOARD_PATH` is used only at launch and is never saved to settings. A folder the user chooses
- * afterwards replaces it for the rest of the session.
+ * `MBOARD_BOARD_PATH` is used only at launch and is never saved to settings. A folder the user chooses, or a
+ * switch of profile, replaces it for the rest of the session.
  */
 export class FileBoardSetupService implements BoardSetupService {
   private state: AppState = NEEDS_SETUP;
@@ -79,6 +94,15 @@ export class FileBoardSetupService implements BoardSetupService {
 
   retry(): Promise<AppState> {
     return this.afterStartup(() => this.openBoardAt(this.boardPath));
+  }
+
+  reload(prepare: () => Promise<void>): Promise<AppState> {
+    return this.afterStartup(async () => {
+      await prepare();
+      this.awaitingConfirmation = null;
+      this.boardPath = (await this.options.settings.read()).boardPath;
+      return this.openBoardAt(this.boardPath);
+    });
   }
 
   /** Subscribes to every app state the service settles on. Returns a function that unsubscribes. */
@@ -137,6 +161,8 @@ export class FileBoardSetupService implements BoardSetupService {
   private async classify(folder: string): Promise<FolderClassification> {
     const reason = await checkBoardFolder(folder);
     if (reason !== null) return { kind: 'rejected', message: UNUSABLE_FOLDER_MESSAGES[reason] };
+    const owner = await this.options.boardFolderOwners.otherOwnerOf(folder);
+    if (owner !== null) return { kind: 'rejected', message: folderInUseMessage(owner) };
     return classifyFolder(await probeFolder(folder));
   }
 
@@ -145,7 +171,7 @@ export class FileBoardSetupService implements BoardSetupService {
     classification: Exclude<FolderClassification, { kind: 'rejected' }>,
   ): Promise<FolderChoice> {
     if (classification.kind === 'newBoard') await createBoardStructure(folder);
-    const isFirstSetup = (await this.options.settings.read()).boardPath === null;
+    const isFirstSetup = !(await this.options.boardFolderOwners.hasAnyBoardFolder());
     await this.options.settings.update({ boardPath: folder });
     this.boardPath = folder;
     this.awaitingConfirmation = null;

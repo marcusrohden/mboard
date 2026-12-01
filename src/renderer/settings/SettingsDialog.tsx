@@ -4,6 +4,7 @@ import { appUpdateStageText, canInstallItself, isAppUpdateBusy, stageVersion } f
 import { useAppUpdate } from '../app-update/AppUpdateProvider';
 import { DownloadProgress } from '../app-update/DownloadProgress';
 import { getMboardApi } from '../mboard-api';
+import { useProfiles } from '../profiles/ProfilesProvider';
 import { FolderPicker } from '../screens/FolderPicker';
 import { useLoadedAndPushed } from '../state/use-loaded-and-pushed';
 import { useRunCommand } from '../state/use-run-command';
@@ -12,16 +13,18 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { AgeColoursSection } from './AgeColoursSection';
 import { AgentSection } from './AgentSection';
+import { ProfilesSection } from './ProfilesSection';
 import styles from './SettingsDialog.module.css';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 import { SettingsTabs, type SettingsTab } from './SettingsTabs';
 
-type TabId = 'general' | 'board' | 'agent' | 'updates';
+type TabId = 'general' | 'board' | 'agent' | 'profiles' | 'updates';
 
 const TABS: ReadonlyArray<SettingsTab<TabId>> = [
   { id: 'general', label: 'General' },
   { id: 'board', label: 'Board' },
   { id: 'agent', label: 'Agent' },
+  { id: 'profiles', label: 'Profiles' },
   { id: 'updates', label: 'Updates' },
 ];
 
@@ -50,9 +53,28 @@ function notificationsText(available: boolean | null | undefined): string {
   return "mboard hasn't sent a notification yet, so it doesn't know whether they work.";
 }
 
-function BoardFolderSection({ appState, onAppState }: Pick<SettingsDialogProps, 'appState' | 'onAppState'>) {
+/**
+ * Says which profile a tab's settings belong to, once there is more than one profile to tell apart. Nothing with
+ * only one.
+ */
+function ProfileNote() {
+  const { list, active } = useProfiles();
+  if (active === null || (list?.profiles.length ?? 0) < 2) return null;
   return (
-    <SettingsSection title="Board folder" note="The folder in your vault that holds the board's task files.">
+    <p className={styles.profileNote}>
+      These settings belong to the profile <strong>{active.name}</strong>.
+    </p>
+  );
+}
+
+function BoardFolderSection({ appState, onAppState }: Pick<SettingsDialogProps, 'appState' | 'onAppState'>) {
+  const { list, active } = useProfiles();
+  const note =
+    active !== null && (list?.profiles.length ?? 0) > 1
+      ? `The folder in your vault that holds the task files of the profile ${active.name}.`
+      : "The folder in your vault that holds the board's task files.";
+  return (
+    <SettingsSection title="Board folder" note={note}>
       <SettingsRow
         label="Location"
         description={<code className={styles.path}>{boardFolderText(appState)}</code>}
@@ -173,14 +195,17 @@ function TabPanel({ tab, selected, idFor, children }: TabPanelProps) {
 }
 
 /**
- * The Settings dialog, in four tabs: General (the board folder, changed with the same checks as setup, open at
- * login and whether notifications work), Board (the age colours and the working days each starts from), Agent
- * (how **Open agent** starts the agent) and Updates (the running version and **Check for updates**). It opens on
- * General. **Done**, ⌘. or Esc closes it.
+ * The Settings dialog, in five tabs: General (the active profile's board folder, changed with the same checks as
+ * setup, open at login and whether notifications work), Board (the active profile's age colours and the working
+ * days each starts from), Agent (how **Open agent** starts the agent for the active profile), Profiles (making,
+ * renaming and deleting profiles) and Updates (the running version and **Check for updates**). It opens on
+ * General. **Done**, ⌘. or Esc closes it, and so does **New profile…**, so the new profile's setup screen shows.
+ * The Agent tab starts afresh on a switch of profile, which deleting the active profile makes.
  */
 export function SettingsDialog({ appState, onAppState, onClose }: SettingsDialogProps) {
   const api = getMboardApi();
   const preferences = useLoadedAndPushed(api.getPreferences, api.onPreferences);
+  const activeProfileId = useProfiles().active?.id;
   const [selected, setSelected] = useState<TabId>('general');
   const baseId = useId();
   const idFor = (tab: TabId, part: 'tab' | 'panel'): string => `${baseId}-${tab}-${part}`;
@@ -198,10 +223,15 @@ export function SettingsDialog({ appState, onAppState, onClose }: SettingsDialog
           <NotificationsSection preferences={preferences} />
         </TabPanel>
         <TabPanel tab="board" selected={selected} idFor={idFor}>
+          <ProfileNote />
           <AgeColoursSection />
         </TabPanel>
         <TabPanel tab="agent" selected={selected} idFor={idFor}>
-          <AgentSection />
+          <ProfileNote />
+          <AgentSection key={activeProfileId ?? 'loading'} />
+        </TabPanel>
+        <TabPanel tab="profiles" selected={selected} idFor={idFor}>
+          <ProfilesSection onNewProfile={onClose} />
         </TabPanel>
         <TabPanel tab="updates" selected={selected} idFor={idFor}>
           <AppUpdatesSection />

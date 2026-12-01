@@ -5,9 +5,13 @@
  */
 export type ShortcutScope = 'app' | 'board' | 'task' | 'screen' | 'dialog' | 'field' | 'menu';
 
-/** A key pressed with Command, plus Shift or Option when set. `code` is the physical key, as in `KeyboardEvent.code`. */
+/**
+ * A key pressed with Command, plus Control, Shift or Option when set. `code` is the physical key, as in
+ * `KeyboardEvent.code`.
+ */
 export interface Chord {
   code: string;
+  ctrl?: boolean;
   shift?: boolean;
   alt?: boolean;
 }
@@ -19,11 +23,14 @@ export interface ShortcutDefinition {
 
 const COLUMN_COUNT = 5;
 const REMINDER_LINK_COUNT = 9;
-const SETTINGS_TAB_COUNT = 4;
+const SETTINGS_TAB_COUNT = 5;
+/** How many profiles have a shortcut of their own: the first nine. */
+export const PROFILE_SHORTCUT_COUNT = 9;
 
 type ColumnShortcutId = `moveToColumn${1 | 2 | 3 | 4 | 5}`;
 type ReminderShortcutId = `openReminder${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
-type SettingsTabShortcutId = `settingsTab${1 | 2 | 3 | 4}`;
+type SettingsTabShortcutId = `settingsTab${1 | 2 | 3 | 4 | 5}`;
+type ProfileShortcutId = `switchProfile${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
 
 function letter(key: string, modifiers: Omit<Chord, 'code'> = {}): Chord {
   return { code: `Key${key}`, ...modifiers };
@@ -45,6 +52,8 @@ const NAMED = {
   downloadUpdate: { chord: letter('G'), scopes: ['app', 'dialog'] },
   releaseNotes: { chord: letter('G', { shift: true }), scopes: ['app', 'dialog'] },
   dismissUpdate: { chord: letter('L', { shift: true }), scopes: ['app'] },
+  openProfileMenu: { chord: { code: 'Digit0', ctrl: true }, scopes: ['app'] },
+  newProfile: { chord: letter('N', { ctrl: true }), scopes: ['app', 'dialog'] },
 
   newTask: { chord: letter('N'), scopes: ['board'] },
   focusSearch: { chord: letter('F'), scopes: ['board'] },
@@ -85,6 +94,8 @@ const NAMED = {
   togglePromptHistory: { chord: letter('H', { shift: true }), scopes: ['dialog'] },
   restorePromptVersion: { chord: letter('U', { shift: true }), scopes: ['dialog'] },
   discardChanges: { chord: letter('D'), scopes: ['dialog'] },
+  renameProfile: { chord: letter('E'), scopes: ['dialog'] },
+  deleteProfile: { chord: { code: 'Backspace', shift: true, alt: true }, scopes: ['dialog'] },
 
   tryAgain: { chord: letter('R'), scopes: ['screen'] },
 } as const satisfies Record<string, ShortcutDefinition>;
@@ -110,18 +121,33 @@ export const SHORTCUTS: Readonly<Record<ShortcutId, ShortcutDefinition>> = {
     (n) => `settingsTab${n}` as SettingsTabShortcutId,
     (n) => ({ chord: { code: `Digit${n}`, alt: true }, scopes: ['dialog'] }),
   ),
+  ...numbered<ProfileShortcutId>(
+    PROFILE_SHORTCUT_COUNT,
+    (n) => `switchProfile${n}` as ProfileShortcutId,
+    (n) => ({ chord: { code: `Digit${n}`, ctrl: true }, scopes: ['app'] }),
+  ),
 };
 
-export type ShortcutId = keyof typeof NAMED | ColumnShortcutId | ReminderShortcutId | SettingsTabShortcutId;
+export type ShortcutId =
+  | keyof typeof NAMED
+  | ColumnShortcutId
+  | ReminderShortcutId
+  | SettingsTabShortcutId
+  | ProfileShortcutId;
 
 /** The shortcut that moves a task to the column at `position` (1 to 5), left to right. */
 export function columnShortcut(position: number): ColumnShortcutId {
   return `moveToColumn${position}` as ColumnShortcutId;
 }
 
-/** The shortcut that shows the Settings tab at `position` (1 to 4), left to right. */
+/** The shortcut that shows the Settings tab at `position` (1 to 5), left to right. */
 export function settingsTabShortcut(position: number): SettingsTabShortcutId {
   return `settingsTab${position}` as SettingsTabShortcutId;
+}
+
+/** The shortcut that switches to the profile at `position` (1 to 9), or `null` beyond the ninth. */
+export function profileShortcut(position: number): ProfileShortcutId | null {
+  return position >= 1 && position <= PROFILE_SHORTCUT_COUNT ? (`switchProfile${position}` as ProfileShortcutId) : null;
 }
 
 /** The shortcut that opens the reminder at `position` (1 to 9), or `null` beyond the ninth. */
@@ -147,14 +173,20 @@ function keyLabel(code: string, names: Readonly<Record<string, string>>): string
   return names[code] ?? code.replace(/^(Key|Digit)/, '');
 }
 
-/** How a chord is shown: modifiers in the macOS order, then the key, for example `⌥⇧⌘A`. */
+/** How a chord is shown: modifiers in the macOS order, then the key, for example `⌃⌥⇧⌘A`. */
 export function formatChord(chord: Chord): string {
-  return `${chord.alt === true ? '⌥' : ''}${chord.shift === true ? '⇧' : ''}⌘${keyLabel(chord.code, KEY_GLYPHS)}`;
+  const modifiers = `${chord.ctrl === true ? '⌃' : ''}${chord.alt === true ? '⌥' : ''}${chord.shift === true ? '⇧' : ''}`;
+  return `${modifiers}⌘${keyLabel(chord.code, KEY_GLYPHS)}`;
 }
 
-/** A chord as `aria-keyshortcuts` spells it, for example `Alt+Shift+Meta+A`. */
+/** A chord as `aria-keyshortcuts` spells it, for example `Control+Alt+Shift+Meta+A`. */
 export function ariaChord(chord: Chord): string {
-  const modifiers = [chord.alt === true && 'Alt', chord.shift === true && 'Shift', 'Meta'].filter(Boolean);
+  const modifiers = [
+    chord.ctrl === true && 'Control',
+    chord.alt === true && 'Alt',
+    chord.shift === true && 'Shift',
+    'Meta',
+  ].filter(Boolean);
   return [...modifiers, keyLabel(chord.code, KEY_NAMES)].join('+');
 }
 
@@ -169,8 +201,8 @@ export function ariaShortcut(id: ShortcutId): string {
 }
 
 /**
- * Whether a key event is `chord`: Command held, Control not (it moves the caret in macOS text fields), and
- * Shift and Option exactly as the chord says.
+ * Whether a key event is `chord`: Command held, and Control, Shift and Option exactly as the chord says. Control
+ * without Command moves the caret in macOS text fields, so it never matches.
  */
 export function matchesChord(
   chord: Chord,
@@ -178,7 +210,7 @@ export function matchesChord(
 ): boolean {
   return (
     event.metaKey &&
-    !event.ctrlKey &&
+    event.ctrlKey === (chord.ctrl === true) &&
     event.code === chord.code &&
     event.shiftKey === (chord.shift === true) &&
     event.altKey === (chord.alt === true)
@@ -192,3 +224,6 @@ export const COLUMN_SHORTCUTS_HINT = `${formatChord({ code: 'Digit1' })}–${COL
 export const COLUMN_SHORTCUTS_ARIA = Array.from({ length: COLUMN_COUNT }, (_, index) =>
   ariaChord({ code: `Digit${index + 1}` }),
 ).join(' ');
+
+/** The profile shortcuts shown as one hint, `⌃⌘1–9`. */
+export const PROFILE_SHORTCUTS_HINT = `${formatChord({ code: 'Digit1', ctrl: true })}–${PROFILE_SHORTCUT_COUNT}`;

@@ -8,6 +8,7 @@ import type {
   BoardService,
   BoardSetupService,
   Platform,
+  Profiles,
 } from '../ports';
 import { userFacingMessage } from '../user-facing-error';
 import {
@@ -23,6 +24,8 @@ import {
   readEntryIndex,
   readOptionalTaskId,
   readOptionalText,
+  readProfileId,
+  readProfileName,
   readProjectColour,
   readProjectName,
   readRevertExpectation,
@@ -36,6 +39,7 @@ import {
 /** The services and native actions the invoke handlers delegate to. */
 export interface InvokeHandlerDependencies {
   setup: BoardSetupService;
+  profiles: Profiles;
   board: BoardService;
   platform: Pick<Platform, 'preferences' | 'setOpenAtLogin' | 'reminderBanner' | 'dismissReminderBanner'>;
   ageThresholds: Pick<AgeThresholdsSetting, 'get' | 'set'>;
@@ -147,6 +151,19 @@ function setupHandlers({ setup, pickBoardFolder }: InvokeHandlerDependencies) {
   };
 }
 
+function profileHandlers({ profiles }: InvokeHandlerDependencies) {
+  return {
+    getProfiles: withoutArguments(() => profiles.list()),
+    switchProfile: async (...args: unknown[]) => profiles.switchTo(readProfileId(expectArguments(args, 1)[0])),
+    createProfile: async (...args: unknown[]) => profiles.create(readProfileName(expectArguments(args, 1)[0])),
+    renameProfile: async (...args: unknown[]) => {
+      const [id, name] = expectArguments(args, 2);
+      return profiles.rename(readProfileId(id), readProfileName(name));
+    },
+    deleteProfile: async (...args: unknown[]) => profiles.remove(readProfileId(expectArguments(args, 1)[0])),
+  };
+}
+
 function platformHandlers({ platform }: InvokeHandlerDependencies) {
   return {
     getPreferences: withoutArguments(() => platform.preferences()),
@@ -202,6 +219,7 @@ function appHandlers({ appUpdates, settingsRequests, openExternal }: InvokeHandl
 export function createInvokeHandlers(dependencies: InvokeHandlerDependencies): InvokeHandlers {
   const handlers: InvokeHandlers = {
     ...setupHandlers(dependencies),
+    ...profileHandlers(dependencies),
     ...boardHandlers(dependencies),
     ...platformHandlers(dependencies),
     ...settingsHandlers(dependencies),

@@ -13,6 +13,7 @@ export * from './ordering';
 export * from './projectColours';
 export * from './projectLink';
 export * from './projectNote';
+export * from './profiles';
 export * from './projects';
 export * from './readme';
 export * from './reminders';

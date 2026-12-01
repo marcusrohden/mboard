@@ -8,7 +8,7 @@
 }
 
 .name {
-  margin-right: var(--space-2);
+  margin-right: var(--space-1);
   font-size: var(--font-size-large);
   font-weight: 600;
 }

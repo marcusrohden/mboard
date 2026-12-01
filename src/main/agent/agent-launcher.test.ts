@@ -195,4 +195,17 @@ describe('TerminalAgentLauncher', () => {
     );
     expect(settings.updates).toHaveLength(1);
   });
+
+  it('tells listeners the settings it reads again after a switch of profile', async () => {
+    const launcherUnderTest = launcher();
+    const heard: AgentSettings[] = [];
+    launcherUnderTest.onSettingsChange((current) => heard.push(current));
+    const personal: AgentSettings = { terminal: 'Ghostty', command: 'claude-personal', columns: ['Done'] };
+    settings.value = { ...settings.value, agent: personal };
+
+    await expect(launcherUnderTest.reloadSettings()).resolves.toEqual(personal);
+
+    expect(heard).toEqual([personal]);
+    expect(settings.updates).toHaveLength(0);
+  });
 });
