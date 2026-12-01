@@ -1,6 +1,7 @@
 import { DEFAULT_AGENT_PROMPT } from './agentPrompts';
 import { isCommentsChange } from './ledger';
 import { COLUMNS, isStatus, type HistoryEntry, type LocalDate, type Status, type Task } from './model';
+import { isRecord } from './records';
 import { localDateOf } from './time';
 
 /** The terminals mboard can open the agent in, by the name the person knows them by. */
@@ -63,10 +64,6 @@ export function agentSettingsProblem(settings: AgentSettings): string | null {
   }
   if (columns.length === 0) return 'Choose at least one column whose tasks the agent gets.';
   return null;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

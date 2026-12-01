@@ -3,7 +3,7 @@ import styles from './App.module.css';
 import { AppUpdateNotice } from './app-update/AppUpdateNotice';
 import { AppUpdateProvider } from './app-update/AppUpdateProvider';
 import { ToastProvider } from './notices/ToastProvider';
-import { ProfilesProvider } from './profiles/ProfilesProvider';
+import { ProfilesProvider, useProfiles } from './profiles/ProfilesProvider';
 import { BoardScreen } from './screens/BoardScreen';
 import { SetupScreen } from './screens/SetupScreen';
 import { UnavailableScreen } from './screens/UnavailableScreen';
@@ -19,6 +19,14 @@ interface AppRoutesProps {
 }
 
 function AppRoutes({ load, applyState }: AppRoutesProps) {
+  const { isSwitching } = useProfiles();
+  if (isSwitching) {
+    return (
+      <p role="status" className={screenStyles.status}>
+        Switching profile…
+      </p>
+    );
+  }
   if (load.status === 'loading') {
     return (
       <p role="status" className={screenStyles.status}>
@@ -69,9 +77,10 @@ function AppShell() {
 
 /**
  * The application root: shows the setup screen, the "Can't open your board" screen or the board,
- * following the app state from the main process. Each board folder gets a board screen of its own, so a switch
- * of profile starts from a fresh view. Settings, the profiles, the new version notice and the Command shortcuts
- * work on every screen.
+ * following the app state from the main process. While a switch of profile runs, none of them shows, so nothing
+ * can reach the board being left once the next one starts opening. Each board folder gets a board screen of its
+ * own, so a switch of profile starts from a fresh view. Settings, the profiles, the new version notice and the
+ * Command shortcuts work on every screen.
  */
 export function App() {
   return (

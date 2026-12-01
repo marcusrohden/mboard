@@ -99,7 +99,11 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
   await startAgentPrompts(agentPrompts);
   const ageThresholds = new StoredAgeThresholds(settings);
   const board = new FileBoardService({ clock, trash });
-  const platform = createPlatform({ userDataPath, launchConfig });
+  const platform = createPlatform({
+    userDataPath,
+    launchConfig,
+    legacyRemindersBoard: async () => (await appSettings.legacyBoardSettings()).boardPath,
+  });
   const appUpdates = createAppUpdateService({ clock, launchConfig });
   const setup = new FileBoardSetupService({
     settings,

@@ -5,27 +5,26 @@ import { ShortcutHint, shortcutAttributes, useShortcut } from '../shortcuts/shor
 import { Button } from '../ui/Button';
 import { CheckIcon } from '../ui/CheckIcon';
 import styles from './ProfileMenu.module.css';
-import { useProfiles } from './ProfilesProvider';
+import { NO_BOARD_FOLDER_YET, useProfiles } from './ProfilesProvider';
 
 interface ProfileMenuProps {
   /** The name to show while the profiles load. */
   fallbackName: string;
-  /** Why switching profile is off for now, such as an open task, or `null` when it is on. */
-  blockedReason?: string | null;
   className?: string;
 }
 
 /**
  * The active profile's name as a button that opens the list of profiles beneath it (ADR 0019): each with a tick
- * on the active one and its ⌃⌘1–9 shortcut, then **New profile…**. ⌃⌘0 opens it too, moving focus to it. Choosing
- * a profile switches to it. The list closes on Esc, on a click outside it, or when focus leaves it.
+ * on the active one and its ⌃⌘1–9 shortcut, then **New profile…**. ⌃⌘0 opens it too, moving focus to it.
+ * Choosing a profile switches to it. The list closes on Esc, on a click outside it, or when focus leaves it. While
+ * switching is off, the button is too, and its tooltip says why.
  */
-export function ProfileMenu({ fallbackName, blockedReason = null, className }: ProfileMenuProps) {
-  const { list, active, switchTo, openNewProfile } = useProfiles();
+export function ProfileMenu({ fallbackName, className }: ProfileMenuProps) {
+  const { list, active, switchBlockedReason, switchTo, openNewProfile } = useProfiles();
   const [isOpen, setIsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const panelId = useId();
-  const isBlocked = blockedReason !== null;
+  const isBlocked = switchBlockedReason !== null;
 
   useShortcut(
     'openProfileMenu',
@@ -62,7 +61,7 @@ export function ProfileMenu({ fallbackName, blockedReason = null, className }: P
   }
 
   const name = active?.name ?? fallbackName;
-  const title = isBlocked ? blockedReason : (active?.boardPath ?? 'No board folder yet');
+  const title = switchBlockedReason ?? active?.boardPath ?? NO_BOARD_FOLDER_YET;
 
   return (
     <div
@@ -108,7 +107,7 @@ export function ProfileMenu({ fallbackName, blockedReason = null, className }: P
                 type="button"
                 className={styles.item}
                 aria-current={isActive || undefined}
-                title={profile.boardPath ?? 'No board folder yet'}
+                title={profile.boardPath ?? NO_BOARD_FOLDER_YET}
                 {...shortcutAttributes(shortcut)}
                 onClick={() => choose(profile.id)}
               >

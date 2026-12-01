@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
+import { ProfileMessage, profileAfterRemoving } from '../../domain';
 import type { ProfileId, ProfileSummary } from '../../shared/contract';
 import { ProfileNameDialog } from '../profiles/ProfileNameDialog';
-import { useProfiles } from '../profiles/ProfilesProvider';
+import { NO_BOARD_FOLDER_YET, useProfiles } from '../profiles/ProfilesProvider';
 import { PROFILE_SHORTCUTS_HINT } from '../shortcuts/keymap';
 import { useRunCommand } from '../state/use-run-command';
 import { Button } from '../ui/Button';
@@ -17,24 +18,26 @@ interface ProfilesSectionProps {
   onNewProfile: () => void;
 }
 
+/** Why the picked profile can't be deleted, in plain words, or `''` when none is picked, or `null` when it can be. */
+function whyNotDelete(picked: ProfileSummary | null, count: number, switchBlockedReason: string | null): string | null {
+  if (picked === null) return '';
+  if (count < 2) return ProfileMessage.lastProfile;
+  return switchBlockedReason;
+}
+
 function deleteMessage(profile: ProfileSummary, isActive: boolean, next: ProfileSummary | undefined): string {
   const switching = isActive && next !== undefined ? ` mboard switches to ${next.name} first.` : '';
   return `Its board folder and task files stay where they are, and its saved prompts move to the Trash.${switching}`;
 }
 
-function nextActiveAfterDeleting(profiles: readonly ProfileSummary[], id: ProfileId): ProfileSummary | undefined {
-  const index = profiles.findIndex((profile) => profile.id === id);
-  const others = profiles.filter((profile) => profile.id !== id);
-  return others[Math.min(index, others.length - 1)];
-}
-
 /**
  * Settings › Profiles (ADR 0019): every profile with its board folder, one of them picked, and **New profile…**,
  * **Rename…** and **Delete…** for the picked one. It starts on the active profile. The last profile can't be
- * deleted, and deleting one never touches its board folder.
+ * deleted, and deleting one never touches its board folder. While switching is off, so are **New profile…** and
+ * deleting the active profile, which both switch.
  */
 export function ProfilesSection({ onNewProfile }: ProfilesSectionProps) {
-  const { list, openNewProfile } = useProfiles();
+  const { list, switchBlockedReason, openNewProfile, remove: removeProfile } = useProfiles();
   const run = useRunCommand();
   const groupName = useId();
   const [pickedId, setPickedId] = useState<ProfileId | null>(null);
@@ -46,6 +49,7 @@ export function ProfilesSection({ onNewProfile }: ProfilesSectionProps) {
     profiles.find((profile) => profile.id === list?.activeId) ??
     null;
   const isPickedActive = picked !== null && picked.id === list?.activeId;
+  const deleteBlockedReason = whyNotDelete(picked, profiles.length, isPickedActive ? switchBlockedReason : null);
 
   async function rename(name: string): Promise<boolean> {
     if (picked === null) return false;
@@ -55,15 +59,17 @@ export function ProfilesSection({ onNewProfile }: ProfilesSectionProps) {
   async function remove(): Promise<void> {
     setIsConfirmingDelete(false);
     if (picked === null) return;
-    const result = await run((api) => api.deleteProfile(picked.id));
-    if (result.ok) setPickedId(null);
+    if (await removeProfile(picked.id)) setPickedId(null);
   }
 
   return (
     <>
       <SettingsSection
         title="Profiles"
-        note={`Each profile has its own board folder, age colours, agent settings and saved prompts. Switch profile with its name at the top of the board, or with ${PROFILE_SHORTCUTS_HINT}.`}
+        note={
+          'Each profile has its own board folder, age colours, agent settings and saved prompts. ' +
+          `Switch profile with its name at the top of the board, or with ${PROFILE_SHORTCUTS_HINT}.`
+        }
       >
         <div role="radiogroup" aria-label="Profiles" className={styles.profileList}>
           {profiles.map((profile) => {
@@ -81,7 +87,7 @@ export function ProfilesSection({ onNewProfile }: ProfilesSectionProps) {
                     {profile.name}
                     {isActive && <span className={styles.profileBadge}>Active</span>}
                   </span>
-                  <code className={styles.path}>{profile.boardPath ?? 'No board folder yet'}</code>
+                  <code className={styles.path}>{profile.boardPath ?? NO_BOARD_FOLDER_YET}</code>
                 </span>
               </label>
             );
@@ -90,6 +96,8 @@ export function ProfilesSection({ onNewProfile }: ProfilesSectionProps) {
         <SettingsRow label={picked === null ? 'No profile picked' : picked.name}>
           <Button
             shortcut="newProfile"
+            disabled={switchBlockedReason !== null}
+            title={switchBlockedReason ?? undefined}
             onClick={() => {
               onNewProfile();
               openNewProfile();
@@ -102,8 +110,8 @@ export function ProfilesSection({ onNewProfile }: ProfilesSectionProps) {
           </Button>
           <Button
             shortcut="deleteProfile"
-            disabled={picked === null || profiles.length < 2}
-            title={profiles.length < 2 ? 'Keep at least one profile.' : undefined}
+            disabled={deleteBlockedReason !== null}
+            title={deleteBlockedReason || undefined}
             onClick={() => setIsConfirmingDelete(true)}
           >
             Delete…
@@ -124,7 +132,7 @@ export function ProfilesSection({ onNewProfile }: ProfilesSectionProps) {
       {isConfirmingDelete && picked !== null && (
         <ConfirmDialog
           title={`Delete the profile ${picked.name}?`}
-          message={deleteMessage(picked, isPickedActive, nextActiveAfterDeleting(profiles, picked.id))}
+          message={deleteMessage(picked, isPickedActive, profileAfterRemoving(profiles, picked.id))}
           confirmLabel="Delete profile"
           onConfirm={() => void remove()}
           onCancel={() => setIsConfirmingDelete(false)}

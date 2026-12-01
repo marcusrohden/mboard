@@ -10,8 +10,6 @@ import { SettingsIcon } from './SettingsIcon';
 
 interface HeaderProps {
   boardName: string;
-  /** Why switching profile is off for now, such as an open task, or `null` when it is on. */
-  profileSwitchBlockedReason: string | null;
   criteria: FilterCriteria;
   projects: readonly string[];
   isArchivedView: boolean;
@@ -29,12 +27,12 @@ interface HeaderProps {
 
 /**
  * The board header: the active profile's name, which opens the list of profiles, search, filters, Clear, the
- * Archived toggle, Open agent, New task and the Settings gear, each showing its Command shortcut. Open agent opens the dialog where a saved prompt is chosen, edited and
- * started, so it works even while the agent's columns are empty.
+ * Archived toggle, Open agent, New task and the Settings gear, each showing its Command shortcut. Open agent opens
+ * the dialog where a saved prompt is chosen, edited and started, so it works even while the agent's columns are
+ * empty.
  */
 export function Header({
   boardName,
-  profileSwitchBlockedReason,
   criteria,
   projects,
   isArchivedView,
@@ -51,7 +49,7 @@ export function Header({
   return (
     <header className={styles.header}>
       <h1 className={styles.name}>
-        <ProfileMenu fallbackName={boardName} blockedReason={profileSwitchBlockedReason} />
+        <ProfileMenu fallbackName={boardName} />
       </h1>
       <span className={styles.searchBox}>
         <input

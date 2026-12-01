@@ -25,9 +25,8 @@ interface UnavailableScreenProps {
  */
 export function UnavailableScreen({ path, reason, onState }: UnavailableScreenProps) {
   const run = useRunCommand();
-  const { list } = useProfiles();
+  const { hasMultipleProfiles } = useProfiles();
   useProfileShortcuts();
-  const hasOtherProfiles = (list?.profiles.length ?? 0) > 1;
 
   async function retry(): Promise<void> {
     const result = await run((api) => api.retryOpenBoard());
@@ -36,7 +35,7 @@ export function UnavailableScreen({ path, reason, onState }: UnavailableScreenPr
 
   return (
     <main className={styles.screen}>
-      {hasOtherProfiles && <ProfileMenu fallbackName="" className={styles.profileMenu} />}
+      {hasMultipleProfiles && <ProfileMenu fallbackName="" className={styles.profileMenu} />}
       <h1 className={styles.heading}>Can't open your board</h1>
       <p className={styles.explanation}>
         <code className={styles.path}>{path}</code>

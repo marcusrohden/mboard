@@ -175,8 +175,10 @@ function keyLabel(code: string, names: Readonly<Record<string, string>>): string
 
 /** How a chord is shown: modifiers in the macOS order, then the key, for example `⌃⌥⇧⌘A`. */
 export function formatChord(chord: Chord): string {
-  const modifiers = `${chord.ctrl === true ? '⌃' : ''}${chord.alt === true ? '⌥' : ''}${chord.shift === true ? '⇧' : ''}`;
-  return `${modifiers}⌘${keyLabel(chord.code, KEY_GLYPHS)}`;
+  const control = chord.ctrl === true ? '⌃' : '';
+  const option = chord.alt === true ? '⌥' : '';
+  const shift = chord.shift === true ? '⇧' : '';
+  return `${control}${option}${shift}⌘${keyLabel(chord.code, KEY_GLYPHS)}`;
 }
 
 /** A chord as `aria-keyshortcuts` spells it, for example `Control+Alt+Shift+Meta+A`. */

@@ -1,6 +1,12 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { DEFAULT_AGENT_PROMPT, legacyAgentPrompt, sanitiseBoardSettings, type BoardSettings } from '../../domain';
+import {
+  DEFAULT_AGENT_PROMPT,
+  isRecord,
+  legacyAgentPrompt,
+  sanitiseBoardSettings,
+  type BoardSettings,
+} from '../../domain';
 import { AtomicFileWriter } from '../fs/atomic-file-writer';
 import { isNotFound } from '../fs/fs-errors';
 import { SerialQueue } from '../fs/serial-queue';
@@ -19,9 +25,9 @@ export const LEGACY_BOARD_KEYS = ['boardPath', 'ageThresholds', 'agent'] as cons
 
 type RawSettings = Record<string, unknown>;
 
-function isRecord(value: unknown): value is RawSettings {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+export const SettingsStoreMessage = {
+  notRead: "mboard couldn't read its settings.",
+} as const;
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
@@ -70,12 +76,19 @@ export class FileAppSettingsStore implements AppSettingsStore {
   }
 
   async read(): Promise<AppSettings> {
-    return sanitiseAppSettings(await this.readRaw());
+    try {
+      return sanitiseAppSettings(await this.readRaw());
+    } catch {
+      return { ...DEFAULT_APP_SETTINGS };
+    }
   }
 
   /**
    * The board folder and board settings an earlier mboard kept for its one board, which the first profile starts
-   * from. Defaults for each one missing.
+   * from. Defaults for each one missing, or when the file holds no settings at all.
+   *
+   * @throws Error with a user-presentable message when `settings.json` is there but can't be read, so the first
+   * profile is never made without the board the file holds.
    */
   async legacyBoardSettings(): Promise<BoardSettings> {
     return sanitiseBoardSettings(await this.readRaw());
@@ -95,6 +108,12 @@ export class FileAppSettingsStore implements AppSettingsStore {
     }
   }
 
+  /**
+   * Merges `patch` into the stored settings and writes them, with the board settings an earlier mboard kept.
+   *
+   * @throws Error with a user-presentable message when `settings.json` is there but can't be read, rather than
+   * write over what it holds.
+   */
   update(patch: Partial<AppSettings>): Promise<AppSettings> {
     return this.updates.run(async () => {
       const raw = await this.readRaw();
@@ -105,13 +124,19 @@ export class FileAppSettingsStore implements AppSettingsStore {
     });
   }
 
+  /**
+   * What `settings.json` holds: nothing when it is missing or isn't a JSON object.
+   *
+   * @throws Error with a user-presentable message when the file is there but can't be read.
+   */
   private async readRaw(): Promise<RawSettings> {
     let text: string;
     try {
       text = await readFile(this.filePath, 'utf8');
     } catch (error) {
-      if (!isNotFound(error)) console.error('mboard could not read its settings, so it is using the defaults:', error);
-      return {};
+      if (isNotFound(error)) return {};
+      console.error('mboard could not read its settings:', error);
+      throw new Error(SettingsStoreMessage.notRead);
     }
     try {
       const parsed = JSON.parse(text) as unknown;

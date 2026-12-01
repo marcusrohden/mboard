@@ -1,4 +1,5 @@
 import type { LocalDateTime } from './model';
+import { isRecord } from './records';
 import { formatLocalDateTime, normaliseTimestamp } from './time';
 
 /** A saved prompt's id, made by main when the prompt is first saved. */
@@ -225,10 +226,6 @@ export function newAgentPromptName(library: AgentPromptLibrary): string {
   let name = NEW_AGENT_PROMPT_NAME;
   for (let suffix = 2; isTaken(name); suffix += 1) name = `${NEW_AGENT_PROMPT_NAME} ${suffix}`;
   return name;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function readVersion(raw: unknown): AgentPromptVersion | null {

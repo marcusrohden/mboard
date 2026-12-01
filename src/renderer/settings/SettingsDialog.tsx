@@ -18,14 +18,14 @@ import styles from './SettingsDialog.module.css';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 import { SettingsTabs, type SettingsTab } from './SettingsTabs';
 
-type TabId = 'general' | 'board' | 'agent' | 'profiles' | 'updates';
+type TabId = 'general' | 'board' | 'agent' | 'updates' | 'profiles';
 
 const TABS: ReadonlyArray<SettingsTab<TabId>> = [
   { id: 'general', label: 'General' },
   { id: 'board', label: 'Board' },
   { id: 'agent', label: 'Agent' },
-  { id: 'profiles', label: 'Profiles' },
   { id: 'updates', label: 'Updates' },
+  { id: 'profiles', label: 'Profiles' },
 ];
 
 interface SettingsDialogProps {
@@ -58,8 +58,8 @@ function notificationsText(available: boolean | null | undefined): string {
  * only one.
  */
 function ProfileNote() {
-  const { list, active } = useProfiles();
-  if (active === null || (list?.profiles.length ?? 0) < 2) return null;
+  const { active, hasMultipleProfiles } = useProfiles();
+  if (active === null || !hasMultipleProfiles) return null;
   return (
     <p className={styles.profileNote}>
       These settings belong to the profile <strong>{active.name}</strong>.
@@ -68,9 +68,9 @@ function ProfileNote() {
 }
 
 function BoardFolderSection({ appState, onAppState }: Pick<SettingsDialogProps, 'appState' | 'onAppState'>) {
-  const { list, active } = useProfiles();
+  const { active, hasMultipleProfiles } = useProfiles();
   const note =
-    active !== null && (list?.profiles.length ?? 0) > 1
+    active !== null && hasMultipleProfiles
       ? `The folder in your vault that holds the task files of the profile ${active.name}.`
       : "The folder in your vault that holds the board's task files.";
   return (
@@ -197,10 +197,10 @@ function TabPanel({ tab, selected, idFor, children }: TabPanelProps) {
 /**
  * The Settings dialog, in five tabs: General (the active profile's board folder, changed with the same checks as
  * setup, open at login and whether notifications work), Board (the active profile's age colours and the working
- * days each starts from), Agent (how **Open agent** starts the agent for the active profile), Profiles (making,
- * renaming and deleting profiles) and Updates (the running version and **Check for updates**). It opens on
- * General. **Done**, ⌘. or Esc closes it, and so does **New profile…**, so the new profile's setup screen shows.
- * The Agent tab starts afresh on a switch of profile, which deleting the active profile makes.
+ * days each starts from), Agent (how **Open agent** starts the agent for the active profile), Updates (the running
+ * version and **Check for updates**) and Profiles (making, renaming and deleting profiles). It opens on General.
+ * **Done**, ⌘. or Esc closes it, and so does **New profile…**, so the new profile's setup screen shows. The Agent
+ * tab starts afresh on a switch of profile, which deleting the active profile makes.
  */
 export function SettingsDialog({ appState, onAppState, onClose }: SettingsDialogProps) {
   const api = getMboardApi();
@@ -230,11 +230,11 @@ export function SettingsDialog({ appState, onAppState, onClose }: SettingsDialog
           <ProfileNote />
           <AgentSection key={activeProfileId ?? 'loading'} />
         </TabPanel>
-        <TabPanel tab="profiles" selected={selected} idFor={idFor}>
-          <ProfilesSection onNewProfile={onClose} />
-        </TabPanel>
         <TabPanel tab="updates" selected={selected} idFor={idFor}>
           <AppUpdatesSection />
+        </TabPanel>
+        <TabPanel tab="profiles" selected={selected} idFor={idFor}>
+          <ProfilesSection onNewProfile={onClose} />
         </TabPanel>
       </div>
       <footer className={styles.footer}>

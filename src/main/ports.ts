@@ -52,13 +52,7 @@ export interface AppSettingsStore {
  * The app's own settings as the rest of main sees them: the active profile's board folder, age colours and agent
  * settings, with the settings every profile shares. Never board data.
  */
-export interface Settings {
-  boardPath: string | null;
-  openAtLogin: boolean;
-  ageThresholds: AgeThresholds;
-  agent: AgentSettings;
-  windowBounds?: WindowBounds;
-}
+export type Settings = AppSettings & BoardSettings;
 
 /**
  * Reads and updates the settings, each in the file it belongs to: the active profile's in `profiles.json`, the
@@ -312,6 +306,8 @@ export interface Platform {
 export interface PlatformOptions {
   userDataPath: string;
   launchConfig: LaunchConfig;
+  /** The board folder an earlier mboard kept, whose fired reminders `reminders.json` may still hold aside. */
+  legacyRemindersBoard(): Promise<string | null>;
 }
 
 /** Builds the platform layer. Implemented by `src/main/platform`. */

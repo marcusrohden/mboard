@@ -86,6 +86,15 @@ describe('reminders', () => {
     expect(harness.notifier.requests).toHaveLength(2);
   });
 
+  it("checks another board's reminders as soon as it opens, as at launch", async () => {
+    const { harness } = await started('2026-11-16T10:00:00', []);
+    harness.board.switchTo('/vault/home', [task('tasks/A.md', { title: 'A' })]);
+    await flushPromises();
+    expect(harness.notifier.requests).toEqual([
+      { title: 'Due today: A', body: expect.any(String), taskId: 'tasks/A.md' },
+    ]);
+  });
+
   it('checks every 60 seconds and when the Mac wakes', async () => {
     const { harness } = await started('2026-11-16T08:00:00', [task('tasks/A.md')]);
     expect(harness.timers.intervals).toEqual([REMINDER_INTERVAL_MS]);

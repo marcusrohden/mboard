@@ -1,6 +1,6 @@
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { chmod, readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_AGE_THRESHOLDS,
   DEFAULT_AGENT_SETTINGS,
@@ -9,7 +9,7 @@ import {
   activeProfile,
   type ProfileLibrary,
 } from '../../domain';
-import { SETTINGS_FILE_NAME } from '../settings/settings-store';
+import { SETTINGS_FILE_NAME, SettingsStoreMessage } from '../settings/settings-store';
 import { createProfileSettings } from '../test-support/profile-settings';
 import { createTemporaryFolder, removeTemporaryFolder } from '../test-support/temporary-folder';
 import { FileProfileStore, PROFILES_FILE_NAME, ProfileStoreMessage, unreadableProfilesFileName } from './profile-store';
@@ -21,6 +21,8 @@ const LEGACY_SETTINGS = {
   ageThresholds: { nudgeFrom: 3, stallingFrom: 5, staleFrom: 10 },
   agent: { terminal: 'Terminal', command: 'claude-work', prompt: 'My own prompt', columns: ['In progress', 'Done'] },
 };
+
+const isRunningAsRoot = process.getuid?.() === 0;
 
 describe('FileProfileStore', () => {
   let userData: string;
@@ -122,6 +124,41 @@ describe('FileProfileStore', () => {
     const asideName = unreadableProfilesFileName(NOW);
     expect(await readdir(userData)).toContain(asideName);
     expect(await readFile(path.join(userData, asideName), 'utf8')).toBe('{ "profiles": [ broken');
+  });
+
+  it.skipIf(isRunningAsRoot)(
+    'makes no profile while settings.json cannot be read, so a later launch still finds the board',
+    async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const settingsPath = path.join(userData, SETTINGS_FILE_NAME);
+      await writeFile(settingsPath, JSON.stringify(LEGACY_SETTINGS));
+      await chmod(settingsPath, 0o000);
+
+      try {
+        await expect(createProfileSettings(userData).profiles.load()).rejects.toThrow(SettingsStoreMessage.notRead);
+      } finally {
+        await chmod(settingsPath, 0o644);
+      }
+      expect(await readdir(userData)).toEqual([SETTINGS_FILE_NAME]);
+      const library = await createProfileSettings(userData).profiles.load();
+      expect(activeProfile(library).boardPath).toBe(LEGACY_SETTINGS.boardPath);
+    },
+  );
+
+  it.skipIf(isRunningAsRoot)('leaves settings.json as it was when the first profile cannot be saved', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const settingsPath = path.join(userData, SETTINGS_FILE_NAME);
+    const settingsText = JSON.stringify(LEGACY_SETTINGS);
+    await writeFile(settingsPath, settingsText);
+    await chmod(userData, 0o555);
+
+    try {
+      await expect(createProfileSettings(userData).profiles.load()).rejects.toThrow(ProfileStoreMessage.notSaved);
+    } finally {
+      await chmod(userData, 0o755);
+    }
+    expect(await readdir(userData)).toEqual([SETTINGS_FILE_NAME]);
+    expect(await readFile(settingsPath, 'utf8')).toBe(settingsText);
   });
 
   it('says so in plain words when the profiles cannot be saved', async () => {

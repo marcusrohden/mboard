@@ -419,16 +419,19 @@ describe('Settings tabs', () => {
     const tab = (name: string) => within(settingsDialog()).getByRole('tab', { name });
     expect(tab('General').getAttribute('aria-selected')).toBe('true');
     expect(within(settingsDialog()).queryByRole('region', { name: 'App updates' })).toBeNull();
-    expect(tab('Updates').getAttribute('aria-keyshortcuts')).toBe('Alt+Meta+5');
+    expect(tab('Updates').getAttribute('aria-keyshortcuts')).toBe('Alt+Meta+4');
+    expect(tab('Profiles').getAttribute('aria-keyshortcuts')).toBe('Alt+Meta+5');
 
-    await user.keyboard('{Meta>}{Alt>}5{/Alt}{/Meta}');
+    await user.keyboard('{Meta>}{Alt>}4{/Alt}{/Meta}');
     expect(tab('Updates').getAttribute('aria-selected')).toBe('true');
     expect(section('App updates')).toBeTruthy();
+    await user.keyboard('{Meta>}{Alt>}5{/Alt}{/Meta}');
+    expect(section('Profiles')).toBeTruthy();
 
-    tab('Updates').focus();
+    tab('Profiles').focus();
     await user.keyboard('{ArrowLeft}');
-    expect(tab('Profiles').getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tab('Profiles'));
+    expect(tab('Updates').getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tab('Updates'));
     await user.keyboard('{ArrowLeft}');
     expect(tab('Agent').getAttribute('aria-selected')).toBe('true');
     await user.keyboard('{Home}');

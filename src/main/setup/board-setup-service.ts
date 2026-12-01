@@ -38,7 +38,7 @@ export const CONFIRMATION_EXPIRED_MESSAGE = 'Choose the folder again, then confi
 
 /** Why a folder another profile already uses can't be this profile's board folder too. */
 export function folderInUseMessage(profileName: string): string {
-  return `This folder is already the board for the profile “${profileName}”.`;
+  return `This folder is already the board folder of the profile “${profileName}”.`;
 }
 
 const NEEDS_SETUP: AppState = { kind: 'needsSetup' };

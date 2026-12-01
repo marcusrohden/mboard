@@ -8,7 +8,7 @@ Terms used across mboard's code, specs and tickets. Use these words; avoid the l
 - **Board folder**: the folder inside an Obsidian vault that holds the board: `tasks/`, `archive/` (each with its project folders), `projects/` (the project notes), `README.md` and, on older boards, `projects.md`. mboard's only data store. Each belongs to one profile.
 - **Profile**: a name with its own board folder, age colours, agent settings and saved prompts (ADR 0019). Open at login, notifications and app updates are shared by every profile. _Avoid_: workspace, account, board (a profile has a board).
 - **Active profile**: the profile whose board is open. Reminders, the menu-bar count and the agent follow it.
-- **Switch profile**: making another profile the active one, which opens its board, from the header's profile name, ⌃⌘1–9, or the setup screens. Off while a task is open. _Avoid_: change board folder (that changes the active profile's folder).
+- **Switch profile**: making another profile the active one, which opens its board, from the header's profile name, ⌃⌘1–9, or the setup screens. Off while a task or the Open agent dialog is open. _Avoid_: change board folder (that changes the active profile's folder).
 - **Vault**: an Obsidian vault, recognised by a `.obsidian/` config folder at its root.
 - **Outside edit**: any change to a file in the board folder that mboard didn't make itself, for example an edit in Obsidian, an Obsidian Kanban drag or an agent writing a file. Shown as it is; never recorded in the history log.
 
@@ -59,7 +59,7 @@ Terms used across mboard's code, specs and tickets. Use these words; avoid the l
 
 - **Shortcut**: a Command key chord, sometimes with Shift, Option or, for profiles, Control, that does what a button or control does. Every control shows its shortcut, faded, at its bottom right. _Avoid_: hotkey, accelerator (that's a native menu item's key).
 - **Markdown field**: a text area that shows its markdown rendered until it is clicked, then its source (ADR 0016): the description, the comment boxes and the agent prompt. The text is saved exactly as typed. _Avoid_: rich text editor (nothing is converted), preview.
-- **Settings**: the dialog that holds mboard's own settings: the active profile's board folder, age colours and agent, open at login, notifications, the profiles and app updates, in five tabs: General, Board, Agent, Profiles and Updates. Opened with the header's gear, **Settings…** in the app and tray menus, or Cmd+,.
+- **Settings**: the dialog that holds mboard's own settings: the active profile's board folder, age colours and agent, open at login, notifications, the profiles and app updates, in five tabs: General, Board, Agent, Updates and Profiles. Opened with the header's gear, **Settings…** in the app and tray menus, or Cmd+,.
 - **Agent**: the person's own AI coding agent, such as Claude Code or Codex, started by a shell command they set in Settings. mboard doesn't include one. _Avoid_: assistant, bot.
 - **Open agent**: starting the agent: the chosen terminal opens in the board folder and starts the agent with the **agent prompt** (ADR 0011). The header's Open agent opens the **Open agent dialog**, whose Open agent does it.
 - **Open agent dialog**: the dialog where a **saved prompt** is chosen, written and edited, its **prompt versions** compared and restored, and the agent opened (ADR 0014).

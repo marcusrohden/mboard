@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { ProfileList } from '../../shared/contract';
@@ -94,6 +94,41 @@ describe('the profile menu in the header', () => {
     await user.keyboard('{Escape}');
     await user.keyboard('{Control>}{Meta>}2{/Meta}{/Control}');
     expect(fake.api.switchProfile).toHaveBeenCalledWith('home');
+  });
+
+  it('takes the board off the screen while a switch runs, so nothing reaches the board being left', async () => {
+    const { user, fake } = await renderBoard(twoProfiles());
+    let finishSwitch: () => void = () => undefined;
+    const switchProfile = fake.api.switchProfile.getMockImplementation();
+    fake.api.switchProfile.mockImplementationOnce(
+      (id) =>
+        new Promise((resolve) => {
+          finishSwitch = () => void switchProfile?.(id).then(resolve);
+        }),
+    );
+
+    await user.keyboard('{Control>}{Meta>}2{/Meta}{/Control}');
+
+    expect(screen.getByRole('status').textContent).toBe('Switching profile…');
+    expect(screen.queryByRole('article', { name: 'Fix login' })).toBeNull();
+    await act(async () => finishSwitch());
+    expect(await screen.findByRole('article', { name: 'Book dentist' })).toBeTruthy();
+  });
+
+  it('turns switching off in Settings too while a task is open', async () => {
+    const { user, fake } = await renderBoard(twoProfiles());
+    await user.click(screen.getByRole('article', { name: 'Fix login' }));
+    act(() => fake.requestSettings());
+    const settings = await screen.findByRole('dialog', { name: 'Settings' });
+    await user.click(within(settings).getByRole('tab', { name: 'Profiles' }));
+    const profiles = within(settings).getByRole('region', { name: 'Profiles' });
+
+    const newProfile = within(profiles).getByRole('button', { name: /^New profile/ }) as HTMLButtonElement;
+    expect(newProfile.disabled).toBe(true);
+    expect(newProfile.getAttribute('title')).toBe('Close the task to switch profile.');
+    expect((within(profiles).getByRole('button', { name: /^Delete/ }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(within(profiles).getByRole('radio', { name: /Personal/ }));
+    expect((within(profiles).getByRole('button', { name: /^Delete/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('makes a new profile from the menu, then shows its setup screen', async () => {

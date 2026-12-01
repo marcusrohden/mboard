@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isRecord } from '../../domain';
 import { SerialQueue } from '../fs/serial-queue';
 import type { FiredKeysStore } from './adapters';
 
@@ -19,10 +20,6 @@ interface RemindersFile {
 
 const EMPTY_FILE: RemindersFile = { boards: {}, legacyKeys: null };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function readKeys(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : [];
 }
@@ -36,31 +33,51 @@ function parseRemindersFile(parsed: unknown): RemindersFile {
   return { boards, legacyKeys };
 }
 
+/** Which board folder the fired keys of an earlier mboard belong to: the one its `settings.json` kept, if any. */
+export type LegacyRemindersBoard = () => Promise<string | null>;
+
+const NO_LEGACY_BOARD: LegacyRemindersBoard = async () => null;
+
 /**
  * Keeps fired reminder keys in `reminders.json`, for each board folder on its own, so switching profile never
  * forgets another board's reminders (ADR 0019). A missing, unreadable or malformed file reads as "nothing has
- * fired". The keys an earlier mboard kept for its one board are adopted by the first board asked about, which is
- * that same board, since it opens first after the update. Reads and writes run one at a time, and writes go to a
- * temporary file first and are renamed into place, so a crash never leaves half a file.
+ * fired". The keys an earlier mboard kept for its one board are kept aside until that board, `legacyBoard`, is
+ * first asked about, and then become its own, so no other board can prune them. Reads and writes run one at a
+ * time, and writes go to a temporary file first and are renamed into place, so a crash never leaves half a file.
  */
-export function createFileFiredKeysStore(userDataPath: string): FiredKeysStore {
+export function createFileFiredKeysStore(
+  userDataPath: string,
+  legacyBoard: LegacyRemindersBoard = NO_LEGACY_BOARD,
+): FiredKeysStore {
   const filePath = path.join(userDataPath, REMINDERS_FILE_NAME);
   const queue = new SerialQueue();
 
-  async function load(boardPath: string): Promise<Set<string>> {
-    const { boards, legacyKeys } = await readRemindersFile(filePath);
-    const keys = boards[boardPath] ?? legacyKeys ?? [];
-    if (legacyKeys !== null) {
-      await writeRemindersFile(filePath, { ...boards, [boardPath]: [...keys].sort() }).catch((error: unknown) => {
-        console.error('mboard could not give its fired reminders to the open board:', error);
-      });
+  async function isLegacyBoard(boardPath: string): Promise<boolean> {
+    try {
+      const legacyBoardPath = await legacyBoard();
+      return legacyBoardPath !== null && path.resolve(legacyBoardPath) === path.resolve(boardPath);
+    } catch (error) {
+      console.error('mboard could not tell which board its earlier reminders belong to:', error);
+      return false;
     }
-    return new Set(keys);
+  }
+
+  async function load(boardPath: string): Promise<Set<string>> {
+    const file = await readRemindersFile(filePath);
+    const ownKeys = file.boards[boardPath];
+    if (ownKeys !== undefined || file.legacyKeys === null || !(await isLegacyBoard(boardPath))) {
+      return new Set(ownKeys ?? []);
+    }
+    const adopted: RemindersFile = { boards: { ...file.boards, [boardPath]: file.legacyKeys }, legacyKeys: null };
+    await writeRemindersFile(filePath, adopted).catch((error: unknown) => {
+      console.error('mboard could not give its earlier fired reminders to their board:', error);
+    });
+    return new Set(file.legacyKeys);
   }
 
   async function save(boardPath: string, keys: ReadonlySet<string>): Promise<void> {
-    const { boards } = await readRemindersFile(filePath);
-    await writeRemindersFile(filePath, { ...boards, [boardPath]: [...keys].sort() });
+    const file = await readRemindersFile(filePath);
+    await writeRemindersFile(filePath, { ...file, boards: { ...file.boards, [boardPath]: [...keys] } });
   }
 
   return {
@@ -77,9 +94,15 @@ async function readRemindersFile(filePath: string): Promise<RemindersFile> {
   }
 }
 
-async function writeRemindersFile(filePath: string, boards: FiredKeysByBoard): Promise<void> {
+function sortedBoards(boards: FiredKeysByBoard): FiredKeysByBoard {
+  return Object.fromEntries(Object.entries(boards).map(([board, keys]) => [board, [...keys].sort()]));
+}
+
+async function writeRemindersFile(filePath: string, { boards, legacyKeys }: RemindersFile): Promise<void> {
   const temporaryPath = `${filePath}.${process.pid}.tmp`;
-  const contents = `${JSON.stringify({ boards }, null, 2)}\n`;
+  const saved =
+    legacyKeys === null ? { boards: sortedBoards(boards) } : { boards: sortedBoards(boards), firedKeys: legacyKeys };
+  const contents = `${JSON.stringify(saved, null, 2)}\n`;
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeFile(temporaryPath, contents, 'utf8');
   await rename(temporaryPath, filePath);

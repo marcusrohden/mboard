@@ -20,10 +20,11 @@ import { buildColumnViews } from '../lib/board-view';
 import { filterReducer } from '../lib/filters';
 import { getMboardApi } from '../mboard-api';
 import { useMoveCommentPrompt } from '../move-comment/use-move-comment-prompt';
-import { useProfileShortcuts } from '../profiles/use-profile-shortcuts';
 import { ReminderBanner } from '../notices/ReminderBanner';
 import { useToasts } from '../notices/ToastProvider';
 import { UnreadableNotice } from '../notices/UnreadableNotice';
+import { useProfileSwitchBlock } from '../profiles/ProfilesProvider';
+import { useProfileShortcuts } from '../profiles/use-profile-shortcuts';
 import { EditProjectDialog } from '../projects/EditProjectDialog';
 import { taskCount } from '../projects/project-impact';
 import { useSettingsDialog } from '../settings/SettingsProvider';
@@ -42,6 +43,8 @@ import styles from './BoardScreen.module.css';
 
 /** Why profiles can't be switched while a task is open: its unsaved edits belong to this board. */
 const PROFILE_SWITCH_BLOCKED_BY_TASK = 'Close the task to switch profile.';
+/** Why profiles can't be switched while the Open agent dialog is open: its unsaved prompt belongs to this profile. */
+const PROFILE_SWITCH_BLOCKED_BY_AGENT = 'Close the Open agent dialog to switch profile.';
 
 function archivedCriteria(criteria: FilterCriteria): FilterCriteria {
   return { ...EMPTY_FILTER, query: criteria.query, projects: criteria.projects };
@@ -55,7 +58,7 @@ function renamedMessage(from: string, rename: ProjectRename): string {
  * The board screen: header, notices, the board or the archived view, the task detail drawer and the New task,
  * comment, Edit project, Delete task, Archive all and Open agent dialogs, all sharing the board's project colours.
  * Search and filters live here, in memory, and reset on launch and on a switch of profile; renaming a project
- * carries it over in the filter. Profiles can be switched only while no task is open.
+ * carries it over in the filter. Profiles can be switched only while no task and no Open agent dialog is open.
  */
 export function BoardScreen({ boardName }: { boardName: string }) {
   const { snapshot, banner, preferences, dismissBanner } = useBoardData();
@@ -86,8 +89,9 @@ export function BoardScreen({ boardName }: { boardName: string }) {
     searchRef.current?.select();
   });
   useTaskShortcuts(selection.selectedTask, tasks, commands, commentPrompt.open, deletePrompt.open);
-  const profileSwitchBlockedReason = selection.selectedTask === null ? null : PROFILE_SWITCH_BLOCKED_BY_TASK;
-  useProfileShortcuts(profileSwitchBlockedReason === null);
+  useProfileSwitchBlock(selection.selectedTask === null ? null : PROFILE_SWITCH_BLOCKED_BY_TASK);
+  useProfileSwitchBlock(isAgentDialogOpen ? PROFILE_SWITCH_BLOCKED_BY_AGENT : null);
+  useProfileShortcuts();
 
   const today = snapshot?.today ?? '';
   const thresholds = useAgeThresholds();
@@ -139,7 +143,6 @@ export function BoardScreen({ boardName }: { boardName: string }) {
       <div className={styles.screen}>
         <Header
           boardName={boardName}
-          profileSwitchBlockedReason={profileSwitchBlockedReason}
           criteria={criteria}
           projects={projectOptions}
           isArchivedView={isArchivedView}

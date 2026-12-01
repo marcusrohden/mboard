@@ -287,7 +287,10 @@ export function readProfileId(value: unknown): ProfileId {
   return value;
 }
 
-/** A profile's name as typed. Whether it can be used, for example whether it is taken, is the profile store's decision. */
+/**
+ * A profile's name as typed. Whether it can be used, for example whether it is taken, is the profile store's
+ * decision.
+ */
 export function readProfileName(value: unknown): string {
   return readBoundedString(value, "the profile's name", PROFILE_NAME_MAX_LENGTH);
 }

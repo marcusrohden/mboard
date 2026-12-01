@@ -1,4 +1,5 @@
 import { DEFAULT_AGENT_SETTINGS, sanitiseAgentSettings, type AgentSettings } from './agent';
+import { isRecord } from './records';
 import { DEFAULT_AGE_THRESHOLDS, sanitiseAgeThresholds, type AgeThresholds } from './staleness';
 
 /** A profile's id, made by main when the profile is created. */
@@ -117,13 +118,18 @@ function assertNameable(name: string, library: ProfileLibrary, id: ProfileId | n
   if (problem !== null) throw new Error(problem);
 }
 
+/** A name cut down to what a profile can have: one line, at most the longest a name can be, trimmed. */
+function fittedName(name: string): string {
+  return normaliseProfileName(name).slice(0, PROFILE_NAME_MAX_LENGTH).trim();
+}
+
 function folderName(boardPath: string | null): string {
   const name =
     boardPath
       ?.split('/')
       .filter((part) => part !== '')
       .at(-1) ?? '';
-  return normaliseProfileName(name).slice(0, PROFILE_NAME_MAX_LENGTH).trim();
+  return fittedName(name);
 }
 
 /**
@@ -169,19 +175,31 @@ export function renameProfile(library: ProfileLibrary, id: ProfileId, name: stri
 }
 
 /**
- * Deletes a profile. Deleting the active profile makes the one after it active, or the one before when it was
- * last. Its board folder is never touched.
+ * The profile that becomes active when the active profile `id` is deleted: the one after it, or the one before
+ * when it was last. `undefined` when it is the only one.
+ */
+export function profileAfterRemoving<Listed extends { id: ProfileId }>(
+  profiles: readonly Listed[],
+  id: ProfileId,
+): Listed | undefined {
+  const index = profiles.findIndex((profile) => profile.id === id);
+  const others = profiles.filter((profile) => profile.id !== id);
+  return others[Math.min(index, others.length - 1)];
+}
+
+/**
+ * Deletes a profile. Deleting the active profile makes `profileAfterRemoving` active. Its board folder is never
+ * touched.
  *
  * @throws Error with a user-presentable message when the profile is gone or is the only one left.
  */
 export function removeProfile(library: ProfileLibrary, id: ProfileId): ProfileLibrary {
   existing(library, id);
   if (library.profiles.length === 1) throw new Error(ProfileMessage.lastProfile);
-  const index = library.profiles.findIndex((profile) => profile.id === id);
   const profiles = library.profiles.filter((profile) => profile.id !== id);
   const keepsActive = library.activeId !== id && findProfile(library, library.activeId) !== null;
-  const neighbour = profiles[Math.min(index, profiles.length - 1)];
-  return { profiles, activeId: keepsActive ? library.activeId : (neighbour?.id ?? '') };
+  const activeId = keepsActive ? library.activeId : (profileAfterRemoving(library.profiles, id)?.id ?? '');
+  return { profiles, activeId };
 }
 
 /**
@@ -217,10 +235,6 @@ export function summariseProfiles(library: ProfileLibrary): ProfileList {
   };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /** Whether `value` can be a board folder: an absolute path on one line. */
 export function isBoardPath(value: unknown): value is string {
   return typeof value === 'string' && value.startsWith('/') && !/[\0\r\n]/.test(value);
@@ -245,7 +259,7 @@ export function sanitiseBoardSettings(raw: unknown): BoardSettings {
 }
 
 function readName(raw: unknown, position: number): string {
-  const name = typeof raw === 'string' ? normaliseProfileName(raw).slice(0, PROFILE_NAME_MAX_LENGTH).trim() : '';
+  const name = typeof raw === 'string' ? fittedName(raw) : '';
   return name || `Profile ${position}`;
 }
 

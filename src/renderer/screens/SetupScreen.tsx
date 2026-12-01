@@ -15,15 +15,14 @@ interface SetupScreenProps {
  * or ⌃⌘1–9 away.
  */
 export function SetupScreen({ onState }: SetupScreenProps) {
-  const { list, active } = useProfiles();
+  const { active, hasMultipleProfiles } = useProfiles();
   useProfileShortcuts();
-  const hasOtherProfiles = (list?.profiles.length ?? 0) > 1;
   const heading =
-    hasOtherProfiles && active !== null ? `Choose a board folder for ${active.name}` : 'Choose your board folder';
+    hasMultipleProfiles && active !== null ? `Choose a board folder for ${active.name}` : 'Choose your board folder';
 
   return (
     <main className={styles.screen}>
-      {hasOtherProfiles && <ProfileMenu fallbackName="" className={styles.profileMenu} />}
+      {hasMultipleProfiles && <ProfileMenu fallbackName="" className={styles.profileMenu} />}
       <h1 className={styles.heading}>{heading}</h1>
       <p className={styles.explanation}>
         mboard keeps every task as a markdown file in a folder of your choice. Pick an empty folder, or an existing
