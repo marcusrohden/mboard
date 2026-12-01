@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.17.0](https://github.com/marcusrohden/mboard/compare/v0.16.0...v0.17.0) (2026-12-01)
+
+### Features
+
+* add profiles, each with its own board and board settings ([#48](https://github.com/marcusrohden/mboard/pull/48)) ([be84b8d](https://github.com/marcusrohden/mboard/commit/be84b8d6506d2b88cf2bb74b02a893bf5a9810bf))
+
 ## [0.16.0](https://github.com/marcusrohden/mboard/compare/v0.15.0...v0.16.0) (2026-11-30)
 
 ### Features
