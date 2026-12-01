@@ -20,6 +20,7 @@ import type {
   TaskEdit,
   TaskId,
 } from '../shared/contract';
+import type { BoardSettings, ProfileId, ProfileLibrary, ProfileList } from '../domain';
 import type { LaunchConfig } from './launch-config';
 
 /** The single source of "now" in the main process. Tests replace it through `MBOARD_FAKE_NOW`. */
@@ -35,23 +36,112 @@ export interface WindowBounds {
   height: number;
 }
 
-/** The app's own settings, kept in `settings.json` in the user-data folder. Never board data. */
-export interface Settings {
-  boardPath: string | null;
+/** The settings every profile shares, kept in `settings.json` in the user-data folder. Never board data. */
+export interface AppSettings {
   openAtLogin: boolean;
-  ageThresholds: AgeThresholds;
-  agent: AgentSettings;
   windowBounds?: WindowBounds;
 }
 
 /** Reads and atomically updates `settings.json`. Missing or invalid settings read as the defaults. */
+export interface AppSettingsStore {
+  read(): Promise<AppSettings>;
+  update(patch: Partial<AppSettings>): Promise<AppSettings>;
+}
+
+/**
+ * The app's own settings as the rest of main sees them: the active profile's board folder, age colours and agent
+ * settings, with the settings every profile shares. Never board data.
+ */
+export type Settings = AppSettings & BoardSettings;
+
+/**
+ * Reads and updates the settings, each in the file it belongs to: the active profile's in `profiles.json`, the
+ * shared ones in `settings.json`. Missing or invalid settings read as the defaults.
+ */
 export interface SettingsStore {
   read(): Promise<Settings>;
   update(patch: Partial<Settings>): Promise<Settings>;
 }
 
-/** The age-colour thresholds, kept in `settings.json` and announced to listeners when they change. */
+/**
+ * The profiles, each with its own board folder and board settings, kept in `profiles.json` in the user-data folder
+ * (ADR 0019). Each change resolves with every profile as saved.
+ */
+export interface ProfileStore {
+  /**
+   * Reads the profiles. The first read ever makes one profile from the board an earlier mboard kept in
+   * `settings.json`, and saves it.
+   *
+   * @throws Error with a user-presentable message when the profiles can't be read or saved.
+   */
+  load(): Promise<ProfileLibrary>;
+  /**
+   * Adds a profile with no board folder yet and default settings, and makes it the active one.
+   *
+   * @throws Error with a user-presentable message when the name can't be used or the profiles can't be saved.
+   */
+  create(name: string): Promise<ProfileLibrary>;
+  /**
+   * Renames a profile.
+   *
+   * @throws Error with a user-presentable message when the profile is gone, the name can't be used or the
+   * profiles can't be saved.
+   */
+  rename(id: ProfileId, name: string): Promise<ProfileLibrary>;
+  /**
+   * Deletes a profile, making another active when it was the active one. Never touches its board folder.
+   *
+   * @throws Error with a user-presentable message when the profile is gone or is the last one.
+   */
+  remove(id: ProfileId): Promise<ProfileLibrary>;
+  /**
+   * Makes a profile the active one.
+   *
+   * @throws Error with a user-presentable message when the profile is gone.
+   */
+  activate(id: ProfileId): Promise<ProfileLibrary>;
+  /** Changes some of the active profile's board settings. */
+  updateActive(patch: Partial<BoardSettings>): Promise<ProfileLibrary>;
+}
+
+/**
+ * Lists, switches, creates, renames and deletes profiles (ADR 0019). Switching opens the new active profile's
+ * board and brings its age colours, agent settings and saved prompts with it. Listeners hear about every change.
+ */
+export interface Profiles {
+  list(): Promise<ProfileList>;
+  /**
+   * Makes a profile the active one and opens its board.
+   *
+   * @throws Error with a user-presentable message when the profile is gone.
+   */
+  switchTo(id: ProfileId): Promise<ProfileList>;
+  /**
+   * Adds a profile called `name` and switches to it, so its board folder can be chosen.
+   *
+   * @throws Error with a user-presentable message when the name can't be used.
+   */
+  create(name: string): Promise<ProfileList>;
+  /**
+   * Renames a profile.
+   *
+   * @throws Error with a user-presentable message when the profile is gone or the name can't be used.
+   */
+  rename(id: ProfileId, name: string): Promise<ProfileList>;
+  /**
+   * Deletes a profile and moves its saved prompts to the Trash. Deleting the active profile switches to another
+   * first. Its board folder is never touched.
+   *
+   * @throws Error with a user-presentable message when the profile is gone or is the last one.
+   */
+  remove(id: ProfileId): Promise<ProfileList>;
+  onChange(listener: (profiles: ProfileList) => void): () => void;
+}
+
+/** The age-colour thresholds, kept with the active profile and announced to listeners when they change. */
 export interface AgeThresholdsSetting {
+  /** Reads the active profile's thresholds, telling listeners when they differ from the ones in force. */
+  load(): Promise<void>;
   get(): AgeThresholds;
   set(next: AgeThresholds): Promise<AgeThresholds>;
   onChange(listener: (thresholds: AgeThresholds) => void): () => void;
@@ -63,6 +153,11 @@ export interface BoardSetupService {
   choose(path: string): Promise<FolderChoice>;
   confirm(path: string): Promise<FolderChoice>;
   retry(): Promise<AppState>;
+  /**
+   * Runs `prepare`, which changes the active profile, then opens the board folder settings now hold, one at a
+   * time with every other setup operation. Nothing changes when `prepare` throws.
+   */
+  reload(prepare: () => Promise<void>): Promise<AppState>;
 }
 
 /**
@@ -73,6 +168,8 @@ export interface BoardSetupService {
 export interface BoardService {
   open(boardPath: string): Promise<void>;
   close(): Promise<void>;
+  /** The folder of the open board, or `null` with none open. It always matches `snapshot()`. */
+  openBoardPath(): string | null;
   snapshot(): BoardSnapshot;
   onChange(listener: (snapshot: BoardSnapshot) => void): () => void;
   rescan(): Promise<void>;
@@ -97,8 +194,8 @@ export interface BoardService {
 }
 
 /**
- * The saved agent prompts and every version of each, kept in `agent-prompts.json` in the user-data folder
- * (ADR 0014). Each change resolves with the whole library as saved.
+ * The active profile's saved agent prompts and every version of each, kept in its `agent-prompts.json` (ADR 0014,
+ * ADR 0019). Each change resolves with the whole library as saved.
  */
 export interface AgentPromptStore {
   /** Reads the library. The first read ever starts it with the prompt `settings.json` used to keep. */
@@ -148,8 +245,10 @@ export interface AgentLauncher {
    * @throws Error with a user-presentable message when `agentSettingsProblem` finds a problem with them.
    */
   saveSettings(next: AgentSettings): Promise<AgentSettings>;
-  /** Tells `listener` the settings each time they are saved. Returns a function that stops listening. */
+  /** Tells `listener` the settings each time they are saved or reloaded. Returns a function that stops listening. */
   onSettingsChange(listener: (settings: AgentSettings) => void): () => void;
+  /** Reads the active profile's agent settings and tells listeners, after a switch of profile. */
+  reloadSettings(): Promise<AgentSettings>;
   /**
    * Opens the agent with the latest version of the saved prompt `promptId`. Resolves once the terminal has been
    * asked to start it.
@@ -207,6 +306,8 @@ export interface Platform {
 export interface PlatformOptions {
   userDataPath: string;
   launchConfig: LaunchConfig;
+  /** The board folder an earlier mboard kept, whose fired reminders `reminders.json` may still hold aside. */
+  legacyRemindersBoard(): Promise<string | null>;
 }
 
 /** Builds the platform layer. Implemented by `src/main/platform`. */

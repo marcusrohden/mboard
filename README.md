@@ -12,6 +12,7 @@ Every task is one markdown file in a board folder, so you can read and edit task
 - Comments show newest first. A comment's date can be changed when it was written after the fact, and when it is the latest comment the task's age follows it. A comment's text can be edited too, and then shows (edited) beside its date.
 - Moving a task to another column asks for an optional comment, except when work starts (To do to In progress). Every card has a comment button and a tick to complete it, top right, and a bin to delete it, bottom right.
 - **Open agent** opens your terminal (Ghostty or Terminal) with your AI agent, such as `claude`, `codex` or one of your shell aliases. First it shows your saved prompts: pick one, or write and edit them there. Every save keeps a version, with a diff of what changed, so an earlier one can be restored. The agent starts with the prompt and the tasks in the columns you choose, Done by default, for example to write up a timesheet.
+- Profiles, such as Work and Personal, each with its own board folder, age colours, agent settings and saved prompts. Switch with the profile's name at the top of the board, or ⌃⌘1–9. Your existing board becomes the first profile.
 - Every button and action has a Command shortcut, shown faded on the button.
 - Updates itself from GitHub releases.
 
@@ -57,6 +58,8 @@ Then move `out/mboard-darwin-arm64/mboard.app` into your **Applications** folder
    - a folder outside an Obsidian vault works too, after you confirm it.
 2. Allow notifications when macOS asks, so that due-date reminders can reach you. If they can't, reminders show in a banner on the board instead.
 
+To keep another board, add a profile with **New profile…** (⌃⌘N) in the list under the board's name, or in Settings › Profiles, then choose its folder the same way.
+
 mboard keeps running in the menu bar when you close its window, so reminders still arrive. Quit it from the menu bar icon or with ⌘Q. It opens at login unless you turn that off in Settings (⌘,).
 
 ## Updating
@@ -69,10 +72,10 @@ Every release is signed with the same certificate, so a new version keeps what y
 
 1. Turn off **Open at login** in Settings, then quit mboard.
 2. Move `/Applications/mboard.app` to the Bin.
-3. To remove its settings too, delete `~/Library/Application Support/mboard`.
+3. To remove its settings and profiles too, delete `~/Library/Application Support/mboard`.
 4. Versions up to 0.14.0 left an item called **mboard Safe Storage** in your login keychain. Newer versions don't use it, so you can delete it in Keychain Access.
 
-Your board folder and its task files are never touched.
+Your board folders and their task files are never touched.
 
 ## Documentation
 

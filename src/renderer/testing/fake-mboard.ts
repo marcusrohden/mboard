@@ -3,7 +3,13 @@ import {
   DEFAULT_AGE_THRESHOLDS,
   DEFAULT_AGENT_PROMPT,
   DEFAULT_AGENT_SETTINGS,
+  activateProfile,
   addAgentPrompt,
+  addProfile,
+  removeProfile,
+  renameProfile,
+  summariseProfiles,
+  type ProfileLibrary,
   addAgentPromptVersion,
   changeCommentDate,
   editComment,
@@ -33,6 +39,8 @@ import type {
   BoardSnapshot,
   MboardApi,
   Preferences,
+  ProfileId,
+  ProfileList,
   ProjectColours,
   ReminderBannerItem,
   Status,
@@ -61,6 +69,10 @@ export interface FakeMboardOptions {
   appUpdateStatus?: AppUpdateStatus;
   /** Whether the menu asked to open Settings before the app mounted. */
   pendingSettingsRequest?: boolean;
+  /** The profiles. One profile, `Board` with id `default` and the ready board's folder, unless set. */
+  profiles?: ProfileList;
+  /** The tasks on each inactive profile's board, shown after switching to it. */
+  profileTasks?: Record<ProfileId, Task[]>;
   now?: string;
   today?: string;
 }
@@ -79,11 +91,33 @@ export interface FakeMboard {
   pushPreferences(preferences: Preferences): void;
   pushAgeThresholds(thresholds: AgeThresholds): void;
   pushAppUpdateStage(stage: AppUpdateStage): void;
+  /** The profiles as the fake's main process holds them now. */
+  profiles(): ProfileList;
   /** Does what the app menu's Settings… does: leaves a request pending and pushes `openSettings`. */
   requestSettings(): void;
 }
 
 const READY_STATE: AppState = { kind: 'ready', boardPath: '/vault/Board', boardName: 'Board' };
+
+function libraryOf(list: ProfileList): ProfileLibrary {
+  const profiles = list.profiles.map((profile) => ({
+    ...profile,
+    ageThresholds: { ...DEFAULT_AGE_THRESHOLDS },
+    agent: { ...DEFAULT_AGENT_SETTINGS },
+  }));
+  return { profiles, activeId: list.activeId };
+}
+
+function firstProfiles(appState: AppState): ProfileList {
+  const boardPath =
+    appState.kind === 'ready' ? appState.boardPath : appState.kind === 'unavailable' ? appState.path : null;
+  return { profiles: [{ id: 'default', name: 'Board', boardPath }], activeId: 'default' };
+}
+
+function stateForBoard(boardPath: string | null): AppState {
+  if (boardPath === null) return { kind: 'needsSetup' };
+  return { kind: 'ready', boardPath, boardName: boardPath.slice(boardPath.lastIndexOf('/') + 1) };
+}
 
 function nameOf(id: TaskId): string {
   return id.slice(id.lastIndexOf('/') + 1).replace(/\.md$/, '');
@@ -129,11 +163,15 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
   let projectColours: Record<string, ProjectColour> = { ...options.projectColours };
   let appUpdateStatus = options.appUpdateStatus ?? { currentVersion: '0.1.0', stage: { kind: 'idle' } };
   let isSettingsRequested = options.pendingSettingsRequest ?? false;
+  let profileLibrary = libraryOf(options.profiles ?? firstProfiles(appState));
+  const profileTasks = new Map<ProfileId, Task[]>(Object.entries(options.profileTasks ?? {}));
+  let profileIds = 0;
   const now = options.now ?? TEST_NOW;
   const today = options.today ?? TEST_TODAY;
 
   const snapshotListeners: Listeners<BoardSnapshot> = new Set();
   const appStateListeners: Listeners<AppState> = new Set();
+  const profilesListeners: Listeners<ProfileList> = new Set();
   const openTaskListeners: Listeners<TaskId> = new Set();
   const bannerListeners: Listeners<ReminderBannerItem[]> = new Set();
   const preferencesListeners: Listeners<Preferences> = new Set();
@@ -156,6 +194,22 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     appUpdateStatus = { ...appUpdateStatus, stage };
     emitAll(appUpdateListeners, appUpdateStatus);
     return appUpdateStatus;
+  }
+
+  function changeProfiles(next: ProfileLibrary): ProfileList {
+    const previousId = profileLibrary.activeId;
+    profileLibrary = next;
+    if (next.activeId !== previousId) {
+      profileTasks.set(previousId, tasks);
+      tasks = [...(profileTasks.get(next.activeId) ?? [])];
+      const boardPath = next.profiles.find((profile) => profile.id === next.activeId)?.boardPath ?? null;
+      appState = stateForBoard(boardPath);
+      publish();
+      emitAll(appStateListeners, appState);
+    }
+    const list = summariseProfiles(profileLibrary);
+    emitAll(profilesListeners, list);
+    return list;
   }
 
   function find(id: TaskId): Task {
@@ -254,6 +308,19 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     chooseBoardFolder: vi.fn(async () => ({ kind: 'cancelled' as const })),
     confirmBoardFolder: vi.fn(async () => ({ kind: 'cancelled' as const })),
     retryOpenBoard: vi.fn(async () => appState),
+
+    getProfiles: vi.fn(async () => summariseProfiles(profileLibrary)),
+    switchProfile: vi.fn(async (id) =>
+      id === profileLibrary.activeId
+        ? summariseProfiles(profileLibrary)
+        : changeProfiles(activateProfile(profileLibrary, id)),
+    ),
+    createProfile: vi.fn(async (name) => {
+      profileIds += 1;
+      return changeProfiles(addProfile(profileLibrary, `profile-${profileIds}`, name));
+    }),
+    renameProfile: vi.fn(async (id, name) => changeProfiles(renameProfile(profileLibrary, id, name))),
+    deleteProfile: vi.fn(async (id) => changeProfiles(removeProfile(profileLibrary, id))),
 
     getSnapshot: vi.fn(async () => snapshot()),
     createTask: vi.fn(async (input) => {
@@ -467,6 +534,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
 
     onSnapshot: vi.fn((listener) => subscribe(snapshotListeners, listener)),
     onAppState: vi.fn((listener) => subscribe(appStateListeners, listener)),
+    onProfiles: vi.fn((listener) => subscribe(profilesListeners, listener)),
     onOpenTask: vi.fn((listener) => subscribe(openTaskListeners, listener)),
     onReminderBanner: vi.fn((listener) => subscribe(bannerListeners, listener)),
     onPreferences: vi.fn((listener) => subscribe(preferencesListeners, listener)),
@@ -509,6 +577,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
       emitAll(ageThresholdsListeners, ageThresholds);
     },
     pushAppUpdateStage: (stage) => void setAppUpdateStage(stage),
+    profiles: () => summariseProfiles(profileLibrary),
     requestSettings() {
       isSettingsRequested = true;
       emitAll(openSettingsListeners, undefined);

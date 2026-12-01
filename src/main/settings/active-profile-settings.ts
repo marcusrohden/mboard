@@ -1,0 +1,47 @@
+import { activeProfile, type BoardSettings } from '../../domain';
+import type { AppSettings, AppSettingsStore, ProfileStore, Settings, SettingsStore } from '../ports';
+
+function boardPatch({ boardPath, ageThresholds, agent }: Partial<Settings>): Partial<BoardSettings> {
+  return {
+    ...(boardPath !== undefined && { boardPath }),
+    ...(ageThresholds !== undefined && { ageThresholds }),
+    ...(agent !== undefined && { agent }),
+  };
+}
+
+function appPatch({ openAtLogin, windowBounds }: Partial<Settings>): Partial<AppSettings> {
+  return {
+    ...(openAtLogin !== undefined && { openAtLogin }),
+    ...(windowBounds !== undefined && { windowBounds }),
+  };
+}
+
+function isEmpty(patch: object): boolean {
+  return Object.keys(patch).length === 0;
+}
+
+/**
+ * The settings as the rest of main sees them (ADR 0019): the active profile's board folder, age colours and agent
+ * settings from `profiles.json`, with open at login and the window bounds from `settings.json`. An update writes
+ * each setting to the file it belongs to.
+ */
+export class ActiveProfileSettings implements SettingsStore {
+  constructor(
+    private readonly app: AppSettingsStore,
+    private readonly profiles: Pick<ProfileStore, 'load' | 'updateActive'>,
+  ) {}
+
+  async read(): Promise<Settings> {
+    const [app, library] = await Promise.all([this.app.read(), this.profiles.load()]);
+    const { boardPath, ageThresholds, agent } = activeProfile(library);
+    return { ...app, boardPath, ageThresholds, agent };
+  }
+
+  async update(patch: Partial<Settings>): Promise<Settings> {
+    const board = boardPatch(patch);
+    const app = appPatch(patch);
+    if (!isEmpty(board)) await this.profiles.updateActive(board);
+    if (!isEmpty(app)) await this.app.update(app);
+    return this.read();
+  }
+}

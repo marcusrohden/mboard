@@ -33,14 +33,14 @@ function createNotifierFactory(userDataPath: string, launchConfig: LaunchConfig)
  * Builds the menu-bar platform layer for the real app. Call `start` once Electron is ready and the board
  * service exists: it creates the tray, so it must not run before `app.whenReady()`.
  */
-export const createPlatform: PlatformFactory = ({ userDataPath, launchConfig }) => {
+export const createPlatform: PlatformFactory = ({ userDataPath, launchConfig, legacyRemindersBoard }) => {
   const adapters: PlatformAdapters = {
     createTray: createElectronTray,
     createNotifier: createNotifierFactory(userDataPath, launchConfig),
     loginItem: electronLoginItem,
     powerMonitor: electronPowerMonitor,
     timers: realTimers,
-    firedKeys: createFileFiredKeysStore(userDataPath),
+    firedKeys: createFileFiredKeysStore(userDataPath, legacyRemindersBoard),
     reportError,
   };
   return createMenuBarPlatform({ launchConfig, adapters });

@@ -10,9 +10,10 @@ import {
 } from '../../domain';
 import type { AppState } from '../../shared/contract';
 import { FileBoardService } from '../board/board-service';
-import { FileSettingsStore } from '../settings/settings-store';
+import type { ProfileStore, SettingsStore } from '../ports';
 import { FakeClock } from '../test-support/board-test-kit';
 import { inertFolderWatch } from '../test-support/folder-watching';
+import { createProfileSettings } from '../test-support/profile-settings';
 import { createTemporaryFolder, listFilesRecursively, removeTemporaryFolder } from '../test-support/temporary-folder';
 import { FolderTrash } from '../trash/folder-trash';
 import { checkBoardFolder, probeFolder } from './board-folder';
@@ -20,19 +21,23 @@ import {
   CONFIRMATION_EXPIRED_MESSAGE,
   FileBoardSetupService,
   UNUSABLE_FOLDER_MESSAGES,
+  folderInUseMessage,
+  type BoardFolderOwners,
   type BoardSetupOptions,
 } from './board-setup-service';
 
 let root: string;
 let vault: string;
 let outside: string;
-let settings: FileSettingsStore;
+let settings: SettingsStore;
+let profiles: ProfileStore;
+let boardFolderOwners: BoardFolderOwners;
 let board: FileBoardService;
 let onFirstSetup: ReturnType<typeof vi.fn<() => Promise<void>>>;
 const services: FileBoardSetupService[] = [];
 
 function createSetup(overrides: Partial<BoardSetupOptions> = {}): FileBoardSetupService {
-  const service = new FileBoardSetupService({ settings, board, onFirstSetup, ...overrides });
+  const service = new FileBoardSetupService({ settings, board, boardFolderOwners, onFirstSetup, ...overrides });
   services.push(service);
   return service;
 }
@@ -50,7 +55,7 @@ beforeEach(async () => {
   vault = await folder(root, 'Vault');
   await folder(vault, '.obsidian');
   outside = await folder(root, 'Elsewhere');
-  settings = new FileSettingsStore(await folder(root, 'user-data'));
+  ({ settings, profiles, boardFolderOwners } = createProfileSettings(await folder(root, 'user-data')));
   board = new FileBoardService({
     clock: new FakeClock(new Date(2026, 10, 16, 9, 30, 0)),
     trash: new FolderTrash(path.join(root, 'Trash')),
@@ -214,6 +219,86 @@ describe('choosing a board folder', () => {
 
   it('refuses a relative path', async () => {
     await expect(createSetup().choose('Vault/Board')).rejects.toThrow("That isn't a valid folder path.");
+  });
+
+  it("refuses another profile's board folder, without writing to it", async () => {
+    const work = await folder(vault, 'Work');
+    const setup = createSetup();
+    await setup.choose(work);
+    await profiles.rename('default', 'Work');
+    await profiles.create('Personal');
+
+    expect(await setup.choose(work)).toEqual({ kind: 'rejected', path: work, message: folderInUseMessage('Work') });
+    expect((await settings.read()).boardPath).toBeNull();
+    expect(await listFilesRecursively(work)).toEqual(['README.md']);
+  });
+
+  it('lets a profile choose its own board folder again', async () => {
+    const work = await folder(vault, 'Work');
+    const setup = createSetup();
+    await setup.choose(work);
+
+    expect(await setup.choose(work)).toMatchObject({ kind: 'accepted' });
+  });
+
+  it("runs the first-setup step only for the first profile's board folder", async () => {
+    const setup = createSetup();
+    await setup.choose(await folder(vault, 'Work'));
+    await profiles.create('Personal');
+    await setup.choose(await folder(vault, 'Personal'));
+
+    expect(onFirstSetup).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('reloading after a switch of profile', () => {
+  it("opens the newly active profile's board once its change is made, and tells listeners", async () => {
+    const work = await folder(vault, 'Work');
+    const personal = await folder(vault, 'Personal');
+    const setup = createSetup();
+    await setup.choose(work);
+    await profiles.create('Personal');
+    await setup.choose(personal);
+    const states: AppState[] = [];
+    setup.onStateChange((state) => states.push(state));
+
+    const state = await setup.reload(async () => {
+      await profiles.activate('default');
+    });
+
+    expect(state).toEqual({ kind: 'ready', boardPath: work, boardName: 'Work' });
+    expect(board.openBoardPath()).toBe(work);
+    expect(states).toEqual([state]);
+  });
+
+  it('needs setup for a new profile without a board folder, closing the open board', async () => {
+    const setup = createSetup();
+    await setup.choose(await folder(vault, 'Work'));
+
+    expect(await setup.reload(async () => void (await profiles.create('Personal')))).toEqual({ kind: 'needsSetup' });
+    expect(board.openBoardPath()).toBeNull();
+  });
+
+  it('changes nothing when the change fails', async () => {
+    const work = await folder(vault, 'Work');
+    const setup = createSetup();
+    await setup.choose(work);
+
+    await expect(setup.reload(() => profiles.activate('gone').then(() => undefined))).rejects.toThrow(
+      /no longer exists/,
+    );
+    expect(await setup.getAppState()).toMatchObject({ kind: 'ready', boardPath: work });
+    expect(board.openBoardPath()).toBe(work);
+  });
+
+  it('no longer uses MBOARD_BOARD_PATH once the profile changes', async () => {
+    const work = await folder(vault, 'Work');
+    await settings.update({ boardPath: work });
+    const launchBoard = await folder(vault, 'Launch');
+    const setup = createSetup({ launchBoardPath: launchBoard });
+    await setup.start();
+
+    expect(await setup.reload(async () => undefined)).toMatchObject({ kind: 'ready', boardPath: work });
   });
 });
 

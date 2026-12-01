@@ -17,7 +17,7 @@ function section(name: string): HTMLElement {
   return within(settingsDialog()).getByRole('region', { name });
 }
 
-type SettingsTabName = 'General' | 'Board' | 'Agent' | 'Updates';
+type SettingsTabName = 'General' | 'Board' | 'Agent' | 'Profiles' | 'Updates';
 
 async function showTab(user: Awaited<ReturnType<typeof renderBoard>>['user'], name: SettingsTabName): Promise<void> {
   await user.click(within(settingsDialog()).getByRole('tab', { name }));
@@ -135,7 +135,7 @@ describe('Settings sections', () => {
     );
     expect(await within(section('Board folder')).findByText('/vault/Work')).toBeTruthy();
     await user.click(within(settingsDialog()).getByRole('button', { name: 'Done' }));
-    expect(screen.getByRole('heading', { name: 'Work' })).toBeTruthy();
+    expect(screen.getByRole('searchbox', { name: 'Search tasks' })).toBeTruthy();
   });
 
   it('shows a rejected folder inline and keeps the current one', async () => {
@@ -414,21 +414,26 @@ describe('Settings agent', () => {
 });
 
 describe('Settings tabs', () => {
-  it('opens on General, and shows each tab from the tab bar, with ⌥⌘1 to ⌥⌘4 and with the arrow keys', async () => {
+  it('opens on General, and shows each tab from the tab bar, with ⌥⌘1 to ⌥⌘5 and with the arrow keys', async () => {
     const { user } = await openFromGear();
     const tab = (name: string) => within(settingsDialog()).getByRole('tab', { name });
     expect(tab('General').getAttribute('aria-selected')).toBe('true');
     expect(within(settingsDialog()).queryByRole('region', { name: 'App updates' })).toBeNull();
     expect(tab('Updates').getAttribute('aria-keyshortcuts')).toBe('Alt+Meta+4');
+    expect(tab('Profiles').getAttribute('aria-keyshortcuts')).toBe('Alt+Meta+5');
 
     await user.keyboard('{Meta>}{Alt>}4{/Alt}{/Meta}');
     expect(tab('Updates').getAttribute('aria-selected')).toBe('true');
     expect(section('App updates')).toBeTruthy();
+    await user.keyboard('{Meta>}{Alt>}5{/Alt}{/Meta}');
+    expect(section('Profiles')).toBeTruthy();
 
-    tab('Updates').focus();
+    tab('Profiles').focus();
+    await user.keyboard('{ArrowLeft}');
+    expect(tab('Updates').getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tab('Updates'));
     await user.keyboard('{ArrowLeft}');
     expect(tab('Agent').getAttribute('aria-selected')).toBe('true');
-    expect(document.activeElement).toBe(tab('Agent'));
     await user.keyboard('{Home}');
     expect(tab('General').getAttribute('aria-selected')).toBe('true');
 
@@ -475,5 +480,93 @@ describe('Settings agent columns', () => {
     await user.click(columnBox('In progress'));
     expect(openAgent().disabled).toBe(false);
     expect(openAgent().title).toBe('Choose a prompt and open your agent with the tasks in In progress and Done');
+  });
+});
+
+describe('Settings profiles', () => {
+  const twoProfiles: FakeMboardOptions = {
+    profiles: {
+      profiles: [
+        { id: 'default', name: 'Work', boardPath: '/vault/Board' },
+        { id: 'home', name: 'Personal', boardPath: null },
+      ],
+      activeId: 'default',
+    },
+  };
+
+  function profileRows(): string[] {
+    const list = within(section('Profiles')).getByRole('radiogroup', { name: 'Profiles' });
+    return within(list)
+      .getAllByRole('radio')
+      .map((radio) => radio.closest('label')?.textContent ?? '');
+  }
+
+  it('lists every profile with its board folder, starting on the active one', async () => {
+    await openFromGear(twoProfiles, 'Profiles');
+    expect(profileRows()).toEqual(['WorkActive/vault/Board', 'PersonalNo board folder yet']);
+    expect((within(section('Profiles')).getByRole('radio', { name: /Work/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('renames the picked profile', async () => {
+    const { user, fake } = await openFromGear(twoProfiles, 'Profiles');
+    await user.click(within(section('Profiles')).getByRole('radio', { name: /Personal/ }));
+    await user.click(within(section('Profiles')).getByRole('button', { name: /^Rename/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Rename profile' });
+    const name = within(dialog).getByLabelText('Name');
+    await user.clear(name);
+    await user.type(name, 'Home{Enter}');
+
+    expect(fake.api.renameProfile).toHaveBeenCalledWith('home', 'Home');
+    expect(screen.queryByRole('dialog', { name: 'Rename profile' })).toBeNull();
+    expect(profileRows()).toEqual(['WorkActive/vault/Board', 'HomeNo board folder yet']);
+  });
+
+  it('deletes the picked profile once confirmed, saying its board folder stays', async () => {
+    const { user, fake } = await openFromGear(twoProfiles, 'Profiles');
+    await user.click(within(section('Profiles')).getByRole('radio', { name: /Personal/ }));
+    await user.click(within(section('Profiles')).getByRole('button', { name: /^Delete/ }));
+    const confirm = screen.getByRole('alertdialog', { name: 'Delete the profile Personal?' });
+    expect(within(confirm).getByText(/board folder and task files stay where they are/)).toBeTruthy();
+
+    await user.click(within(confirm).getByRole('button', { name: /^Delete profile/ }));
+
+    expect(fake.api.deleteProfile).toHaveBeenCalledWith('home');
+    expect(profileRows()).toEqual(['WorkActive/vault/Board']);
+  });
+
+  it('says deleting the active profile switches to another first', async () => {
+    const { user } = await openFromGear(twoProfiles, 'Profiles');
+    await user.keyboard('{Meta>}{Alt>}{Shift>}{Backspace}{/Shift}{/Alt}{/Meta}');
+    const confirm = screen.getByRole('alertdialog', { name: 'Delete the profile Work?' });
+    expect(within(confirm).getByText(/mboard switches to Personal first/)).toBeTruthy();
+  });
+
+  it('keeps the last profile', async () => {
+    await openFromGear({}, 'Profiles');
+    expect((within(section('Profiles')).getByRole('button', { name: /^Delete/ }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it('closes Settings for New profile…, so the new profile’s setup screen shows', async () => {
+    const { user, fake } = await openFromGear(twoProfiles, 'Profiles');
+    await user.click(within(section('Profiles')).getByRole('button', { name: /^New profile/ }));
+
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
+    const dialog = screen.getByRole('dialog', { name: 'New profile' });
+    await user.type(within(dialog).getByLabelText('Name'), 'Side project{Enter}');
+
+    expect(fake.api.createProfile).toHaveBeenCalledWith('Side project');
+    expect(await screen.findByRole('heading', { name: 'Choose a board folder for Side project' })).toBeTruthy();
+  });
+
+  it('says which profile the Board and Agent tabs belong to, once there are two', async () => {
+    const { user } = await openFromGear(twoProfiles, 'Board');
+    const boardPanel = within(settingsDialog()).getByRole('tabpanel', { name: 'Board' });
+    expect(within(boardPanel).getByText(/These settings belong to the profile/).textContent).toBe(
+      'These settings belong to the profile Work.',
+    );
+    await showTab(user, 'General');
+    expect(within(settingsDialog()).getByText(/task files of the profile Work/)).toBeTruthy();
   });
 });

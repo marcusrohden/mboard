@@ -7,6 +7,8 @@ import type {
   LocalDate,
   LocalDateTime,
   NewTaskInput,
+  ProfileId,
+  ProfileList,
   ProjectColour,
   ProjectColours,
   ReminderBannerItem,
@@ -35,6 +37,9 @@ export type {
   LocalDate,
   LocalDateTime,
   NewTaskInput,
+  ProfileId,
+  ProfileList,
+  ProfileSummary,
   ProjectColour,
   ProjectColours,
   ReminderBannerItem,
@@ -132,6 +137,23 @@ export interface MboardInvokeApi {
   confirmBoardFolder(path: string): Promise<FolderChoice>;
   retryOpenBoard(): Promise<AppState>;
 
+  /** Every profile, in the order they were created, and the active one, whose board is open (ADR 0019). */
+  getProfiles(): Promise<ProfileList>;
+  /** Makes a profile the active one and opens its board. The new app state arrives as a push. */
+  switchProfile(id: ProfileId): Promise<ProfileList>;
+  /**
+   * Adds a profile called `name`, with no board folder yet and default settings, and switches to it, so its board
+   * folder can be chosen. Rejects a name that `profileNameProblem` finds a problem with.
+   */
+  createProfile(name: string): Promise<ProfileList>;
+  /** Renames a profile. Rejects a name that `profileNameProblem` finds a problem with. */
+  renameProfile(id: ProfileId, name: string): Promise<ProfileList>;
+  /**
+   * Deletes a profile and moves its saved prompts to the Trash, switching to another first when it is the active
+   * one. Its board folder is never touched. Rejects deleting the last profile.
+   */
+  deleteProfile(id: ProfileId): Promise<ProfileList>;
+
   getSnapshot(): Promise<BoardSnapshot>;
   createTask(input: NewTaskInput): Promise<Task>;
   editTask(id: TaskId, edit: TaskEdit): Promise<Task>;
@@ -217,6 +239,7 @@ export interface MboardInvokeApi {
 export interface MboardEventApi {
   onSnapshot(listener: (snapshot: BoardSnapshot) => void): () => void;
   onAppState(listener: (state: AppState) => void): () => void;
+  onProfiles(listener: (profiles: ProfileList) => void): () => void;
   onOpenTask(listener: (id: TaskId) => void): () => void;
   onReminderBanner(listener: (items: ReminderBannerItem[]) => void): () => void;
   onPreferences(listener: (preferences: Preferences) => void): () => void;
@@ -236,6 +259,7 @@ export type InvokeMethod = keyof MboardInvokeApi;
 export interface MboardEventPayloads {
   snapshot: BoardSnapshot;
   appState: AppState;
+  profiles: ProfileList;
   openTask: TaskId;
   reminderBanner: ReminderBannerItem[];
   preferences: Preferences;
@@ -251,6 +275,7 @@ export type EventName = keyof MboardEventPayloads;
 export const EVENT_SUBSCRIBERS = {
   snapshot: 'onSnapshot',
   appState: 'onAppState',
+  profiles: 'onProfiles',
   openTask: 'onOpenTask',
   reminderBanner: 'onReminderBanner',
   preferences: 'onPreferences',
@@ -270,6 +295,11 @@ export const IPC = {
     chooseBoardFolder: 'app:chooseBoardFolder',
     confirmBoardFolder: 'app:confirmBoardFolder',
     retryOpenBoard: 'app:retryOpenBoard',
+    getProfiles: 'profiles:getProfiles',
+    switchProfile: 'profiles:switchProfile',
+    createProfile: 'profiles:createProfile',
+    renameProfile: 'profiles:renameProfile',
+    deleteProfile: 'profiles:deleteProfile',
     getSnapshot: 'board:getSnapshot',
     createTask: 'board:createTask',
     editTask: 'board:editTask',
@@ -310,6 +340,7 @@ export const IPC = {
   events: {
     snapshot: 'board:snapshot',
     appState: 'app:state',
+    profiles: 'profiles:changed',
     openTask: 'app:openTask',
     reminderBanner: 'platform:reminderBanner',
     preferences: 'platform:preferences',

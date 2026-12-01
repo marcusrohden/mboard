@@ -34,11 +34,23 @@ export class FakeClock implements Clock {
   }
 }
 
+/** The board folder a `FakeBoard` starts with open. */
+export const FAKE_BOARD_PATH = '/vault/board';
+
 export class FakeBoard {
   tasks: Task[] = [];
+  boardPath: string | null = FAKE_BOARD_PATH;
   private readonly listeners = new Set<(snapshot: BoardSnapshot) => void>();
 
+  openBoardPath = (): string | null => this.boardPath;
+
   snapshot = (): BoardSnapshot => ({ tasks: [...this.tasks], unreadable: [], projectColours: {}, now: '', today: '' });
+
+  /** Opens another board folder holding `tasks`, as a switch of profile does. */
+  switchTo(boardPath: string, tasks: Task[]): void {
+    this.boardPath = boardPath;
+    this.setTasks(tasks);
+  }
 
   onChange = (listener: (snapshot: BoardSnapshot) => void): (() => void) => {
     this.listeners.add(listener);
@@ -61,7 +73,7 @@ export class FakeSettings {
 
   constructor(initial: Partial<Settings> = {}) {
     this.value = {
-      boardPath: '/vault/board',
+      boardPath: FAKE_BOARD_PATH,
       openAtLogin: true,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
@@ -88,19 +100,28 @@ export class FakeNotifier implements Notifier {
   };
 }
 
+/** Fired keys in memory, for each board folder. `keys` are the ones of the board `FakeBoard` starts with. */
 export class MemoryFiredKeysStore implements FiredKeysStore {
-  keys: Set<string>;
+  readonly boards = new Map<string, Set<string>>();
   saveCount = 0;
 
   constructor(initial: Iterable<string> = []) {
-    this.keys = new Set(initial);
+    this.boards.set(FAKE_BOARD_PATH, new Set(initial));
   }
 
-  load = async (): Promise<Set<string>> => new Set(this.keys);
+  get keys(): Set<string> {
+    return this.boards.get(FAKE_BOARD_PATH) ?? new Set();
+  }
 
-  save = async (keys: ReadonlySet<string>): Promise<void> => {
+  set keys(keys: Set<string>) {
+    this.boards.set(FAKE_BOARD_PATH, new Set(keys));
+  }
+
+  load = async (boardPath: string): Promise<Set<string>> => new Set(this.boards.get(boardPath) ?? []);
+
+  save = async (boardPath: string, keys: ReadonlySet<string>): Promise<void> => {
     this.saveCount++;
-    this.keys = new Set(keys);
+    this.boards.set(boardPath, new Set(keys));
   };
 }
 

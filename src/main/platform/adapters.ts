@@ -32,10 +32,10 @@ export interface TimerPort {
   every(intervalMs: number, callback: () => void): () => void;
 }
 
-/** Persists the set of reminder keys that have already fired. */
+/** Persists the reminder keys that have already fired, for each board folder on its own. */
 export interface FiredKeysStore {
-  load(): Promise<Set<string>>;
-  save(keys: ReadonlySet<string>): Promise<void>;
+  load(boardPath: string): Promise<Set<string>>;
+  save(boardPath: string, keys: ReadonlySet<string>): Promise<void>;
 }
 
 /** What a notifier needs from the running app: the clock for its log, and the way to open the window on a click. */

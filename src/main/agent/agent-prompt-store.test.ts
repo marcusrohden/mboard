@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AgentPromptMessage, DEFAULT_AGENT_PROMPT, latestVersion, type AgentPromptLibrary } from '../../domain';
 import { FakeClock } from '../platform/testing/fakes';
-import { FileSettingsStore, SETTINGS_FILE_NAME } from '../settings/settings-store';
+import { FileAppSettingsStore, SETTINGS_FILE_NAME } from '../settings/settings-store';
 import { createTemporaryFolder, removeTemporaryFolder } from '../test-support/temporary-folder';
 import {
   AGENT_PROMPTS_FILE_NAME,
@@ -25,7 +25,7 @@ describe('FileAgentPromptStore', () => {
 
   function store(legacyPrompt = async () => 'Prompt from settings'): FileAgentPromptStore {
     return new FileAgentPromptStore({
-      userDataPath: userData,
+      directory: userData,
       clock,
       legacyPrompt,
       newId: () => `prompt-${(ids += 1)}`,
@@ -46,13 +46,13 @@ describe('FileAgentPromptStore', () => {
     await removeTemporaryFolder(userData);
   });
 
-  it('starts the library with the customised prompt settings.json kept, before a settings save drops it', async () => {
+  it('starts the library with the customised prompt settings.json kept, which a settings save leaves alone', async () => {
     const settingsPath = path.join(userData, SETTINGS_FILE_NAME);
     await writeFile(
       settingsPath,
       JSON.stringify({ agent: { terminal: 'Terminal', command: 'codex', prompt: 'My own prompt', columns: ['Done'] } }),
     );
-    const settings = new FileSettingsStore(userData);
+    const settings = new FileAppSettingsStore(userData);
     const prompts = store(() => settings.legacyAgentPrompt());
 
     const library = await prompts.load();
@@ -71,13 +71,14 @@ describe('FileAgentPromptStore', () => {
     expect(JSON.parse(await readFile(settingsPath, 'utf8')).agent).toEqual({
       terminal: 'Terminal',
       command: 'codex',
+      prompt: 'My own prompt',
       columns: ['Done'],
     });
     await expect(store(async () => 'Something else').load()).resolves.toEqual(library);
   });
 
   it('starts with the default prompt when settings.json has none', async () => {
-    const settings = new FileSettingsStore(userData);
+    const settings = new FileAppSettingsStore(userData);
     const library = await store(() => settings.legacyAgentPrompt()).load();
     expect(library.prompts.map((prompt) => latestVersion(prompt).text)).toEqual([DEFAULT_AGENT_PROMPT]);
   });
@@ -145,7 +146,7 @@ describe('FileAgentPromptStore', () => {
 
   it('says so in plain words when the prompts file cannot be written', async () => {
     const prompts = new FileAgentPromptStore({
-      userDataPath: path.join(userData, SETTINGS_FILE_NAME, 'not-a-folder'),
+      directory: path.join(userData, SETTINGS_FILE_NAME, 'not-a-folder'),
       clock,
       legacyPrompt: async () => '',
     });

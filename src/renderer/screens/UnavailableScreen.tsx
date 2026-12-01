@@ -1,4 +1,7 @@
 import type { AppState, UnavailableReason } from '../../shared/contract';
+import { ProfileMenu } from '../profiles/ProfileMenu';
+import { useProfiles } from '../profiles/ProfilesProvider';
+import { useProfileShortcuts } from '../profiles/use-profile-shortcuts';
 import { useRunCommand } from '../state/use-run-command';
 import { Button } from '../ui/Button';
 import { FolderPicker } from './FolderPicker';
@@ -17,10 +20,13 @@ interface UnavailableScreenProps {
 }
 
 /**
- * Shown when the saved board folder can't be opened. Offers to try again or to choose another folder.
+ * Shown when the active profile's board folder can't be opened. Offers to try again or to choose another folder,
+ * and, with more than one profile, the profile list, so another profile is a click or ⌃⌘1–9 away.
  */
 export function UnavailableScreen({ path, reason, onState }: UnavailableScreenProps) {
   const run = useRunCommand();
+  const { hasMultipleProfiles } = useProfiles();
+  useProfileShortcuts();
 
   async function retry(): Promise<void> {
     const result = await run((api) => api.retryOpenBoard());
@@ -29,6 +35,7 @@ export function UnavailableScreen({ path, reason, onState }: UnavailableScreenPr
 
   return (
     <main className={styles.screen}>
+      {hasMultipleProfiles && <ProfileMenu fallbackName="" className={styles.profileMenu} />}
       <h1 className={styles.heading}>Can't open your board</h1>
       <p className={styles.explanation}>
         <code className={styles.path}>{path}</code>

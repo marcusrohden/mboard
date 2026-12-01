@@ -24,7 +24,8 @@ interface RunningSession {
 
 /**
  * The menu-bar platform (spec sections 2 and 6): a tray whose title follows the due count, reminders checked
- * at launch, every minute and on wake, and the open-at-login preference. All Electron and file system access
+ * at launch, every minute, on wake and as soon as another board opens, such as after a switch of profile, and
+ * the open-at-login preference. All Electron and file system access
  * comes in through `adapters`, so everything here runs under test with fakes.
  */
 export function createMenuBarPlatform(options: MenuBarPlatformOptions): Platform {
@@ -118,9 +119,17 @@ export function createMenuBarPlatform(options: MenuBarPlatformOptions): Platform
     const tick = (): void => {
       running.tick().catch(adapters.reportError);
     };
+    let checkedBoardPath = dependencies.board.openBoardPath();
+    const followBoard = (): void => {
+      refreshTitle(running);
+      const boardPath = dependencies.board.openBoardPath();
+      if (boardPath === checkedBoardPath) return;
+      checkedBoardPath = boardPath;
+      if (boardPath !== null) tick();
+    };
     running.teardown.push(
       state.onPreferencesChange(() => refreshMenu(running)),
-      dependencies.board.onChange(() => refreshTitle(running)),
+      dependencies.board.onChange(followBoard),
       adapters.timers.every(REMINDER_INTERVAL_MS, tick),
       adapters.powerMonitor.onResume(tick),
     );

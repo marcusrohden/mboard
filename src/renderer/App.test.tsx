@@ -42,7 +42,7 @@ describe('App routing on app state', () => {
     fake.api.retryOpenBoard.mockResolvedValue({ kind: 'ready', boardPath: '/vault/Back', boardName: 'Back' });
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-    expect(await screen.findByRole('heading', { name: 'Back' })).toBeTruthy();
+    expect(await screen.findByRole('searchbox', { name: 'Search tasks' })).toBeTruthy();
   });
 });
 
@@ -114,7 +114,7 @@ describe('Setup screen folder flow', () => {
     });
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: 'Choose folder…' }));
-    expect(await screen.findByRole('heading', { name: 'New' })).toBeTruthy();
+    expect(await screen.findByRole('searchbox', { name: 'Search tasks' })).toBeTruthy();
   });
 
   it('shows a toast when the picker call fails', async () => {

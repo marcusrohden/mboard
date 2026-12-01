@@ -4,8 +4,9 @@ import type { AgeThresholdsSetting, SettingsStore } from '../ports';
 type Listener = (thresholds: AgeThresholds) => void;
 
 /**
- * The age-colour thresholds, read from `settings.json` once by `load` and kept in memory after that.
- * `set` writes new thresholds through the settings store and tells listeners when they changed.
+ * The active profile's age-colour thresholds, read through the settings store by `load`, at launch and after each
+ * switch of profile, and kept in memory in between. `set` writes new thresholds through the settings store, to the
+ * active profile, and tells listeners when they changed.
  */
 export class StoredAgeThresholds implements AgeThresholdsSetting {
   private current: AgeThresholds = { ...DEFAULT_AGE_THRESHOLDS };

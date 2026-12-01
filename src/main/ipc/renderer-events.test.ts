@@ -7,6 +7,7 @@ import type {
   AppUpdateStatus,
   BoardSnapshot,
   Preferences,
+  ProfileList,
   ReminderBannerItem,
 } from '../../shared/contract';
 import { bridgeRendererEvents, SNAPSHOT_REFRESH_INTERVAL_MS, type RendererEventSources } from './renderer-events';
@@ -32,6 +33,7 @@ describe('bridgeRendererEvents', () => {
   it('forwards every source to its event and pushes a fresh snapshot every minute until stopped', () => {
     const board = listenerSlot<BoardSnapshot>();
     const appState = listenerSlot<AppState>();
+    const profiles = listenerSlot<ProfileList>();
     const banner = listenerSlot<ReminderBannerItem[]>();
     const preferences = listenerSlot<Preferences>();
     const ageThresholds = listenerSlot<AgeThresholds>();
@@ -48,6 +50,7 @@ describe('bridgeRendererEvents', () => {
     const sources: RendererEventSources = {
       board: { onChange: board.subscribe, snapshot: snapshotAt },
       setup: { onStateChange: appState.subscribe },
+      profiles: { onChange: profiles.subscribe },
       platform: { onBannerChange: banner.subscribe, onPreferencesChange: preferences.subscribe },
       ageThresholds: { onChange: ageThresholds.subscribe },
       agent: { onSettingsChange: agent.subscribe },
@@ -58,6 +61,7 @@ describe('bridgeRendererEvents', () => {
 
     board.emit(snapshotAt());
     appState.emit({ kind: 'needsSetup' });
+    profiles.emit({ profiles: [{ id: 'work', name: 'Work', boardPath: null }], activeId: 'work' });
     banner.emit([]);
     preferences.emit({ openAtLogin: true, notificationsAvailable: false });
     ageThresholds.emit({ nudgeFrom: 3, stallingFrom: 5, staleFrom: 8 });
@@ -69,6 +73,7 @@ describe('bridgeRendererEvents', () => {
     expect(send.mock.calls).toEqual([
       ['snapshot', expect.objectContaining({ now: 'minute 0' })],
       ['appState', { kind: 'needsSetup' }],
+      ['profiles', { profiles: [{ id: 'work', name: 'Work', boardPath: null }], activeId: 'work' }],
       ['reminderBanner', []],
       ['preferences', { openAtLogin: true, notificationsAvailable: false }],
       ['ageThresholds', { nudgeFrom: 3, stallingFrom: 5, staleFrom: 8 }],
@@ -79,8 +84,8 @@ describe('bridgeRendererEvents', () => {
 
     stop();
     vi.advanceTimersByTime(SNAPSHOT_REFRESH_INTERVAL_MS * 3);
-    expect(send).toHaveBeenCalledTimes(8);
-    const counts = [board, appState, banner, preferences, ageThresholds, agent, appUpdates].map((slot) => slot.count);
-    expect(counts).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(send).toHaveBeenCalledTimes(9);
+    const slots = [board, appState, profiles, banner, preferences, ageThresholds, agent, appUpdates];
+    expect(slots.map((slot) => slot.count)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
   });
 });

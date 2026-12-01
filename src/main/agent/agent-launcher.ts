@@ -68,8 +68,14 @@ export class TerminalAgentLauncher implements AgentLauncher {
     const problem = agentSettingsProblem(next);
     if (problem !== null) throw new Error(problem);
     const saved = (await this.options.settings.update({ agent: normaliseAgentSettings(next) })).agent;
-    this.listeners.forEach((listener) => listener(saved));
+    this.announce(saved);
     return saved;
+  }
+
+  async reloadSettings(): Promise<AgentSettings> {
+    const current = await this.settings();
+    this.announce(current);
+    return current;
   }
 
   onSettingsChange(listener: (settings: AgentSettings) => void): () => void {
@@ -77,6 +83,10 @@ export class TerminalAgentLauncher implements AgentLauncher {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  private announce(settings: AgentSettings): void {
+    this.listeners.forEach((listener) => listener(settings));
   }
 
   async open(promptId: AgentPromptId): Promise<void> {

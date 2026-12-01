@@ -30,7 +30,8 @@ export const AgentPromptStoreMessage = {
 
 /** What the prompt store needs from the rest of main. */
 export interface AgentPromptStoreOptions {
-  userDataPath: string;
+  /** The folder that holds `agent-prompts.json`: the profile's own folder in user data. */
+  directory: string;
   clock: Clock;
   /** The prompt a new library starts with: the one `settings.json` kept before prompts had a file of their own. */
   legacyPrompt(): Promise<string>;
@@ -52,7 +53,7 @@ function parseLibrary(text: string): AgentPromptLibrary | null {
 }
 
 /**
- * Keeps the saved agent prompts in `agent-prompts.json` inside the user-data folder (ADR 0014). Reads always go
+ * Keeps one profile's saved agent prompts in `agent-prompts.json` inside its folder (ADR 0014). Reads always go
  * to disk, and changes are serialised read-modify-writes, written atomically. The first read, with no file yet,
  * starts the library with the prompt `settings.json` kept, so nothing typed into an earlier version is lost. A
  * file that can't be made sense of is moved aside, never overwritten, and a new library takes its place.
@@ -64,7 +65,7 @@ export class FileAgentPromptStore implements AgentPromptStore {
   private readonly newId: () => AgentPromptId;
 
   constructor(private readonly options: AgentPromptStoreOptions) {
-    this.filePath = path.join(options.userDataPath, AGENT_PROMPTS_FILE_NAME);
+    this.filePath = path.join(options.directory, AGENT_PROMPTS_FILE_NAME);
     this.newId = options.newId ?? (() => randomUUID());
   }
 
@@ -127,7 +128,7 @@ export class FileAgentPromptStore implements AgentPromptStore {
   private async setAsideUnreadable(): Promise<void> {
     const asideName = unreadablePromptsFileName(this.options.clock.now());
     try {
-      await rename(this.filePath, path.join(this.options.userDataPath, asideName));
+      await rename(this.filePath, path.join(this.options.directory, asideName));
       console.error(`mboard could not make sense of ${AGENT_PROMPTS_FILE_NAME}, so it moved it to ${asideName}.`);
     } catch (error) {
       console.error(`mboard could not move the unreadable ${AGENT_PROMPTS_FILE_NAME} aside:`, error);
@@ -137,7 +138,7 @@ export class FileAgentPromptStore implements AgentPromptStore {
 
   private async write(library: AgentPromptLibrary): Promise<void> {
     try {
-      await mkdir(this.options.userDataPath, { recursive: true });
+      await mkdir(this.options.directory, { recursive: true });
       await this.writer.write(this.filePath, `${JSON.stringify(library, null, 2)}\n`);
     } catch (error) {
       console.error('mboard could not save its prompts:', error);

@@ -9,8 +9,8 @@ import type {
 } from '../../shared/contract';
 import { IPC } from '../../shared/contract';
 import { DEFAULT_AGENT_SETTINGS, startAgentPromptLibrary } from '../../domain';
-import type { AgentPromptDraft, AgentSettings, TaskComment } from '../../shared/contract';
-import type { BoardService, BoardSetupService } from '../ports';
+import type { AgentPromptDraft, AgentSettings, ProfileList, TaskComment } from '../../shared/contract';
+import type { BoardService, BoardSetupService, Profiles } from '../ports';
 import { createInvokeHandlers, type InvokeHandlerDependencies } from './invoke-handlers';
 
 const SNAPSHOT: BoardSnapshot = {
@@ -31,6 +31,7 @@ const PROMPTS = startAgentPromptLibrary('timesheet', 'List my work.', new Date(2
 const COMMENT: TaskComment = { at: '2026-11-17 09:00', text: 'Client replied' };
 const EDITED_COMMENT: TaskComment = { ...COMMENT, edited: true };
 const DRAFT: AgentPromptDraft = { name: 'Standup', text: 'Summarise yesterday.' };
+const PROFILES: ProfileList = { profiles: [{ id: 'work', name: 'Work', boardPath: '/Vault/Work' }], activeId: 'work' };
 const NEW_TASK: NewTaskInput = {
   title: 'A',
   status: 'To do',
@@ -64,6 +65,14 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     confirm: vi.fn(async (folder: string) => ({ kind: 'rejected' as const, path: folder, message: 'No' })),
     retry: vi.fn(async () => ({ kind: 'needsSetup' as const })),
   };
+  const profiles = {
+    list: vi.fn(async () => PROFILES),
+    switchTo: vi.fn(async () => PROFILES),
+    create: vi.fn(async () => PROFILES),
+    rename: vi.fn(async () => PROFILES),
+    remove: vi.fn(async () => PROFILES),
+    onChange: vi.fn(() => () => undefined),
+  };
   const platform = {
     preferences: vi.fn(() => ({ openAtLogin: true, notificationsAvailable: null })),
     setOpenAtLogin: vi.fn(async (enabled: boolean) => ({ openAtLogin: enabled, notificationsAvailable: null })),
@@ -87,6 +96,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     saveSettings: vi.fn(async (next: AgentSettings) => next),
     open: vi.fn(async () => undefined),
     onSettingsChange: vi.fn(() => () => undefined),
+    reloadSettings: vi.fn(async () => DEFAULT_AGENT_SETTINGS),
   };
   const agentPrompts = {
     load: vi.fn(async () => PROMPTS),
@@ -99,6 +109,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
   const dependencies: InvokeHandlerDependencies = {
     board: board as unknown as BoardService,
     setup: setup as unknown as BoardSetupService,
+    profiles: profiles satisfies Profiles,
     platform,
     ageThresholds,
     agent,
@@ -110,7 +121,18 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     openExternal: vi.fn(async () => undefined),
     ...overrides,
   };
-  return { dependencies, board, setup, platform, ageThresholds, agent, agentPrompts, appUpdates, settingsRequests };
+  return {
+    dependencies,
+    board,
+    setup,
+    profiles,
+    platform,
+    ageThresholds,
+    agent,
+    agentPrompts,
+    appUpdates,
+    settingsRequests,
+  };
 }
 
 describe('createInvokeHandlers', () => {
@@ -245,6 +267,13 @@ describe('createInvokeHandlers', () => {
     ['saveAgentPrompt with a path for an id', 'saveAgentPrompt', ['../settings', DRAFT]],
     ['deleteAgentPrompt with an object id', 'deleteAgentPrompt', [{ id: 'timesheet' }]],
     ['selectAgentPrompt with an empty id', 'selectAgentPrompt', ['']],
+    ['getProfiles with an argument', 'getProfiles', ['work']],
+    ['switchProfile with a path for an id', 'switchProfile', ['../settings']],
+    ['switchProfile without an id', 'switchProfile', []],
+    ['createProfile with a numeric name', 'createProfile', [7]],
+    ['createProfile with far too long a name', 'createProfile', ['n'.repeat(5_000)]],
+    ['renameProfile without a name', 'renameProfile', ['work']],
+    ['deleteProfile with an object id', 'deleteProfile', [{ id: 'work' }]],
     ['getAgentSettings with an argument', 'getAgentSettings', [DEFAULT_AGENT_SETTINGS]],
     ['getAgeThresholds with an argument', 'getAgeThresholds', [THRESHOLDS]],
     ['getSnapshot with an argument', 'getSnapshot', [1]],
@@ -264,13 +293,14 @@ describe('createInvokeHandlers', () => {
     ],
     ['revertTask with a wrongly typed entry text', 'revertTask', ['tasks/A.md', 2, { ...EXPECTED, text: null }]],
   ] as const)('rejects %s before it reaches a service', async (_description, method, args) => {
-    const { dependencies, board, platform, ageThresholds, agent, agentPrompts, appUpdates } = fakeDependencies();
+    const { dependencies, board, profiles, platform, ageThresholds, agent, agentPrompts, appUpdates } =
+      fakeDependencies();
     const handlers = createInvokeHandlers(dependencies);
 
     await expect((handlers[method] as (...values: unknown[]) => Promise<unknown>)(...args)).rejects.toThrow(
       /^That request wasn't valid: /,
     );
-    const services = [board, platform, ageThresholds, agent, agentPrompts, appUpdates];
+    const services = [board, profiles, platform, ageThresholds, agent, agentPrompts, appUpdates];
     for (const spy of services.flatMap((service) => Object.values(service))) {
       if (spy !== board.snapshot) expect(spy).not.toHaveBeenCalled();
     }
@@ -303,6 +333,31 @@ describe('createInvokeHandlers', () => {
     expect(agentPrompts.save).toHaveBeenCalledWith('timesheet', DRAFT);
     expect(agentPrompts.remove).toHaveBeenCalledWith('standup-1');
     expect(agentPrompts.select).toHaveBeenCalledWith('2f1c9a8e-5b8d-4c3a-9f1e-7a6b5c4d3e2f');
+  });
+
+  it('passes profile commands through to the profiles', async () => {
+    const { dependencies, profiles } = fakeDependencies();
+    const handlers = createInvokeHandlers(dependencies);
+
+    await expect(handlers.getProfiles()).resolves.toBe(PROFILES);
+    await expect(handlers.switchProfile('work')).resolves.toBe(PROFILES);
+    await handlers.createProfile('Personal');
+    await handlers.renameProfile('2f1c9a8e-5b8d-4c3a-9f1e-7a6b5c4d3e2f', 'Home');
+    await handlers.deleteProfile('default');
+
+    expect(profiles.switchTo).toHaveBeenCalledWith('work');
+    expect(profiles.create).toHaveBeenCalledWith('Personal');
+    expect(profiles.rename).toHaveBeenCalledWith('2f1c9a8e-5b8d-4c3a-9f1e-7a6b5c4d3e2f', 'Home');
+    expect(profiles.remove).toHaveBeenCalledWith('default');
+  });
+
+  it('passes a profile name that cannot be used back in plain words', async () => {
+    const { dependencies, profiles } = fakeDependencies();
+    profiles.create.mockRejectedValueOnce(new Error('There’s already a profile called “Work”.'));
+
+    await expect(createInvokeHandlers(dependencies).createProfile('work')).rejects.toThrow(
+      'There’s already a profile called “Work”.',
+    );
   });
 
   it('passes a saved prompt that cannot be saved back in plain words', async () => {

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  PROFILE_SHORTCUTS_HINT,
   SHORTCUTS,
   ariaChord,
   formatChord,
   formatShortcut,
   matchesChord,
+  profileShortcut,
   type Chord,
   type ShortcutId,
   type ShortcutScope,
@@ -19,8 +21,8 @@ const SIMULTANEOUS_SCOPES: ReadonlyArray<readonly ShortcutScope[]> = [
   ['menu', 'dialog'],
 ];
 
-function chordKey({ code, shift = false, alt = false }: Chord): string {
-  return `${alt ? 'alt+' : ''}${shift ? 'shift+' : ''}${code}`;
+function chordKey({ code, ctrl = false, shift = false, alt = false }: Chord): string {
+  return `${ctrl ? 'ctrl+' : ''}${alt ? 'alt+' : ''}${shift ? 'shift+' : ''}${code}`;
 }
 
 const RESERVED: ReadonlyArray<[string, Chord]> = [
@@ -41,6 +43,9 @@ const RESERVED: ReadonlyArray<[string, Chord]> = [
   ['Screenshot app', { code: 'Digit5', shift: true }],
   ['Touch Bar screenshot', { code: 'Digit6', shift: true }],
   ['Spotlight', { code: 'Space' }],
+  ['Emoji and symbols', { code: 'Space', ctrl: true }],
+  ['Enter full screen', { code: 'KeyF', ctrl: true }],
+  ['Lock screen', { code: 'KeyQ', ctrl: true }],
   ['Switch apps', { code: 'Tab' }],
   ['Switch windows', { code: 'Backquote' }],
   ['Line start', { code: 'ArrowLeft' }],
@@ -71,7 +76,10 @@ describe('the keymap', () => {
 
   it('keeps ⌘, for the Settings menu item and ⌘⌫ for fields', () => {
     const owners = (code: string, shift = false) =>
-      entries.filter(([, { chord }]) => chord.code === code && (chord.shift === true) === shift && chord.alt !== true);
+      entries.filter(
+        ([, { chord }]) =>
+          chord.code === code && (chord.shift === true) === shift && chord.alt !== true && chord.ctrl !== true,
+      );
     expect(owners('Comma').map(([, definition]) => definition.scopes)).toEqual([['menu']]);
     expect(owners('Backspace').map(([, definition]) => definition.scopes)).toEqual([['field']]);
   });
@@ -87,6 +95,18 @@ describe('the keymap', () => {
     expect(ariaChord(SHORTCUTS.archiveAllDone.chord)).toBe('Alt+Meta+A');
     expect(ariaChord(SHORTCUTS.deleteTask.chord)).toBe('Shift+Meta+Backspace');
     expect(ariaChord(SHORTCUTS.cancel.chord)).toBe('Meta+.');
+    expect(formatShortcut('switchProfile2')).toBe('⌃⌘2');
+    expect(formatShortcut('openProfileMenu')).toBe('⌃⌘0');
+    expect(formatShortcut('deleteProfile')).toBe('⌥⇧⌘⌫');
+    expect(ariaChord(SHORTCUTS.switchProfile2.chord)).toBe('Control+Meta+2');
+    expect(PROFILE_SHORTCUTS_HINT).toBe('⌃⌘1–9');
+  });
+
+  it('gives the first nine profiles a shortcut each', () => {
+    expect(profileShortcut(1)).toBe('switchProfile1');
+    expect(profileShortcut(9)).toBe('switchProfile9');
+    expect(profileShortcut(10)).toBeNull();
+    expect(profileShortcut(0)).toBeNull();
   });
 
   it('matches only Command chords with exactly the chord’s Shift and Option', () => {
@@ -97,5 +117,14 @@ describe('the keymap', () => {
     expect(matchesChord(chord, { ...press, altKey: true })).toBe(false);
     expect(matchesChord(chord, { ...press, ctrlKey: true })).toBe(false);
     expect(matchesChord(chord, { ...press, metaKey: false, ctrlKey: true })).toBe(false);
+  });
+
+  it('matches a Control chord only with Control and Command both held', () => {
+    const chord = SHORTCUTS.switchProfile1.chord;
+    const press = { code: 'Digit1', metaKey: true, ctrlKey: true, shiftKey: false, altKey: false };
+    expect(matchesChord(chord, press)).toBe(true);
+    expect(matchesChord(chord, { ...press, ctrlKey: false })).toBe(false);
+    expect(matchesChord(chord, { ...press, metaKey: false })).toBe(false);
+    expect(matchesChord(SHORTCUTS.moveToColumn1.chord, press)).toBe(false);
   });
 });

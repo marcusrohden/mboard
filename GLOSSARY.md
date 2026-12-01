@@ -4,8 +4,11 @@ Terms used across mboard's code, specs and tickets. Use these words; avoid the l
 
 ## Board and folder
 
-- **Board**: the one Kanban board mboard shows. One board folder holds one board.
-- **Board folder**: the folder inside an Obsidian vault that holds the board: `tasks/`, `archive/` (each with its project folders), `projects/` (the project notes), `README.md` and, on older boards, `projects.md`. mboard's only data store.
+- **Board**: the Kanban board mboard shows: the active profile's. One board folder holds one board.
+- **Board folder**: the folder inside an Obsidian vault that holds the board: `tasks/`, `archive/` (each with its project folders), `projects/` (the project notes), `README.md` and, on older boards, `projects.md`. mboard's only data store. Each belongs to one profile.
+- **Profile**: a name with its own board folder, age colours, agent settings and saved prompts (ADR 0019). Open at login, notifications and app updates are shared by every profile. _Avoid_: workspace, account, board (a profile has a board).
+- **Active profile**: the profile whose board is open. Reminders, the menu-bar count and the agent follow it.
+- **Switch profile**: making another profile the active one, which opens its board, from the header's profile name, ⌃⌘1–9, or the setup screens. Off while a task or the Open agent dialog is open. _Avoid_: change board folder (that changes the active profile's folder).
 - **Vault**: an Obsidian vault, recognised by a `.obsidian/` config folder at its root.
 - **Outside edit**: any change to a file in the board folder that mboard didn't make itself, for example an edit in Obsidian, an Obsidian Kanban drag or an agent writing a file. Shown as it is; never recorded in the history log.
 
@@ -42,7 +45,7 @@ Terms used across mboard's code, specs and tickets. Use these words; avoid the l
 - **Comment edit**: changing the text of a comment on a live task (ADR 0018). It adds a history entry, `Comment from <date> edited`, and leaves date updated as it was. The comment keeps its date and is marked **edited**: its heading in the file ends in `(edited)`, and the app shows (edited) beside its date. An undated comment has no heading, so it is never marked. _Avoid_: revise, amend.
 - **Move comment**: the optional comment asked for when a task moves to another column, other than from To do to In progress (ADR 0010). It is added by the move's own update, so the move and its comment are one history entry. _Avoid_: move note, reason.
 - **Staleness**: how many working days (Monday to Friday, by local date) have passed since the task's date updated, and the **age tier** that follows from it: On track (green), Needs a nudge (amber), Stalling (orange) and Stale (red). Complete and archived tasks are grey and keep their count.
-- **Age thresholds**: the working days from which Needs a nudge, Stalling and Stale start, set in Settings under **Age colours**. The defaults are 2, 4 and 6, so On track is 0–1, Needs a nudge 2–3, Stalling 4–5 and Stale 6 or more. _Avoid_: legend (the Settings section that shows them), limits.
+- **Age thresholds**: the working days from which Needs a nudge, Stalling and Stale start, set in Settings under **Age colours**, for each profile. The defaults are 2, 4 and 6, so On track is 0–1, Needs a nudge 2–3, Stalling 4–5 and Stale 6 or more. _Avoid_: legend (the Settings section that shows them), limits.
 - **Age chip**: the `Nd` working-day count on every task, coloured by its age tier.
 
 ## Archive
@@ -54,13 +57,13 @@ Terms used across mboard's code, specs and tickets. Use these words; avoid the l
 
 ## App
 
-- **Shortcut**: a Command key chord, sometimes with Shift or Option, that does what a button or control does. Every control shows its shortcut, faded, at its bottom right. _Avoid_: hotkey, accelerator (that's a native menu item's key).
+- **Shortcut**: a Command key chord, sometimes with Shift, Option or, for profiles, Control, that does what a button or control does. Every control shows its shortcut, faded, at its bottom right. _Avoid_: hotkey, accelerator (that's a native menu item's key).
 - **Markdown field**: a text area that shows its markdown rendered until it is clicked, then its source (ADR 0016): the description, the comment boxes and the agent prompt. The text is saved exactly as typed. _Avoid_: rich text editor (nothing is converted), preview.
-- **Settings**: the dialog that holds mboard's own settings: the board folder, open at login, age colours, the agent, notifications and app updates, in four tabs: General, Board, Agent and Updates. Opened with the header's gear, **Settings…** in the app and tray menus, or Cmd+,.
+- **Settings**: the dialog that holds mboard's own settings: the active profile's board folder, age colours and agent, open at login, notifications, the profiles and app updates, in five tabs: General, Board, Agent, Updates and Profiles. Opened with the header's gear, **Settings…** in the app and tray menus, or Cmd+,.
 - **Agent**: the person's own AI coding agent, such as Claude Code or Codex, started by a shell command they set in Settings. mboard doesn't include one. _Avoid_: assistant, bot.
 - **Open agent**: starting the agent: the chosen terminal opens in the board folder and starts the agent with the **agent prompt** (ADR 0011). The header's Open agent opens the **Open agent dialog**, whose Open agent does it.
 - **Open agent dialog**: the dialog where a **saved prompt** is chosen, written and edited, its **prompt versions** compared and restored, and the agent opened (ADR 0014).
-- **Saved prompt**: a named prompt the person keeps for the agent, with every **prompt version** of it, in `agent-prompts.json`. The dialog opens on the **selected prompt**, the one last shown. _Avoid_: template, preset.
+- **Saved prompt**: a named prompt the person keeps for the agent, with every **prompt version** of it, in the profile's `agent-prompts.json`. The dialog opens on the **selected prompt**, the one last shown. _Avoid_: template, preset.
 - **Prompt version**: one save of a saved prompt's name and text, numbered from 1. Every save that changes something adds one, and none is ever changed or removed. The latest is the prompt as it is now.
 - **Restore version**: putting an earlier prompt version back in the editor, to save as a new version. _Avoid_: revert (that's a task's, and removes later entries), rollback, undo.
 - **Agent prompt**: what the agent starts with: the latest version of the chosen saved prompt, then every live task in the **agent's columns**, grouped by project. _Avoid_: context file.
