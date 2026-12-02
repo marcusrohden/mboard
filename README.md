@@ -5,6 +5,7 @@ A personal Kanban board for macOS, kept as markdown files in your Obsidian vault
 Every task is one markdown file in a board folder, so you can read and edit tasks in Obsidian, in any editor, or with a script or an AI agent. mboard picks up those outside edits as they happen. There is no other data store.
 
 - Five columns: To do, In progress, Internal, With client and Done.
+- For a small window, the button beside Settings (⌘\\) shows one column at a time, with a tab for each column and ⇧⌘[ and ⇧⌘] to step between them. mboard remembers the view.
 - Lives in the menu bar, with a reminder at 09:00 on each task's due date.
 - Every task shows how many working days have passed since its last update, coloured by age. You choose the thresholds in Settings.
 - Projects can have a colour, and a task can be reverted to an earlier point in its history.

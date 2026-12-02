@@ -54,17 +54,7 @@ export const test = base.extend<MboardFixtures>({
   },
 
   electronApp: async ({ launchEnv, userDataDir }, use) => {
-    assertAppIsBuilt();
-    const electronApp = await electron.launch({
-      executablePath: electronExecutablePath(),
-      args: [PROJECT_ROOT],
-      env: {
-        ...inheritedEnvironment(),
-        ...launchEnv,
-        MBOARD_USER_DATA: userDataDir,
-        MBOARD_DISABLE_APP_UPDATE_CHECK: '1',
-      },
-    });
+    const electronApp = await launchMboard(userDataDir, launchEnv);
     await use(electronApp);
     await electronApp.close();
   },
@@ -75,6 +65,27 @@ export const test = base.extend<MboardFixtures>({
 });
 
 export { expect } from '@playwright/test';
+
+/**
+ * Starts the built app with `userDataDir` as its user-data folder. The `electronApp` fixture starts one per test;
+ * call this to start another on the same folder, as a relaunch does, and close it before the test ends.
+ */
+export async function launchMboard(
+  userDataDir: string,
+  launchEnv: Readonly<Record<string, string>> = {},
+): Promise<ElectronApplication> {
+  assertAppIsBuilt();
+  return electron.launch({
+    executablePath: electronExecutablePath(),
+    args: [PROJECT_ROOT],
+    env: {
+      ...inheritedEnvironment(),
+      ...launchEnv,
+      MBOARD_USER_DATA: userDataDir,
+      MBOARD_DISABLE_APP_UPDATE_CHECK: '1',
+    },
+  });
+}
 
 async function createTemporaryDirectory(prefix: string): Promise<string> {
   return realpath(await mkdtemp(path.join(tmpdir(), prefix)));

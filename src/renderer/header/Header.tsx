@@ -1,9 +1,12 @@
-import type { Ref } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { FilterCriteria } from '../../domain';
 import type { FilterAction } from '../lib/filters';
 import { ProfileMenu } from '../profiles/ProfileMenu';
+import { formatShortcut } from '../shortcuts/keymap';
 import { ShortcutHint, shortcutAttributes } from '../shortcuts/shortcuts';
+import type { BoardLayout } from '../state/use-board-layout';
 import { Button } from '../ui/Button';
+import { AllColumnsIcon, SingleColumnIcon } from './ColumnViewIcons';
 import { FilterControls } from './FilterControls';
 import styles from './Header.module.css';
 import { SettingsIcon } from './SettingsIcon';
@@ -14,6 +17,7 @@ interface HeaderProps {
   projects: readonly string[];
   isArchivedView: boolean;
   isFilterActive: boolean;
+  boardLayout: BoardLayout;
   /** The agent's columns as a phrase, such as `In progress and Done`, or `null` while they load. */
   agentColumns: string | null;
   searchRef: Ref<HTMLInputElement>;
@@ -21,15 +25,22 @@ interface HeaderProps {
   onToggleArchived: () => void;
   onOpenAgent: () => void;
   onNewTask: () => void;
+  onToggleBoardLayout: () => void;
   onOpenSettings: () => void;
   onEditProject: (project: string) => void;
 }
 
+const LAYOUT_TOGGLE = {
+  allColumns: { label: 'Show one column', icon: <SingleColumnIcon /> },
+  singleColumn: { label: 'Show all columns', icon: <AllColumnsIcon /> },
+} as const satisfies Record<BoardLayout, { label: string; icon: ReactNode }>;
+
 /**
  * The board header: the active profile's name, which opens the list of profiles, search, filters, Clear, the
- * Archived toggle, Open agent, New task and the Settings gear, each showing its Command shortcut. Open agent opens
- * the dialog where a saved prompt is chosen, edited and started, so it works even while the agent's columns are
- * empty.
+ * Archived toggle, Open agent, New task, the board layout toggle and the Settings gear, each showing its Command
+ * shortcut. Open agent opens the dialog where a saved prompt is chosen, edited and started, so it works even while
+ * the agent's columns are empty. The layout toggle shows the layout it switches to, and is off in the archived
+ * view, which has no columns.
  */
 export function Header({
   boardName,
@@ -37,15 +48,18 @@ export function Header({
   projects,
   isArchivedView,
   isFilterActive,
+  boardLayout,
   agentColumns,
   searchRef,
   dispatch,
   onToggleArchived,
   onOpenAgent,
   onNewTask,
+  onToggleBoardLayout,
   onOpenSettings,
   onEditProject,
 }: HeaderProps) {
+  const layoutToggle = LAYOUT_TOGGLE[boardLayout];
   return (
     <header className={styles.header}>
       <h1 className={styles.name}>
@@ -92,6 +106,17 @@ export function Header({
         </Button>
         <Button variant="primary" shortcut="newTask" onClick={onNewTask}>
           New task
+        </Button>
+        <Button
+          variant="quiet"
+          className={styles.iconButton}
+          aria-label={layoutToggle.label}
+          title={`${layoutToggle.label} (${formatShortcut('toggleBoardLayout')})`}
+          shortcut="toggleBoardLayout"
+          disabled={isArchivedView}
+          onClick={onToggleBoardLayout}
+        >
+          {layoutToggle.icon}
         </Button>
         <Button
           variant="quiet"

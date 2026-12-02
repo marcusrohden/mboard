@@ -29,6 +29,7 @@ import { EditProjectDialog } from '../projects/EditProjectDialog';
 import { taskCount } from '../projects/project-impact';
 import { useSettingsDialog } from '../settings/SettingsProvider';
 import { useAgeThresholds } from '../state/age-thresholds';
+import { useBoardLayout } from '../state/use-board-layout';
 import { ProjectColoursProvider } from '../state/project-colours';
 import { useBoardData } from '../state/use-board-data';
 import { useLoadedAndPushed } from '../state/use-loaded-and-pushed';
@@ -58,7 +59,8 @@ function renamedMessage(from: string, rename: ProjectRename): string {
  * The board screen: header, notices, the board or the archived view, the task detail drawer and the New task,
  * comment, Edit project, Delete task, Archive all and Open agent dialogs, all sharing the board's project colours.
  * Search and filters live here, in memory, and reset on launch and on a switch of profile; renaming a project
- * carries it over in the filter. Profiles can be switched only while no task and no Open agent dialog is open.
+ * carries it over in the filter. The board layout is remembered across both. Profiles can be switched only while
+ * no task and no Open agent dialog is open.
  */
 export function BoardScreen({ boardName }: { boardName: string }) {
   const { snapshot, banner, preferences, dismissBanner } = useBoardData();
@@ -68,6 +70,7 @@ export function BoardScreen({ boardName }: { boardName: string }) {
   const [isConfirmingArchiveAll, setIsConfirmingArchiveAll] = useState(false);
   const [editingProject, setEditingProject] = useState<string | null>(null);
   const [isAgentDialogOpen, setIsAgentDialogOpen] = useState(false);
+  const boardLayout = useBoardLayout();
   const notify = useToasts();
   const searchRef = useRef<HTMLInputElement>(null);
   const settings = useSettingsDialog();
@@ -147,12 +150,14 @@ export function BoardScreen({ boardName }: { boardName: string }) {
           projects={projectOptions}
           isArchivedView={isArchivedView}
           isFilterActive={isFilterActive(activeCriteria)}
+          boardLayout={boardLayout.layout}
           agentColumns={agentColumns}
           searchRef={searchRef}
           dispatch={dispatch}
           onToggleArchived={() => setIsArchivedView((current) => !current)}
           onOpenAgent={() => setIsAgentDialogOpen(true)}
           onNewTask={() => setIsNewTaskOpen(true)}
+          onToggleBoardLayout={boardLayout.toggleLayout}
           onOpenSettings={settings.open}
           onEditProject={setEditingProject}
         />
@@ -181,6 +186,9 @@ export function BoardScreen({ boardName }: { boardName: string }) {
                 views={views}
                 isFiltered={isFilterActive(criteria)}
                 today={snapshot.today}
+                layout={boardLayout.layout}
+                shownColumn={boardLayout.shownColumn}
+                onShowColumn={boardLayout.showColumn}
                 onOpen={openTask}
                 onArchive={(id) => void commands.archive(id)}
                 onComplete={(id) => void commands.moveToTopOf(id, 'Done')}

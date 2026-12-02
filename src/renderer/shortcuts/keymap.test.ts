@@ -100,6 +100,11 @@ describe('the keymap', () => {
     expect(formatShortcut('deleteProfile')).toBe('⌥⇧⌘⌫');
     expect(ariaChord(SHORTCUTS.switchProfile2.chord)).toBe('Control+Meta+2');
     expect(PROFILE_SHORTCUTS_HINT).toBe('⌃⌘1–9');
+    expect(formatShortcut('toggleBoardLayout')).toBe('⌘\\');
+    expect(formatShortcut('previousColumn')).toBe('⇧⌘[');
+    expect(formatShortcut('nextColumn')).toBe('⇧⌘]');
+    expect(ariaChord(SHORTCUTS.toggleBoardLayout.chord)).toBe('Meta+\\');
+    expect(ariaChord(SHORTCUTS.nextColumn.chord)).toBe('Shift+Meta+]');
   });
 
   it('gives the first nine profiles a shortcut each', () => {

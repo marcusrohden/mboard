@@ -1,6 +1,7 @@
 import { useRef, type KeyboardEvent } from 'react';
 import { settingsTabShortcut } from '../shortcuts/keymap';
 import { ShortcutHint, shortcutAttributes, useShortcuts } from '../shortcuts/shortcuts';
+import { tabIndexAfterKey } from '../ui/tab-keys';
 import styles from './SettingsDialog.module.css';
 
 export interface SettingsTab<Id extends string> {
@@ -15,8 +16,6 @@ interface SettingsTabsProps<Id extends string> {
   idFor: (tab: Id, part: 'tab' | 'panel') => string;
   onSelect: (tab: Id) => void;
 }
-
-const NEXT_KEYS: Readonly<Record<string, number>> = { ArrowRight: 1, ArrowLeft: -1 };
 
 /**
  * The segmented tab bar at the top of Settings. ⌥⌘1 to ⌥⌘4 show a tab from anywhere in the dialog. Within the
@@ -34,11 +33,7 @@ export function SettingsTabs<Id extends string>({ tabs, selected, idFor, onSelec
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     const current = tabs.findIndex((tab) => tab.id === selected);
-    const step = NEXT_KEYS[event.key];
-    let target: number | null = null;
-    if (step !== undefined) target = (current + step + tabs.length) % tabs.length;
-    else if (event.key === 'Home') target = 0;
-    else if (event.key === 'End') target = tabs.length - 1;
+    const target = tabIndexAfterKey(event.key, current, tabs.length);
     const tab = target === null ? undefined : tabs[target];
     if (tab === undefined) return;
     event.preventDefault();

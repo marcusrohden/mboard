@@ -21,3 +21,21 @@
   color: var(--color-text-muted);
   font-size: var(--font-size-large);
 }
+
+.singleColumn {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: var(--single-column-max-width);
+  min-height: 0;
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.panel {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
