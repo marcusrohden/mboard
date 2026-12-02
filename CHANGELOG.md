@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.18.0](https://github.com/marcusrohden/mboard/compare/v0.17.0...v0.18.0) (2026-12-02)
+
+### Features
+
+* add a single column view for small windows ([#49](https://github.com/marcusrohden/mboard/pull/49)) ([e620983](https://github.com/marcusrohden/mboard/commit/e620983c5c9c49900530d2180609e105698f8612))
+
 ## [0.17.0](https://github.com/marcusrohden/mboard/compare/v0.16.0...v0.17.0) (2026-12-01)
 
 ### Features
