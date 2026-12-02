@@ -20,8 +20,9 @@ interface ColumnProps {
 }
 
 /**
- * One board column: its name, its "shown of total" count and its tasks. The Done column also offers Archive all.
- * The whole column accepts a dropped task, and `isDropTarget` highlights it as where the dragged task will land.
+ * One board column: its name, its "shown of total" count and its tasks. The Done column also offers Archive all,
+ * whose ⌥⌘A the board handles, so the key works while Done isn't shown. The whole column accepts a dropped task,
+ * and `isDropTarget` highlights it as where the dragged task will land.
  */
 export function Column({
   view,
@@ -49,7 +50,7 @@ export function Column({
             variant="quiet"
             className={styles.archiveAll}
             disabled={view.total === 0}
-            shortcut="archiveAllDone"
+            shortcutHint="archiveAllDone"
             onClick={onArchiveAll}
           >
             Archive all

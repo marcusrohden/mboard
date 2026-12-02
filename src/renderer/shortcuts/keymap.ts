@@ -66,6 +66,9 @@ const NAMED = {
   archiveAllDone: { chord: letter('A', { alt: true }), scopes: ['board'] },
   dismissReminders: { chord: letter('B', { shift: true }), scopes: ['board'] },
   toggleUnreadable: { chord: letter('I', { shift: true }), scopes: ['board'] },
+  toggleBoardLayout: { chord: { code: 'Backslash' }, scopes: ['board'] },
+  previousColumn: { chord: { code: 'BracketLeft', shift: true }, scopes: ['board'] },
+  nextColumn: { chord: { code: 'BracketRight', shift: true }, scopes: ['board'] },
 
   saveTask: { chord: letter('S'), scopes: ['task'] },
   closeTask: { chord: { code: 'Period' }, scopes: ['task'] },
@@ -158,6 +161,9 @@ export function reminderShortcut(position: number): ReminderShortcutId | null {
 const KEY_GLYPHS: Readonly<Record<string, string>> = {
   Comma: ',',
   Period: '.',
+  Backslash: '\\',
+  BracketLeft: '[',
+  BracketRight: ']',
   Enter: '↵',
   Backspace: '⌫',
 };
@@ -165,6 +171,9 @@ const KEY_GLYPHS: Readonly<Record<string, string>> = {
 const KEY_NAMES: Readonly<Record<string, string>> = {
   Comma: ',',
   Period: '.',
+  Backslash: '\\',
+  BracketLeft: '[',
+  BracketRight: ']',
   Enter: 'Enter',
   Backspace: 'Backspace',
 };

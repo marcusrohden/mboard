@@ -75,6 +75,7 @@
 
   --drawer-width: 400px;
   --column-min-width: 160px;
+  --single-column-max-width: 760px;
 }
 
 @media (prefers-color-scheme: dark) {
