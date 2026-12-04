@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.19.0](https://github.com/marcusrohden/mboard/compare/v0.18.0...v0.19.0) (2026-12-04)
+
+### Features
+
+* add prompt tags to drag into agent prompts ([#51](https://github.com/marcusrohden/mboard/pull/51)) ([99d1426](https://github.com/marcusrohden/mboard/commit/99d14264f0a59bb51c3956af646fd8caecec45a9))
+
 ## [0.18.0](https://github.com/marcusrohden/mboard/compare/v0.17.0...v0.18.0) (2026-12-02)
 
 ### Features
