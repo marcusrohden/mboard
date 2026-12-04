@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_AGENT_SETTINGS,
+  agentColumnsFor,
   agentSettingsProblem,
   describeColumns,
   enteredColumnOn,
@@ -13,7 +14,10 @@ import {
 } from './agent';
 import { DEFAULT_AGENT_PROMPT } from './agentPrompts';
 import type { HistoryEntry } from './model';
+import { DEFAULT_AGE_THRESHOLDS } from './staleness';
 import { makeTask } from './testHelpers';
+
+const CONTEXT = { today: '2026-11-18', thresholds: DEFAULT_AGE_THRESHOLDS };
 
 const SETTINGS: AgentSettings = {
   terminal: 'Ghostty',
@@ -80,6 +84,15 @@ describe('agent settings', () => {
     expect(describeColumns(['Done'])).toBe('Done');
     expect(describeColumns(['Done', 'In progress'])).toBe('In progress and Done');
     expect(describeColumns(['Done', 'To do', 'With client'])).toBe('To do, With client and Done');
+  });
+
+  it('adds the columns a prompt tags to the agent columns, in board order, each once', () => {
+    expect(agentColumnsFor('List my work.', ['Done'])).toEqual(['Done']);
+    expect(agentColumnsFor('Chase {{column:with client}} and {{column:Done}} {{project:Acme}}', ['Done'])).toEqual([
+      'With client',
+      'Done',
+    ]);
+    expect(agentColumnsFor('{{column:To do}}', ['In progress'])).toEqual(['To do', 'In progress']);
   });
 
   it('hands the agent only the live tasks in its columns', () => {
@@ -178,7 +191,7 @@ describe('composeAgentPrompt', () => {
   });
 
   it('puts the prompt first, then the Done tasks by project, No project last, each in completion order', () => {
-    expect(composeAgentPrompt('  List my work.  ', [login, admin, report, invoice], ['Done'])).toBe(
+    expect(composeAgentPrompt('  List my work.  ', [login, admin, report, invoice], ['Done'], CONTEXT)).toBe(
       [
         'List my work.',
         '',
@@ -189,12 +202,16 @@ describe('composeAgentPrompt', () => {
         '## Acme',
         '',
         '### Invoice',
+        '- Column: Done',
         '- Completed: 2026-11-11',
+        '- Age: Complete, 13 working days since the last update',
         '- Created: 2026-11-01',
         '- File: tasks/Acme/Invoice.md',
         '',
         '### Monthly report',
+        '- Column: Done',
         '- Completed: 2026-11-14',
+        '- Age: Complete, 13 working days since the last update',
         '- Created: 2026-11-02',
         '- Due: 2026-11-15',
         '- File: tasks/Acme/Monthly report.md',
@@ -212,14 +229,18 @@ describe('composeAgentPrompt', () => {
         '## beta',
         '',
         '### Fix login',
+        '- Column: Done',
         '- Completed: 2026-11-12',
+        '- Age: Complete, 13 working days since the last update',
         '- Created: 2026-11-05',
         '- File: tasks/beta/Fix login.md',
         '',
         '## No project',
         '',
         '### Expenses',
+        '- Column: Done',
         '- Completed: 2026-11-13',
+        '- Age: Complete, 13 working days since the last update',
         '- Created: 2026-11-06',
         '- File: tasks/Expenses.md',
         '',
@@ -228,25 +249,64 @@ describe('composeAgentPrompt', () => {
   });
 
   it('leaves out an empty prompt and its divider, and counts a single task in words', () => {
-    expect(composeAgentPrompt(' ', [admin], ['Done'])).toMatch(/^The 1 task in Done on my mboard board follow/);
+    expect(composeAgentPrompt(' ', [admin], ['Done'], CONTEXT)).toMatch(
+      /^The 1 task in Done on my mboard board follow/,
+    );
   });
 
-  it('says which column each task is in, and since when, once it covers more than one column', () => {
+  it('says which column each task is in, since when, and how old it is', () => {
     const waiting = makeTask({
       id: 'tasks/Acme/Quote.md',
       title: 'Quote',
       project: 'Acme',
       status: 'With client',
       created: '2026-11-03T09:00:00',
+      updated: '2026-11-12T11:00:00',
       history: [{ at: '2026-11-12 11:00', text: 'Moved from In progress to With client' }],
     });
-    const prompt = composeAgentPrompt('', [report, waiting], ['Done', 'With client']);
+    const prompt = composeAgentPrompt('', [report, waiting], ['Done', 'With client'], CONTEXT);
 
     expect(prompt).toMatch(/^The 2 tasks in With client and Done on my mboard board follow/);
     expect(prompt).toContain(
-      ['### Quote', '- Column: With client', '- In With client since: 2026-11-12', '- Created: 2026-11-03'].join('\n'),
+      [
+        '### Quote',
+        '- Column: With client',
+        '- In With client since: 2026-11-12',
+        '- Age: Stalling, 4 working days since the last update',
+        '- Created: 2026-11-03',
+      ].join('\n'),
     );
     expect(prompt).toContain(['### Monthly report', '- Column: Done', '- Completed: 2026-11-14'].join('\n'));
     expect(prompt.indexOf('### Quote')).toBeLessThan(prompt.indexOf('### Monthly report'));
+  });
+
+  it('reads each tag in the prompt as its word, then says what the tags mean', () => {
+    const prompt = composeAgentPrompt(
+      'Filter all {{age:stale}} items from {{project:Acme}} that are {{column:Done}}. Flag {{due:Overdue}}, {{due:due this week}} and {{age:Not stale}} ones. Then {{column:Done}} again; leave {{foo}} alone.',
+      [report],
+      ['Done'],
+      CONTEXT,
+    );
+
+    const opening = [
+      'Filter all Stale items from Acme that are Done. Flag Overdue, Due this week and Not stale ones. Then Done again; leave {{foo}} alone.',
+      '',
+      '---',
+      '',
+      'Some words in the prompt are tags. Each one means:',
+      '- Stale: a task whose Age is Needs a nudge, Stalling or Stale',
+      '- Acme: a task under the project heading “Acme”',
+      '- Done: a task whose Column is Done',
+      '- Overdue: a task with a Due date before 2026-11-18',
+      '- Due this week: a task with a Due date from 2026-11-18 to 2026-11-22',
+      '- Not stale: a task whose Age is On track',
+      '',
+      'The 1 task in Done',
+    ].join('\n');
+    expect(prompt.slice(0, opening.length)).toBe(opening);
+  });
+
+  it('adds no legend to a prompt without tags', () => {
+    expect(composeAgentPrompt('List my work.', [admin], ['Done'], CONTEXT)).not.toContain('Some words in the prompt');
   });
 });

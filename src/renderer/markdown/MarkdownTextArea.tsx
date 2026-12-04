@@ -4,13 +4,14 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type DragEvent,
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type Ref,
   type TextareaHTMLAttributes,
 } from 'react';
-import { MarkdownText } from './MarkdownText';
+import { MarkdownText, type ExtraRemarkPlugins } from './MarkdownText';
 import { afterPointerRelease, isPointerPressed, trackPointerPresses } from './pointer-release';
 import styles from './MarkdownTextArea.module.css';
 
@@ -26,6 +27,15 @@ interface MarkdownTextAreaProps extends TextareaProps {
   previewClassName?: string;
   /** Opens on the source, focused with the caret at the end, instead of the rendered view. */
   startInSource?: boolean;
+  /** Remark plugins the rendered view adds to the standard ones. */
+  remarkPlugins?: ExtraRemarkPlugins;
+  /** Each new request opens the source, focused, with the caret at `at`. */
+  caretRequest?: CaretRequest | null;
+}
+
+/** Where to put the caret once the source is open. A new object asks again, even for the same place. */
+export interface CaretRequest {
+  at: number;
 }
 
 function attributesForBoth(props: TextareaProps): Record<string, unknown> {
@@ -36,6 +46,10 @@ function attributesForBoth(props: TextareaProps): Record<string, unknown> {
 
 function hasSelectedText(): boolean {
   return !(window.getSelection()?.isCollapsed ?? true);
+}
+
+function carriesText(event: DragEvent<HTMLElement>): boolean {
+  return Array.from(event.dataTransfer?.types ?? []).includes('text/plain');
 }
 
 /**
@@ -49,6 +63,11 @@ function hasSelectedText(): boolean {
  * source open, so switching apps keeps the caret. An empty field always shows the textarea and its placeholder.
  * A read-only field only ever shows its text rendered, with links still working. `startInSource` opens it on
  * its source, as an edit that was asked for does.
+ *
+ * Dragging text over the rendered view opens the source, so the text drops where the pointer is, and the caret
+ * then follows the dropped text rather than selecting it. If the drag leaves without dropping, the rendered view
+ * comes back. `caretRequest` opens the source with the caret at a
+ * given place, as a control that just changed the text asks for.
  */
 export function MarkdownTextArea({
   value,
@@ -57,6 +76,8 @@ export function MarkdownTextArea({
   previewClassName,
   startInSource = false,
   readOnly = false,
+  remarkPlugins,
+  caretRequest = null,
   onFocus,
   onBlur,
   ...textareaProps
@@ -66,6 +87,8 @@ export function MarkdownTextArea({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const focusAfterSwitch = useRef<'source' | 'preview' | null>(opensInSource ? 'source' : null);
+  const caretAfterSwitch = useRef<number | null>(null);
+  const isOpenedByDrag = useRef(false);
   const cancelLeave = useRef<() => void>(() => undefined);
   const showsPreview = !isEditing && value.trim() !== '';
 
@@ -77,23 +100,64 @@ export function MarkdownTextArea({
 
   useLayoutEffect(() => {
     const target = focusAfterSwitch.current;
+    const caret = caretAfterSwitch.current;
     focusAfterSwitch.current = null;
+    caretAfterSwitch.current = null;
     if (target === 'preview') previewRef.current?.focus();
     if (target !== 'source') return;
     const textarea = textareaRef.current;
-    textarea?.focus();
-    textarea?.setSelectionRange(textarea.value.length, textarea.value.length);
+    if (textarea === null) return;
+    focusWithCaret(textarea, caret ?? textarea.value.length);
   }, [showsPreview]);
 
-  function startEditing(): void {
+  useLayoutEffect(() => {
+    if (caretRequest === null || readOnly) return;
+    const textarea = textareaRef.current;
+    if (textarea === null) {
+      startEditing(caretRequest.at);
+      return;
+    }
+    cancelLeave.current();
+    focusWithCaret(textarea, caretRequest.at);
+  }, [caretRequest]);
+
+  function focusWithCaret(textarea: HTMLTextAreaElement, caret: number): void {
+    textarea.focus();
+    textarea.setSelectionRange(caret, caret);
+  }
+
+  function startEditing(caret: number | null = null): void {
     if (readOnly) return;
     cancelLeave.current();
     focusAfterSwitch.current = 'source';
+    caretAfterSwitch.current = caret;
     setIsEditing(true);
+  }
+
+  function handlePreviewDragOver(event: DragEvent<HTMLDivElement>): void {
+    if (readOnly || !carriesText(event)) return;
+    cancelLeave.current();
+    isOpenedByDrag.current = true;
+    setIsEditing(true);
+  }
+
+  function handleSourceDragLeave(): void {
+    if (!isOpenedByDrag.current || document.activeElement === textareaRef.current) return;
+    isOpenedByDrag.current = false;
+    setIsEditing(false);
+  }
+
+  function handleSourceDrop(): void {
+    isOpenedByDrag.current = false;
+    window.requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (textarea !== null) focusWithCaret(textarea, textarea.selectionEnd);
+    });
   }
 
   function handleFocus(event: FocusEvent<HTMLTextAreaElement>): void {
     cancelLeave.current();
+    isOpenedByDrag.current = false;
     setIsEditing(true);
     onFocus?.(event);
   }
@@ -133,8 +197,10 @@ export function MarkdownTextArea({
         {...attributesForBoth(textareaProps)}
         onClick={handlePreviewClick}
         onKeyDown={handlePreviewKeyDown}
+        onDragEnter={handlePreviewDragOver}
+        onDragOver={handlePreviewDragOver}
       >
-        <MarkdownText text={value} />
+        <MarkdownText text={value} remarkPlugins={remarkPlugins} />
       </div>
     );
   }
@@ -147,6 +213,8 @@ export function MarkdownTextArea({
       {...textareaProps}
       onFocus={handleFocus}
       onBlur={handleBlur}
+      onDragLeave={handleSourceDragLeave}
+      onDrop={handleSourceDrop}
     />
   );
 }

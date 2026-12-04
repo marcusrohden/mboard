@@ -301,4 +301,108 @@ describe('Open agent dialog', () => {
     expect(dialogButton(/^Delete/).disabled).toBe(true);
     expect(dialogButton(/^Delete/).title).toBe('Keep at least one prompt, so the agent has one to start with.');
   });
+
+  describe('tags', () => {
+    const TAGGED_TASKS = () => [
+      buildTask({ title: 'Shipped', project: 'Acme', status: 'Done' }),
+      buildTask({ title: 'Doing', project: 'beta', status: 'In progress' }),
+      buildTask({ title: 'Old', project: 'Zed', status: 'Done', isArchived: true }),
+    ];
+
+    function tagGroup(name: string): HTMLElement {
+      return within(screen.getByRole('dialog', { name: 'Open agent' })).getByRole('group', { name });
+    }
+
+    function tagNames(group: string): string[] {
+      return within(tagGroup(group))
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label') ?? '');
+    }
+
+    function chipsIn(field: HTMLElement): Array<[string | null, string | null, string | null]> {
+      return Array.from(field.querySelectorAll('[data-prompt-tag]')).map((chip) => [
+        chip.getAttribute('data-prompt-tag'),
+        chip.textContent,
+        chip.getAttribute('data-unknown'),
+      ]);
+    }
+
+    function taggedPrompts(text: string): AgentPromptLibrary {
+      return startAgentPromptLibrary('tagged', text, SAVED_AT);
+    }
+
+    it('offers every column, every project from A to Z, the ages and the due dates', async () => {
+      await openDialog({ tasks: TAGGED_TASKS() });
+      expect(tagNames('Columns')).toEqual([
+        'To do tag',
+        'In progress tag',
+        'Internal tag',
+        'With client tag',
+        'Done tag',
+      ]);
+      expect(tagNames('Projects')).toEqual(['Acme tag', 'beta tag', 'Zed tag']);
+      expect(tagNames('Age')).toEqual(['Stale tag', 'Not stale tag']);
+      expect(tagNames('Due')).toEqual(['Overdue tag', 'Due today tag', 'Due this week tag', 'No due date tag']);
+      expect(within(tagGroup('Columns')).getByRole('button', { name: 'Done tag' }).getAttribute('draggable')).toBe(
+        'true',
+      );
+    });
+
+    it('adds a clicked tag at the caret, with the spaces it needs, and puts the caret after it', async () => {
+      const { user } = await openDialog({ tasks: TAGGED_TASKS() });
+      await user.click(promptField());
+      await user.keyboard('{ArrowLeft}');
+      await user.click(within(tagGroup('Age')).getByRole('button', { name: 'Stale tag' }));
+
+      const expected = TIMESHEET_TEXT.replace('Keep it short.', 'Keep it short {{age:Stale}}.');
+      expect(promptValue()).toBe(expected);
+      const source = promptField() as HTMLTextAreaElement;
+      expect(document.activeElement).toBe(source);
+      expect(source.selectionStart).toBe(expected.indexOf('}}.') + 2);
+    });
+
+    it('adds a tag at the end of the text when the caret was never placed', async () => {
+      const { user } = await openDialog({ tasks: TAGGED_TASKS() });
+      await user.click(within(tagGroup('Projects')).getByRole('button', { name: 'Acme tag' }));
+      expect(promptValue()).toBe(`${TIMESHEET_TEXT} {{project:Acme}} `);
+    });
+
+    it('shows the tags in the rendered prompt as chips, marking a project the board does not have', async () => {
+      await openDialog({
+        tasks: TAGGED_TASKS(),
+        agentPrompts: taggedPrompts(
+          'Chase {{project:acme}} and {{project:Gone}} in {{column:done}}, not `{{age:Stale}}`.',
+        ),
+      });
+      expect(chipsIn(promptField())).toEqual([
+        ['project', 'acme', null],
+        ['project', 'Gone', 'true'],
+        ['column', 'Done', null],
+      ]);
+      expect(promptValue()).toBe('Chase acme and Gone in Done, not {{age:Stale}}.');
+    });
+
+    it("counts the tasks of the columns the prompt's tags name, as the prompt is typed", async () => {
+      const { user, dialog } = await openDialog({ tasks: TAGGED_TASKS() });
+      expect(within(dialog).getByText('The agent starts with the prompt, then the 1 task in Done.')).toBeTruthy();
+
+      await user.click(within(tagGroup('Columns')).getByRole('button', { name: 'In progress tag' }));
+
+      expect(
+        within(dialog).getByText('The agent starts with the prompt, then the 2 tasks in In progress and Done.'),
+      ).toBeTruthy();
+    });
+
+    it('turns Open agent on once a tag names a column with tasks', async () => {
+      const { user } = await openDialog({ tasks: [buildTask({ title: 'Doing', status: 'In progress' })] });
+      expect(dialogButton(/^Open agent/).disabled).toBe(true);
+
+      await user.click(within(tagGroup('Columns')).getByRole('button', { name: 'In progress tag' }));
+
+      expect(dialogButton(/^Open agent/).disabled).toBe(false);
+      expect(dialogButton(/^Open agent/).title).toBe(
+        'Open your agent in a terminal with this prompt and the tasks in In progress and Done',
+      );
+    });
+  });
 });

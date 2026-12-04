@@ -1,17 +1,22 @@
 import type { ComponentProps, ReactNode } from 'react';
-import Markdown, { type Components, type ExtraProps } from 'react-markdown';
+import Markdown, { type Components, type ExtraProps, type Options } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { isOpenableLink } from '../../domain';
 import { useOpenLink } from './use-open-link';
 import styles from './MarkdownText.module.css';
 
+/** Remark plugins a field adds to the ones every markdown field uses. */
+export type ExtraRemarkPlugins = NonNullable<Options['remarkPlugins']>;
+
 interface MarkdownTextProps {
   text: string;
   className?: string;
+  /** Run after the standard plugins, for example to show prompt tags as chips. */
+  remarkPlugins?: ExtraRemarkPlugins;
 }
 
-const REMARK_PLUGINS = [remarkGfm, remarkBreaks];
+const REMARK_PLUGINS: ExtraRemarkPlugins = [remarkGfm, remarkBreaks];
 
 function openableOrEmpty(url: string): string {
   return isOpenableLink(url) ? url : '';
@@ -52,10 +57,11 @@ const COMPONENTS: Components = { a: MarkdownLink, img: MarkdownImage };
  * only http, https, mailto and obsidian ones are links; anything else, such as a relative path, shows as plain
  * text. Images show as a link to their source rather than loading, since the app loads nothing from outside.
  */
-export function MarkdownText({ text, className }: MarkdownTextProps) {
+export function MarkdownText({ text, className, remarkPlugins }: MarkdownTextProps) {
+  const plugins = remarkPlugins === undefined ? REMARK_PLUGINS : [...REMARK_PLUGINS, ...remarkPlugins];
   return (
     <div className={[styles.markdown, className].filter(Boolean).join(' ')}>
-      <Markdown remarkPlugins={REMARK_PLUGINS} components={COMPONENTS} urlTransform={openableOrEmpty} skipHtml>
+      <Markdown remarkPlugins={plugins} components={COMPONENTS} urlTransform={openableOrEmpty} skipHtml>
         {text}
       </Markdown>
     </div>

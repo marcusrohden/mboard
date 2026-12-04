@@ -1,0 +1,48 @@
+.tag {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: var(--font-size-small);
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.tag[data-prompt-tag='column'] {
+  background: var(--tone-info-bg);
+  color: var(--tone-info-fg);
+}
+
+.tag[data-prompt-tag='project'] {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.tag[data-prompt-tag='age'] {
+  background: var(--tone-amber-bg);
+  color: var(--tone-amber-fg);
+}
+
+.tag[data-prompt-tag='due'] {
+  background: var(--tone-green-bg);
+  color: var(--tone-green-fg);
+}
+
+.tag[data-unknown='true'] {
+  border-style: dashed;
+  color: var(--color-text-muted);
+}
+
+button.tag {
+  cursor: grab;
+}
+
+button.tag:hover {
+  filter: brightness(0.96);
+}
+
+button.tag:active {
+  cursor: grabbing;
+}
