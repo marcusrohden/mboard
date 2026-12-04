@@ -53,3 +53,51 @@ test('keeps the prompt Settings had as the first saved prompt, and saves every c
   await mainWindow.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
 });
+
+test('drops a dragged tag into the prompt where it lands, and shows it as a chip once rendered', async ({
+  mainWindow,
+}) => {
+  await mainWindow.getByRole('button', { name: 'Open agent' }).click();
+  const dialog = mainWindow.getByRole('dialog', { name: 'Open agent' });
+  const rendered = dialog.getByRole('group', { name: 'Prompt' });
+  const text = dialog.getByRole('textbox', { name: 'Prompt' });
+  const doneTag = dialog.getByRole('group', { name: 'Columns' }).getByRole('button', { name: 'Done tag' });
+  await expect(rendered).toHaveText(PROMPT_FROM_SETTINGS);
+
+  await doneTag.hover();
+  await mainWindow.mouse.down();
+  const box = await rendered.boundingBox();
+  if (box === null) throw new Error('The rendered prompt has no bounding box.');
+  await mainWindow.mouse.move(box.x + box.width / 2, box.y + box.height - 8, { steps: 10 });
+  await expect(text).toBeVisible();
+  await mainWindow.mouse.move(box.x + box.width / 2 + 4, box.y + box.height - 6, { steps: 5 });
+  await mainWindow.mouse.up();
+
+  await expect(text).toHaveValue(/\{\{column:Done\}\}/);
+  await expect(text).toBeFocused();
+  await mainWindow.keyboard.type('!');
+  await expect(text).toHaveValue(/\{\{column:Done\}\}!/);
+
+  await dialog.getByRole('textbox', { name: 'Name' }).click();
+  await expect(rendered.locator('[data-prompt-tag="column"]')).toHaveText('Done');
+});
+
+test('shows the prompt rendered again when a dragged tag leaves without dropping', async ({ mainWindow }) => {
+  await mainWindow.getByRole('button', { name: 'Open agent' }).click();
+  const dialog = mainWindow.getByRole('dialog', { name: 'Open agent' });
+  const rendered = dialog.getByRole('group', { name: 'Prompt' });
+  const staleTag = dialog.getByRole('group', { name: 'Age' }).getByRole('button', { name: 'Stale tag', exact: true });
+
+  await staleTag.hover();
+  await mainWindow.mouse.down();
+  const box = await rendered.boundingBox();
+  if (box === null) throw new Error('The rendered prompt has no bounding box.');
+  await mainWindow.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 10 });
+  await expect(dialog.getByRole('textbox', { name: 'Prompt' })).toBeVisible();
+  const headingBox = await dialog.getByRole('heading', { name: 'Open agent' }).boundingBox();
+  if (headingBox === null) throw new Error('The dialog heading has no bounding box.');
+  await mainWindow.mouse.move(headingBox.x + 8, headingBox.y + headingBox.height / 2, { steps: 10 });
+  await mainWindow.mouse.up();
+
+  await expect(rendered).toHaveText(PROMPT_FROM_SETTINGS);
+});

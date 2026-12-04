@@ -1,9 +1,11 @@
 import { chmod, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  agentColumnsFor,
   agentSettingsProblem,
   composeAgentPrompt,
   describeColumns,
+  formatLocalDate,
   normaliseAgentSettings,
   tasksForAgent,
   type AgentPromptId,
@@ -33,7 +35,8 @@ export const AgentMessage = {
   noBoard: 'Open a board first, so the agent has tasks to work with.',
   nothingInColumns: (columns: readonly Status[]) =>
     `There are no tasks in ${describeColumns(columns)} to give the agent.`,
-  tooLong: "The agent's tasks are too long to hand over in one go. Archive some of them, or choose fewer columns.",
+  tooLong:
+    "The agent's tasks are too long to hand over in one go. Archive some of them, or choose fewer columns or column tags.",
   notPrepared: "mboard couldn't write the agent's prompt to a temporary folder.",
 } as const;
 
@@ -50,7 +53,7 @@ const OWNER_ONLY_SCRIPT = 0o700;
 
 /**
  * Starts the agent through a terminal (ADR 0011), with a saved prompt (ADR 0014) and the live tasks in the
- * agent's columns. For each launch it writes the composed prompt and a `.command` script into a fresh, private
+ * agent's columns and in the columns the prompt's column tags name (ADR 0021). For each launch it writes the composed prompt and a `.command` script into a fresh, private
  * temporary folder and opens the script in the chosen terminal. The script removes the folder once it has read
  * the prompt; a folder left behind because the terminal never ran it is removed by a later launch. Settings and
  * the prompt are read from disk at every launch, so a change applies straight away.
@@ -92,11 +95,13 @@ export class TerminalAgentLauncher implements AgentLauncher {
   async open(promptId: AgentPromptId): Promise<void> {
     const boardPath = await this.options.boardPath();
     if (boardPath === null) throw new Error(AgentMessage.noBoard);
-    const { agent } = await this.options.settings.read();
-    const tasks = tasksForAgent(this.options.board.snapshot().tasks, agent.columns);
-    if (tasks.length === 0) throw new Error(AgentMessage.nothingInColumns(agent.columns));
+    const { agent, ageThresholds } = await this.options.settings.read();
     const ownPrompt = await this.options.prompts.promptText(promptId);
-    const prompt = composeAgentPrompt(ownPrompt, tasks, agent.columns);
+    const columns = agentColumnsFor(ownPrompt, agent.columns);
+    const tasks = tasksForAgent(this.options.board.snapshot().tasks, columns);
+    if (tasks.length === 0) throw new Error(AgentMessage.nothingInColumns(columns));
+    const today = formatLocalDate(this.options.clock.now());
+    const prompt = composeAgentPrompt(ownPrompt, tasks, columns, { today, thresholds: ageThresholds });
     if (Buffer.byteLength(prompt, 'utf8') > MAX_PROMPT_BYTES) throw new Error(AgentMessage.tooLong);
 
     await this.removeStaleLaunchFolders();

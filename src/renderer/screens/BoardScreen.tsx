@@ -3,7 +3,6 @@ import {
   EMPTY_FILTER,
   columnTasks,
   describeColumns,
-  tasksForAgent,
   filterArchivedTasks,
   isFilterActive,
   projectSuggestions,
@@ -116,7 +115,6 @@ export function BoardScreen({ boardName }: { boardName: string }) {
   );
   const activeCriteria = isArchivedView ? archivedCriteria(criteria) : criteria;
   const doneCount = columnTasks(tasks, 'Done').length;
-  const agentTaskCount = agentSettings === null ? 0 : tasksForAgent(tasks, agentSettings.columns).length;
   const agentColumns = agentSettings === null ? null : describeColumns(agentSettings.columns);
 
   function dismissReminders(): void {
@@ -223,8 +221,9 @@ export function BoardScreen({ boardName }: { boardName: string }) {
         )}
         {isAgentDialogOpen && (
           <AgentPromptsDialog
-            agentColumns={agentColumns}
-            taskCount={agentTaskCount}
+            tasks={tasks}
+            agentColumns={agentSettings?.columns ?? null}
+            projects={suggestions}
             today={snapshot.today}
             onClose={() => setIsAgentDialogOpen(false)}
           />

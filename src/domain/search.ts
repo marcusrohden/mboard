@@ -5,6 +5,18 @@ import { endOfWeek } from './time';
 
 export type DueFilter = 'any' | 'overdue' | 'today' | 'thisWeek' | 'none';
 
+/** The Due filter's choices, in the order the header lists them. */
+export const DUE_FILTERS: readonly DueFilter[] = ['any', 'overdue', 'today', 'thisWeek', 'none'];
+
+/** The words the header's Due filter, and the prompt's due tags, use for each choice. */
+export const DUE_FILTER_LABELS: Readonly<Record<DueFilter, string>> = {
+  any: 'Any',
+  overdue: 'Overdue',
+  today: 'Due today',
+  thisWeek: 'Due this week',
+  none: 'No due date',
+};
+
 /** The archived view's criteria: search and projects. `null` in `projects` means No project. */
 export interface ArchiveFilterCriteria {
   query: string;

@@ -1,4 +1,4 @@
-import type { DueFilter, FilterCriteria } from '../../domain';
+import { DUE_FILTER_LABELS, DUE_FILTERS, type DueFilter, type FilterCriteria } from '../../domain';
 import type { FilterAction } from '../lib/filters';
 import { ShortcutHint, shortcutAttributes, useShortcut } from '../shortcuts/shortcuts';
 import { Button } from '../ui/Button';
@@ -6,13 +6,10 @@ import { PencilIcon } from '../ui/PencilIcon';
 import { FilterPopover } from './FilterPopover';
 import styles from './Header.module.css';
 
-const DUE_OPTIONS: ReadonlyArray<{ value: DueFilter; label: string }> = [
-  { value: 'any', label: 'Any' },
-  { value: 'overdue', label: 'Overdue' },
-  { value: 'today', label: 'Due today' },
-  { value: 'thisWeek', label: 'Due this week' },
-  { value: 'none', label: 'No due date' },
-];
+const DUE_OPTIONS: ReadonlyArray<{ value: DueFilter; label: string }> = DUE_FILTERS.map((value) => ({
+  value,
+  label: DUE_FILTER_LABELS[value],
+}));
 
 interface FilterControlsProps {
   criteria: FilterCriteria;

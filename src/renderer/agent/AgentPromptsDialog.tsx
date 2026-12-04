@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AgentPromptMessage,
+  agentColumnsFor,
+  describeColumns,
   findAgentPrompt,
   latestVersion,
   normaliseAgentPromptDraft,
+  tasksForAgent,
   type AgentPrompt,
   type AgentPromptId,
   type AgentPromptVersion,
+  type Status,
+  type Task,
 } from '../../domain';
 import type { LocalDate } from '../../shared/contract';
 import { Button } from '../ui/Button';
@@ -21,10 +26,12 @@ import { useOpenAgent } from './use-open-agent';
 import styles from './AgentPromptsDialog.module.css';
 
 interface AgentPromptsDialogProps {
-  /** The agent's columns as a phrase, such as `In progress and Done`, or `null` while they load. */
-  agentColumns: string | null;
-  /** How many tasks the agent would get now. */
-  taskCount: number;
+  /** The board's tasks, live and archived. */
+  tasks: readonly Task[];
+  /** The agent's columns from Settings, or `null` while they load. */
+  agentColumns: readonly Status[] | null;
+  /** The board's projects, which the prompt's tags can name. */
+  projects: readonly string[];
   today: LocalDate;
   onClose: () => void;
 }
@@ -88,10 +95,11 @@ function versionCount(prompt: AgentPrompt): string {
  *
  * Showing another prompt, starting a new one, restoring a version, opening the agent or closing first asks to
  * save unsaved changes. **Open agent** (⌘↵) starts the agent with the saved prompt and the tasks in the agent's
- * columns, and closes the dialog; it is off while those columns are empty. ⌘S saves, ⌘N starts a new prompt,
- * ⇧⌘⌫ deletes the prompt after asking, and ⌘. or Esc closes.
+ * columns and the columns the prompt's tags name (ADR 0021), and closes the dialog; it is off while those columns
+ * are empty. The columns, and the count of their tasks, follow the prompt as it is typed. ⌘S saves, ⌘N starts a
+ * new prompt, ⇧⌘⌫ deletes the prompt after asking, and ⌘. or Esc closes.
  */
-export function AgentPromptsDialog({ agentColumns, taskCount, today, onClose }: AgentPromptsDialogProps) {
+export function AgentPromptsDialog({ tasks, agentColumns, projects, today, onClose }: AgentPromptsDialogProps) {
   const prompts = useAgentPrompts();
   const agent = useOpenAgent();
   const [view, setView] = useState<'prompt' | 'history'>('prompt');
@@ -103,7 +111,9 @@ export function AgentPromptsDialog({ agentColumns, taskCount, today, onClose }: 
   const editorRef = useRef<HTMLElement>(null);
   const { state } = prompts;
   const isLoaded = state !== null;
-  const columns = agentColumns ?? "the agent's columns";
+  const promptColumns = agentColumns === null ? null : agentColumnsFor(state?.draft.text ?? '', agentColumns);
+  const columns = promptColumns === null ? "the agent's columns" : describeColumns(promptColumns);
+  const taskCount = promptColumns === null ? 0 : tasksForAgent(tasks, promptColumns).length;
 
   useEffect(() => {
     if (isLoaded) textRef.current?.focus();
@@ -257,6 +267,7 @@ export function AgentPromptsDialog({ agentColumns, taskCount, today, onClose }: 
             ) : (
               <PromptEditor
                 draft={state.draft}
+                projects={projects}
                 nextVersion={shown === null ? 1 : latestVersion(shown).number + 1}
                 problem={prompts.problem}
                 nameRef={nameRef}

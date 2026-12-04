@@ -170,6 +170,33 @@ describe('Click to edit', () => {
     expect(descriptionSource(drawer)).toBe(source);
   });
 
+  it('opens the source while text is dragged over the rendered view, and shows it rendered again if the drag leaves', async () => {
+    const { drawer } = await openDrawer('Notes');
+    fireEvent.dragEnter(renderedDescription(drawer), { dataTransfer: { types: ['text/plain'] } });
+    const source = descriptionSource(drawer);
+    if (source === null) throw new Error('The description did not open its source.');
+
+    fireEvent.dragLeave(source);
+    expect(descriptionSource(drawer)).toBeNull();
+  });
+
+  it('keeps the rendered view for a drag that carries no text', async () => {
+    const { drawer } = await openDrawer('Notes');
+    fireEvent.dragEnter(renderedDescription(drawer), { dataTransfer: { types: ['Files'] } });
+    expect(descriptionSource(drawer)).toBeNull();
+  });
+
+  it('keeps a read-only field rendered while text is dragged over it', async () => {
+    const { user } = await renderBoard({
+      tasks: [buildTask({ title: 'Shipped', status: 'Done', isArchived: true, description: 'Old notes' })],
+    });
+    await user.click(screen.getByRole('button', { name: 'Archived' }));
+    await user.click(screen.getByRole('button', { name: 'Shipped' }));
+    const drawer = screen.getByRole('complementary', { name: 'Task details' });
+    fireEvent.dragEnter(renderedDescription(drawer), { dataTransfer: { types: ['text/plain'] } });
+    expect(descriptionSource(drawer)).toBeNull();
+  });
+
   it('shows an empty field as a textarea with its placeholder', async () => {
     const { drawer } = await openDrawer('');
     expect(descriptionSource(drawer)).not.toBeNull();

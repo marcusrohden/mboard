@@ -15,6 +15,7 @@ export * from './projectLink';
 export * from './projectNote';
 export * from './profiles';
 export * from './projects';
+export * from './promptTags';
 export * from './records';
 export * from './readme';
 export * from './reminders';

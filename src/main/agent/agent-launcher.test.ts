@@ -76,6 +76,7 @@ describe('TerminalAgentLauncher', () => {
     savedPrompts = new Map([
       [PROMPT_ID, 'List my work by project.'],
       ['empty', ''],
+      ['tagged', 'Chase anything {{age:Stale}} in {{column:in progress}}.'],
     ]);
     opened = [];
     openInTerminal = vi.fn(async (terminal, scriptPath) => {
@@ -122,6 +123,18 @@ describe('TerminalAgentLauncher', () => {
     expect(opened[0]?.prompt).not.toContain('### Old');
   });
 
+  it("adds the tasks of the columns the prompt's tags name, and reads its tags as words", async () => {
+    await launcher().open('tagged');
+
+    expect(opened[0]?.prompt).toMatch(
+      /^Chase anything Stale in In progress\.\n\n---\n\nSome words in the prompt are tags/,
+    );
+    expect(opened[0]?.prompt).toContain('- In progress: a task whose Column is In progress');
+    expect(opened[0]?.prompt).toMatch(/The 2 tasks in In progress and Done/);
+    expect(opened[0]?.prompt).toContain('### Doing\n- Column: In progress');
+    expect(opened[0]?.prompt).toContain('- Age: Stale, 13 working days since the last update');
+  });
+
   it('reads the settings and the prompt at every launch, so a change applies straight away', async () => {
     await launcher().open(PROMPT_ID);
     await settings.update({ agent: { terminal: 'Terminal', command: 'codex', columns: ['Done'] } });
@@ -163,6 +176,14 @@ describe('TerminalAgentLauncher', () => {
     ['no board is open', () => (boardPath = null), AgentMessage.noBoard],
     ['the prompt was deleted', () => savedPrompts.delete(PROMPT_ID), AgentPromptMessage.missing],
     ['Done is empty', () => (board.tasks = [ARCHIVED, DOING]), AgentMessage.nothingInColumns(['Done'])],
+    [
+      'the columns the prompt tags are empty too',
+      () => {
+        board.tasks = [ARCHIVED];
+        savedPrompts.set(PROMPT_ID, '{{column:In progress}}');
+      },
+      AgentMessage.nothingInColumns(['In progress', 'Done']),
+    ],
     [
       'the tasks are too long to pass as one argument',
       () => (board.tasks = [{ ...SHIPPED, description: 'x'.repeat(MAX_PROMPT_BYTES) }]),
