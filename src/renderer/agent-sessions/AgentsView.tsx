@@ -1,5 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 import { AgentChatDrawer } from '../agent-chat/AgentChatDrawer';
+import { NewAgentDialog } from '../agent-chat/NewAgentDialog';
+import { useToasts } from '../notices/ToastProvider';
+import { Button } from '../ui/Button';
 import { AgentsCity } from '../agent-city/AgentsCity';
 import { AgentSessionCard } from './AgentSessionCard';
 import { useAgentSessionActions } from './use-agent-session-actions';
@@ -29,6 +32,19 @@ export function AgentsView() {
     setChat({ key, isOpenedByPerson: true });
   }, []);
   const continueChat = useCallback((key: string) => setChat({ key, isOpenedByPerson: false }), []);
+  const notify = useToasts();
+  const newAgentButton = useRef<HTMLElement | null>(null);
+  const [isStartingAgent, setIsStartingAgent] = useState(false);
+  const onAgentStarted = useCallback(
+    (key: string | null, notice: string | null) => {
+      setIsStartingAgent(false);
+      if (notice !== null) notify(notice);
+      if (key === null) return;
+      chatOpener.current = newAgentButton.current;
+      setChat({ key, isOpenedByPerson: true });
+    },
+    [notify],
+  );
   const closeChat = useCallback(() => {
     setChat(null);
     if (chatOpener.current?.isConnected === true) chatOpener.current.focus();
@@ -47,6 +63,15 @@ export function AgentsView() {
     <div className={styles.layout}>
       <div className={styles.view} data-scroll-container>
         <div className={styles.toolbar}>
+          <Button
+            shortcut="newAgent"
+            onClick={(event) => {
+              newAgentButton.current = event.currentTarget;
+              setIsStartingAgent(true);
+            }}
+          >
+            New agent
+          </Button>
           <div className={styles.layouts} role="group" aria-label="Show agents as">
             {LAYOUTS.map((option) => (
               <button
@@ -94,6 +119,7 @@ export function AgentsView() {
           )
         )}
         {actions.confirmation}
+        {isStartingAgent && <NewAgentDialog onStarted={onAgentStarted} onClose={() => setIsStartingAgent(false)} />}
       </div>
       {chat !== null && (
         <AgentChatDrawer

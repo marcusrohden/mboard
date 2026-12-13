@@ -152,6 +152,11 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
       command: vi.fn(async () => undefined),
       close: vi.fn(() => undefined),
     },
+    agentStarter: {
+      choices: vi.fn(async () => ({ configDirs: [] })),
+      pickFolder: vi.fn(async () => '/Users/me/proj'),
+      start: vi.fn(async () => ({ kind: 'sent' as const })),
+    },
     appUpdates,
     settingsRequests,
     pickBoardFolder: vi.fn(async () => '/Vault/Board'),
@@ -352,6 +357,16 @@ describe('createInvokeHandlers', () => {
     for (const spy of services.flatMap((service) => Object.values(service))) {
       if (spy !== board.snapshot) expect(spy).not.toHaveBeenCalled();
     }
+  });
+
+  it('starts an agent only from a start request with exactly a folder, a config folder and a message', async () => {
+    const { dependencies } = fakeDependencies();
+    const handlers = createInvokeHandlers(dependencies);
+    const request = { folder: '/Users/me/proj', configDir: '/Users/me/.claude', message: 'Fix it' };
+    await handlers.startAgent(request);
+    expect(dependencies.agentStarter.start).toHaveBeenCalledWith(request);
+    await expect(handlers.startAgent({ ...request, extra: 1 })).rejects.toThrow('exactly configDir, folder, message');
+    await expect(handlers.startAgent({ ...request, message: 'hi \u0000' })).rejects.toThrow('control characters');
   });
 
   it('watches, stops and opens agent sessions by key', async () => {

@@ -1,7 +1,8 @@
 import type { LaunchConfig } from '../launch-config';
 import { AgentChatService } from '../agent-chat/agent-chat-service';
+import { AgentStarter } from '../agent-chat/agent-starter';
 import { HerdrAgents } from '../agent-chat/herdr-agents';
-import type { AgentChat, AgentSessions, Clock } from '../ports';
+import type { AgentChat, AgentSessions, AgentStarting, Clock } from '../ports';
 import { AgentSessionMonitor } from './agent-session-monitor';
 import { AgentSessionOpener } from './agent-session-opener';
 import { AgentSessionService } from './agent-session-service';
@@ -20,22 +21,33 @@ export interface AgentSessionsOptions {
   /** `CLAUDE_CONFIG_DIR` from mboard's environment, read as one more config folder. */
   claudeConfigDirEnv: string | undefined;
   openExternal(url: string): Promise<void>;
+  /** Asks the person for the folder to start a new agent in. */
+  pickAgentFolder(): Promise<string | null>;
   inspector?: ProcessInspector;
 }
 
+const SESSION_WAIT_MS = 10_000;
+const SESSION_WAIT_STEP_MS = 500;
+
 /**
  * Builds the Agents view's services over the real system: the sessions (the monitor, the stopper and the opener,
- * ADR 0022) and the chat drawer's conversation (ADR 0027), which share one Herdr.
+ * ADR 0022), the chat drawer's conversation (ADR 0027) and the starting of new agents (ADR 0029), which share one
+ * Herdr.
  */
-export function createAgentSessions(options: AgentSessionsOptions): { sessions: AgentSessions; chat: AgentChat } {
+export function createAgentSessions(options: AgentSessionsOptions): {
+  sessions: AgentSessions;
+  chat: AgentChat;
+  starter: AgentStarting;
+} {
   const inspector = options.inspector ?? systemProcessInspector;
+  const configDirs = (): Promise<string[]> =>
+    findClaudeConfigDirs({
+      home: options.home,
+      configDirEnv: options.claudeConfigDirEnv,
+      override: options.launchConfig.claudeConfigDirs,
+    });
   const monitor = new AgentSessionMonitor({
-    configDirs: () =>
-      findClaudeConfigDirs({
-        home: options.home,
-        configDirEnv: options.claudeConfigDirEnv,
-        override: options.launchConfig.claudeConfigDirs,
-      }),
+    configDirs,
     inspector,
     now: () => options.clock.now().getTime(),
     elapsed: () => performance.now(),
@@ -55,5 +67,22 @@ export function createAgentSessions(options: AgentSessionsOptions): { sessions: 
     recordOf: (key) => monitor.session(key)?.record,
     elapsed: () => performance.now(),
   });
-  return { sessions: new AgentSessionService({ monitor, stopper: new AgentSessionStopper(inspector), opener }), chat };
+  const starter = new AgentStarter({
+    runHerdr,
+    configDirs,
+    home: options.home,
+    pickFolder: options.pickAgentFolder,
+    findSession: async (sessionId) => {
+      for (let waited = 0; waited < SESSION_WAIT_MS; waited += SESSION_WAIT_STEP_MS) {
+        await monitor.poll();
+        const found = monitor.snapshot().sessions.find((session) => session.record.sessionId === sessionId);
+        if (found !== undefined) return found.key;
+        await new Promise((resolve) => setTimeout(resolve, SESSION_WAIT_STEP_MS));
+      }
+      return null;
+    },
+    onNotice: (notice) => chat.notify(notice),
+  });
+  const sessions = new AgentSessionService({ monitor, stopper: new AgentSessionStopper(inspector), opener });
+  return { sessions, chat, starter };
 }

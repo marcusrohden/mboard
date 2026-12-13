@@ -72,6 +72,7 @@ Terms used across mboard's code, specs and tickets. Use these words; avoid the l
 - **Agent's columns**: the columns, chosen in Settings, whose tasks go into the agent prompt. Done unless changed. A prompt's column tags add their columns for that prompt.
 - **Agents view**: the view that replaces the board with every **agent session** on this Mac, as the **agents city** or as cards, turned on and off by the header's **Agents** (⇧⌘K). It is the same on every profile (ADR 0022). _Avoid_: fleet view, dashboard, sessions view.
 - **Agents city**: the Agents view drawn as a pixel-art scene, where each agent session walks to where its **stage** is done: the neon street (ADR 0024) or the **HQ** (ADR 0028). _Avoid_: game, animation, map.
+- **New agent**: starting Claude Code in a new Herdr tab from the Agents view, with its first message (ADR 0029). _Avoid_: spawn, launch (that's the task agent launcher's).
 - **HQ**: the agents city as a top-down room, with a **station** for each stage (ADR 0028). _Avoid_: office view, map.
 - **Station**: the desk, corner or annex in the HQ for one stage, named on a pill such as RESEARCHING. _Avoid_: workstation, district (that's the street's).
 - **Context use**: how full an agent's context window is, from the tokens at its latest reply and the window its model has. Past 30% it is flagged with a warning sign (ADR 0026). _Avoid_: memory, token count.

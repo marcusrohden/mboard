@@ -1,6 +1,9 @@
 import type {
   AgeThresholds,
   AgentChatSnapshot,
+  AgentStartChoices,
+  AgentStartRequest,
+  AgentStartResult,
   AgentPromptDraft,
   AgentPromptId,
   AgentPromptLibrary,
@@ -33,6 +36,10 @@ export type {
   AgentPromptLibrary,
   AgentPromptVersion,
   AgentChatSnapshot,
+  AgentConfigChoice,
+  AgentStartChoices,
+  AgentStartRequest,
+  AgentStartResult,
   ChatCommand,
   ChatEntry,
   ChatKey,
@@ -271,6 +278,15 @@ export interface MboardInvokeApi {
   answerAgentChat(key: string, keys: ChatKey[], shown: string): Promise<void>;
   /** Compacts or clears the session, or hands off to a fresh session and clears this one. */
   commandAgentChat(key: string, command: ChatCommand): Promise<void>;
+  /** The Claude config folders a new agent can run under (ADR 0029). */
+  getAgentStartChoices(): Promise<AgentStartChoices>;
+  /** Asks for the folder to start an agent in with the system's folder picker. Resolves `null` when cancelled. */
+  pickAgentFolder(): Promise<string | null>;
+  /**
+   * Starts Claude in a new Herdr tab in a folder `pickAgentFolder` returned, under one of the config folders, and
+   * sends it the first message. Rejects with what to fix when it can't.
+   */
+  startAgent(request: AgentStartRequest): Promise<AgentStartResult>;
 
   getAppUpdateStatus(): Promise<AppUpdateStatus>;
   checkForAppUpdate(): Promise<AppUpdateStatus>;
@@ -402,6 +418,9 @@ export const IPC = {
     interruptAgentChat: 'chat:interruptAgentChat',
     answerAgentChat: 'chat:answerAgentChat',
     commandAgentChat: 'chat:commandAgentChat',
+    getAgentStartChoices: 'agents:getAgentStartChoices',
+    pickAgentFolder: 'agents:pickAgentFolder',
+    startAgent: 'agents:startAgent',
     getAppUpdateStatus: 'app:getAppUpdateStatus',
     checkForAppUpdate: 'app:checkForAppUpdate',
     installAppUpdate: 'app:installAppUpdate',

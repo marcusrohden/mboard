@@ -7,6 +7,12 @@ const FOLDER_PICKER: OpenDialogOptions = {
   properties: ['openDirectory', 'createDirectory'],
 };
 
+const AGENT_FOLDER_PICKER: OpenDialogOptions = {
+  title: 'Choose a folder for the agent',
+  buttonLabel: 'Choose',
+  properties: ['openDirectory'],
+};
+
 const USE_ANYWAY = 0;
 const CANCEL = 1;
 
@@ -14,21 +20,24 @@ const CANCEL = 1;
  * Electron's native dialogs, attached as sheets to the board window when it exists. Each call looks
  * `dialog` up afresh, so end-to-end tests can replace its methods from the main process.
  */
-export function createNativeDialogs(currentWindow: () => BrowserWindow | null): FolderChangeDialogs {
+export function createNativeDialogs(
+  currentWindow: () => BrowserWindow | null,
+): FolderChangeDialogs & { pickAgentFolder(): Promise<string | null> } {
   const showMessageBox = (options: MessageBoxOptions) => {
     const window = currentWindow();
     return window === null ? dialog.showMessageBox(options) : dialog.showMessageBox(window, options);
   };
 
+  const pickFolder = async (options: OpenDialogOptions): Promise<string | null> => {
+    const window = currentWindow();
+    const result =
+      window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options);
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  };
+
   return {
-    async pickBoardFolder() {
-      const window = currentWindow();
-      const result =
-        window === null
-          ? await dialog.showOpenDialog(FOLDER_PICKER)
-          : await dialog.showOpenDialog(window, FOLDER_PICKER);
-      return result.canceled ? null : (result.filePaths[0] ?? null);
-    },
+    pickBoardFolder: () => pickFolder(FOLDER_PICKER),
+    pickAgentFolder: () => pickFolder(AGENT_FOLDER_PICKER),
     async showRejection(message) {
       await showMessageBox({
         type: 'warning',

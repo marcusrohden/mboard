@@ -114,13 +114,18 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     onFirstSetup: async () => platform.setOpenAtLogin((await settings.read()).openAtLogin),
   });
   const personShell = loginShell(process.env['SHELL'], os.userInfo().shell);
-  const { sessions: agentSessions, chat: agentChat } = createAgentSessions({
+  const {
+    sessions: agentSessions,
+    chat: agentChat,
+    starter: agentStarter,
+  } = createAgentSessions({
     launchConfig,
     clock,
     home: os.homedir(),
     shell: personShell,
     claudeConfigDirEnv: process.env['CLAUDE_CONFIG_DIR'],
     openExternal: (url) => shell.openExternal(url),
+    pickAgentFolder: () => dialogs.pickAgentFolder(),
   });
   const agent = new TerminalAgentLauncher({
     settings,
@@ -180,6 +185,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       agentPrompts,
       agentSessions,
       agentChat,
+      agentStarter,
       appUpdates,
       settingsRequests,
       pickBoardFolder: () => dialogs.pickBoardFolder(),

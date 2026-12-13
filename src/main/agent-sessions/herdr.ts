@@ -13,9 +13,10 @@ export const HERDR_TIMED_OUT = 'timed_out';
 
 /**
  * Runs one Herdr CLI command and resolves with its JSON reply, its text when it isn't JSON (as `agent read`
- * prints), or `null` when it printed nothing.
+ * prints), or `null` when it printed nothing. `timeoutMs` gives a command that waits, such as `agent start`, longer
+ * than the usual few seconds.
  */
-export type RunHerdr = (args: readonly string[]) => Promise<unknown>;
+export type RunHerdr = (args: readonly string[], options?: { timeoutMs?: number }) => Promise<unknown>;
 
 /** Herdr refused a command, with the code it gave, such as `agent_blocked` or `agent_not_found`. */
 export class HerdrCommandError extends Error {
@@ -95,10 +96,11 @@ export function createHerdrRunner(options: HerdrRunnerOptions): RunHerdr {
     });
     return found;
   };
-  return async (args) => {
+  return async (args, command) => {
     const bin = await locate();
     try {
-      const { stdout } = await execFileAsync(bin, [...args], { timeout: options.timeoutMs ?? HERDR_TIMEOUT_MS });
+      const timeout = command?.timeoutMs ?? options.timeoutMs ?? HERDR_TIMEOUT_MS;
+      const { stdout } = await execFileAsync(bin, [...args], { timeout });
       return parseReply(stdout);
     } catch (error) {
       const failure = error as { stderr?: unknown; killed?: unknown; code?: unknown };

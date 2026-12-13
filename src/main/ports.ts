@@ -22,6 +22,9 @@ import type {
 } from '../shared/contract';
 import type {
   AgentChatSnapshot,
+  AgentStartChoices,
+  AgentStartRequest,
+  AgentStartResult,
   AgentSessionOpened,
   AgentSessionsSnapshot,
   ChatCommand,
@@ -370,6 +373,14 @@ export interface AgentSessions {
   open(key: string): Promise<AgentSessionOpened>;
   /** Stops reading for good, when mboard quits. */
   close(): void;
+}
+
+/** Starts new agents in Herdr from the Agents view (ADR 0029). */
+export interface AgentStarting {
+  choices(): Promise<AgentStartChoices>;
+  pickFolder(): Promise<string | null>;
+  /** @throws Error with a user-presentable message when the agent can't be started. */
+  start(request: AgentStartRequest): Promise<AgentStartResult>;
 }
 
 /**

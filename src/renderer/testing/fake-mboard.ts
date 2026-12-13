@@ -33,6 +33,7 @@ import type {
   AgeThresholds,
   AgentPromptLibrary,
   AgentChatSnapshot,
+  AgentStartResult,
   AgentSessionsSnapshot,
   AgentSettings,
   AppState,
@@ -554,6 +555,14 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     interruptAgentChat: vi.fn(async () => undefined),
     answerAgentChat: vi.fn(async () => undefined),
     commandAgentChat: vi.fn(async () => undefined),
+    getAgentStartChoices: vi.fn(async () => ({
+      configDirs: [
+        { path: '/Users/me/.claude', label: '~/.claude' },
+        { path: '/Users/me/.claude-work', label: '~/.claude-work' },
+      ],
+    })),
+    pickAgentFolder: vi.fn(async (): Promise<string | null> => '/Users/me/Projects/mboard'),
+    startAgent: vi.fn(async (): Promise<AgentStartResult> => ({ kind: 'started', key: '/Users/me/.claude:new' })),
 
     getAppUpdateStatus: vi.fn(async () => appUpdateStatus),
     checkForAppUpdate: vi.fn(async () => setAppUpdateStage({ kind: 'upToDate', checkedAt: now })),

@@ -136,9 +136,7 @@ export class AgentChatService {
       herdr: options.herdr,
       elapsed: options.elapsed,
       onChange: (paneId) => this.#onHandoffChange(paneId),
-      onNotice: (notice) => {
-        for (const listener of this.#noticeListeners) listener(notice);
-      },
+      onNotice: (notice) => this.notify(notice),
       stepMs: options.handoffStepMs,
       writeTimeoutMs: options.handoffTimeoutMs,
       clearTimeoutMs: options.handoffClearTimeoutMs,
@@ -151,6 +149,11 @@ export class AgentChatService {
     return () => {
       this.#noticeListeners.delete(listener);
     };
+  }
+
+  /** Tells the person `notice` wherever they are in mboard, as a handoff that stops short does. */
+  notify(notice: string): void {
+    for (const listener of this.#noticeListeners) listener(notice);
   }
 
   onChange(listener: (snapshot: AgentChatSnapshot) => void): () => void {
