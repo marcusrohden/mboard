@@ -7,7 +7,6 @@ import {
   compareStartTimes,
   emptyAgentSessionActivity,
   foldAgentSessionActivity,
-  isAgentSessionId,
   isUnusedSpare,
   oneRecordPerSession,
   subagentState,
@@ -118,26 +117,24 @@ describe('summariseToolInput', () => {
 describe('agentSessionState', () => {
   const quiet = emptyAgentSessionActivity();
 
-  it("follows Claude's own flag, and ends with the process", () => {
-    expect(agentSessionState({ alive: true, status: 'busy' }, quiet, T0)).toBe('working');
-    expect(agentSessionState({ alive: true, status: 'idle' }, quiet, T0)).toBe('idle');
-    expect(agentSessionState({ alive: false, status: 'busy' }, quiet, T0)).toBe('ended');
+  it("follows Claude's own flag", () => {
+    expect(agentSessionState({ status: 'busy' }, quiet, T0)).toBe('working');
+    expect(agentSessionState({ status: 'idle' }, quiet, T0)).toBe('idle');
   });
 
   it('falls back to recent activity when Claude reports no flag', () => {
     const recent = { lastEventAt: T0 - 1000, turnEnded: false };
-    expect(agentSessionState({ alive: true, status: null }, recent, T0)).toBe('working');
-    expect(agentSessionState({ alive: true, status: null }, { ...recent, turnEnded: true }, T0)).toBe('idle');
-    expect(agentSessionState({ alive: true, status: null }, { ...recent, lastEventAt: T0 - 120_000 }, T0)).toBe('idle');
+    expect(agentSessionState({ status: null }, recent, T0)).toBe('working');
+    expect(agentSessionState({ status: null }, { ...recent, turnEnded: true }, T0)).toBe('idle');
+    expect(agentSessionState({ status: null }, { ...recent, lastEventAt: T0 - 120_000 }, T0)).toBe('idle');
   });
 });
 
 describe('subagentState', () => {
-  const base = { finished: false, parentAlive: true, idleMs: 0, staleMs: 1000 };
+  const base = { finished: false, idleMs: 0, staleMs: 1000 };
 
-  it('covers done, stopped, quiet and running', () => {
+  it('covers done, quiet and running', () => {
     expect(subagentState({ ...base, finished: true })).toBe('done');
-    expect(subagentState({ ...base, parentAlive: false })).toBe('stopped');
     expect(subagentState({ ...base, idleMs: 5000 })).toBe('quiet');
     expect(subagentState(base)).toBe('running');
   });
@@ -182,16 +179,13 @@ describe('compareAgentSessions', () => {
     key: `${state}${startedAt}`,
     record: record({ startedAt, statusUpdatedAt: 0 }),
     state,
-    endedAt: null,
     activity: { ...emptyAgentSessionActivity(), lastEventAt },
     subagents: [],
   });
 
-  it('puts working first, then idle, then ended, newest started first within each', () => {
-    const sorted = [session('ended', 9), session('idle', 1), session('working', 1), session('idle', 5)].sort(
-      compareAgentSessions,
-    );
-    expect(sorted.map((one) => one.key)).toEqual(['working1', 'idle5', 'idle1', 'ended9']);
+  it('puts working first, then idle, newest started first within each', () => {
+    const sorted = [session('idle', 1), session('working', 1), session('idle', 5)].sort(compareAgentSessions);
+    expect(sorted.map((one) => one.key)).toEqual(['working1', 'idle5', 'idle1']);
   });
 
   it('keeps cards in place when only their activity changes', () => {
@@ -221,11 +215,6 @@ describe('names and links', () => {
     expect(claudeProjectSlug('/Users/me/Library/Application Support/x_y.z')).toBe(
       '-Users-me-Library-Application-Support-x-y-z',
     );
-  });
-
-  it('accepts only UUID session ids', () => {
-    expect(isAgentSessionId('11111111-2222-3333-4444-555555555555')).toBe(true);
-    expect(isAgentSessionId('x; rm -rf ~')).toBe(false);
   });
 
   it('links to a session in the Claude app only for an id the app gave it', () => {

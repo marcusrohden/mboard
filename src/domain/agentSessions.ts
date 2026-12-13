@@ -3,11 +3,11 @@
  * of its config folders (ADR 0022). These are the pure rules; main reads the files and the processes.
  */
 
-/** Claude's own busy/idle flag when it reports one, folded with the process being alive. */
-export type AgentSessionState = 'working' | 'idle' | 'ended';
+/** Claude's own busy/idle flag when it reports one. Only sessions whose process still runs are shown. */
+export type AgentSessionState = 'working' | 'idle';
 
-/** A subagent is running, quiet for a while, stopped with its session, or done. */
-export type SubagentState = 'running' | 'quiet' | 'stopped' | 'done';
+/** A subagent is running, quiet for a while, or done. */
+export type SubagentState = 'running' | 'quiet' | 'done';
 
 /** How an agent session was started, as Claude Code records it, such as `cli` or `claude-desktop`. */
 export type AgentSessionEntrypoint = string;
@@ -73,8 +73,6 @@ export interface AgentSession {
   key: string;
   record: AgentSessionRecord;
   state: AgentSessionState;
-  /** Epoch milliseconds when mboard saw it end, or `null` while it runs. */
-  endedAt: number | null;
   activity: AgentSessionActivity;
   subagents: Subagent[];
 }
@@ -86,13 +84,12 @@ export interface AgentSessionsSnapshot {
 }
 
 /** What opening an agent session did. */
-export type AgentSessionOpened = 'openedInClaude' | 'focusedInHerdr' | 'resumedInHerdr';
+export type AgentSessionOpened = 'openedInClaude' | 'focusedInHerdr';
 
 const SUMMARY_MAX_LENGTH = 140;
 const UNKNOWN_STATUS_ACTIVE_WINDOW_MS = 30_000;
 const START_TIME_TOLERANCE_MS = 1000;
-const STATE_ORDER: Readonly<Record<AgentSessionState, number>> = { working: 0, idle: 1, ended: 2 };
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const STATE_ORDER: Readonly<Record<AgentSessionState, number>> = { working: 0, idle: 1 };
 const CLAUDE_APP_SESSION_ID = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -235,30 +232,23 @@ function isRecord(value: unknown): value is TranscriptEntry {
 }
 
 /**
- * A session's state: ended once its process is gone, else Claude's own busy or idle flag. For versions that
- * don't write one, working means a prompt or reply in the last 30 seconds whose turn hasn't ended.
+ * A running session's state: Claude's own busy or idle flag. For versions that don't write one, working means a
+ * prompt or reply in the last 30 seconds whose turn hasn't ended.
  */
 export function agentSessionState(
-  record: Pick<AgentSessionRecord, 'alive' | 'status'>,
+  record: Pick<AgentSessionRecord, 'status'>,
   activity: Pick<AgentSessionActivity, 'lastEventAt' | 'turnEnded'>,
   now: number,
 ): AgentSessionState {
-  if (!record.alive) return 'ended';
   if (record.status === 'busy') return 'working';
   if (record.status === 'idle') return 'idle';
   const recentlyActive = activity.lastEventAt !== null && now - activity.lastEventAt < UNKNOWN_STATUS_ACTIVE_WINDOW_MS;
   return recentlyActive && !activity.turnEnded ? 'working' : 'idle';
 }
 
-/** A subagent's state: done once it says so, stopped when its session ended, quiet after `staleMs` without writes. */
-export function subagentState(input: {
-  finished: boolean;
-  parentAlive: boolean;
-  idleMs: number;
-  staleMs: number;
-}): SubagentState {
+/** A subagent's state: done once it says so, quiet after `staleMs` without writes. */
+export function subagentState(input: { finished: boolean; idleMs: number; staleMs: number }): SubagentState {
   if (input.finished) return 'done';
-  if (!input.parentAlive) return 'stopped';
   if (input.idleMs > input.staleMs) return 'quiet';
   return 'running';
 }
@@ -302,7 +292,7 @@ export function agentSessionKey(record: Pick<AgentSessionRecord, 'configDir' | '
 }
 
 /**
- * Working sessions first, then idle, then ended, each newest first by when it started. The order within a state
+ * Working sessions first, then idle, each newest first by when it started. The order within a state
  * doesn't follow activity, so cards don't swap places under the pointer with every tool call.
  */
 export function compareAgentSessions(a: AgentSession, b: AgentSession): number {
@@ -332,11 +322,6 @@ function normaliseWhitespace(text: string): string {
 /** The folder name Claude Code gives a project under `projects/`: its path with every non-alphanumeric as `-`. */
 export function claudeProjectSlug(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, '-');
-}
-
-/** Whether a session id is a UUID, the only form mboard passes to a shell. */
-export function isAgentSessionId(value: string): boolean {
-  return SESSION_ID.test(value);
 }
 
 /** The link that opens a session in the Claude app, or `null` when its id isn't one the app gave it. */

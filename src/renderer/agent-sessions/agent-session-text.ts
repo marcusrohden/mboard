@@ -3,13 +3,11 @@ import type { AgentSession, AgentSessionOpened, AgentSessionState, SubagentState
 export const SESSION_STATE_LABELS: Readonly<Record<AgentSessionState, string>> = {
   working: 'Working',
   idle: 'Idle',
-  ended: 'Ended',
 };
 
 export const SUBAGENT_STATE_LABELS: Readonly<Record<SubagentState, string>> = {
   running: 'Running',
   quiet: 'Quiet 10m+',
-  stopped: 'Stopped',
   done: 'Done',
 };
 
@@ -25,7 +23,6 @@ const ENTRYPOINT_LABELS: Readonly<Record<string, string>> = {
 export const OPENED_MESSAGES: Readonly<Record<AgentSessionOpened, string>> = {
   openedInClaude: 'Opened in the Claude app.',
   focusedInHerdr: 'Brought forward in Herdr.',
-  resumedInHerdr: 'Resumed in a new Herdr tab.',
 };
 
 /** Where a session was started, in words, such as `Claude app` or `Terminal`. */
@@ -70,9 +67,9 @@ export function sessionName(session: Pick<AgentSession, 'record'>): string {
 }
 
 /** What opening a session does, as a button's title, or `null` when it can't be opened from the Agents view. */
-export function openDescription(session: Pick<AgentSession, 'record' | 'state'>): string | null {
+export function openDescription(session: Pick<AgentSession, 'record'>): string | null {
   const { entrypoint, hostSessionId } = session.record;
   if (entrypoint === 'claude-desktop') return hostSessionId === null ? null : 'Open in the Claude app';
-  if (entrypoint === 'cli') return session.state === 'ended' ? 'Resume in a new Herdr tab' : 'Bring forward in Herdr';
+  if (entrypoint === 'cli') return 'Bring forward in Herdr';
   return null;
 }

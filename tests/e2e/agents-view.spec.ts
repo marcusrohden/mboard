@@ -53,7 +53,7 @@ test.afterEach(async () => {
   await rm(configDir, { recursive: true, force: true });
 });
 
-test('shows a running session and stops it after asking', async ({ userDataDir }) => {
+test('shows a running session, stops it after asking, and drops its card', async ({ userDataDir }) => {
   const app = await launchMboard(userDataDir, { MBOARD_CLAUDE_CONFIG_DIRS: configDir });
   try {
     const page = await app.firstWindow();
@@ -71,7 +71,7 @@ test('shows a running session and stops it after asking', async ({ userDataDir }
       .getByRole('button', { name: /^Stop/ })
       .click();
     await exited;
-    await expect(page.getByRole('article', { name: `${SESSION_NAME}, Ended` })).toBeVisible();
+    await expect(page.getByRole('article', { name: new RegExp(`^${SESSION_NAME},`) })).toBeHidden();
 
     await page.getByRole('button', { name: /^Agents/ }).click();
     await expect(page.getByRole('searchbox', { name: 'Search tasks' })).toBeVisible();
