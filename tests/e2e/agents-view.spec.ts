@@ -58,6 +58,14 @@ test('shows a running session, stops it after asking, and drops its card', async
   try {
     const page = await app.firstWindow();
     await page.getByRole('button', { name: /^Agents/ }).click();
+    await expect(page.getByRole('region', { name: 'Agents city' })).toBeVisible();
+    await page
+      .getByRole('list', { name: 'Agents in the city' })
+      .getByRole('button', { name: `${SESSION_NAME}, executing` })
+      .press('Enter');
+    await expect(page.getByRole('dialog', { name: SESSION_NAME })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Cards' }).click();
 
     const card = page.getByRole('article', { name: `${SESSION_NAME}, Working` });
     await expect(card).toBeVisible();

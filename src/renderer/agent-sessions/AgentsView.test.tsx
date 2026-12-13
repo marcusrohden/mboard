@@ -4,7 +4,8 @@ import { emptyAgentSessionActivity } from '../../domain';
 import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
-import { FORCE_STOP_AFTER_MS } from './AgentsView';
+import { FORCE_STOP_AFTER_MS } from './use-agent-session-actions';
+import { AGENTS_LAYOUT_STORAGE_KEY } from './use-agents-layout';
 
 useDomEnvironment();
 
@@ -67,10 +68,11 @@ const SESSIONS: AgentSessionsSnapshot = {
   ],
 };
 
-async function openAgentsView(snapshot: AgentSessionsSnapshot = SESSIONS) {
+async function openAgentsView(snapshot: AgentSessionsSnapshot = SESSIONS, layout: 'city' | 'cards' = 'cards') {
+  window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, layout);
   const rendered = await renderBoard({ agentSessions: snapshot });
   await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
-  await screen.findByText(/Looking for agent sessions|No Claude Code sessions|Deploy the API/);
+  await screen.findAllByText(/Looking for agent sessions|No Claude Code sessions|Deploy the API/);
   return rendered;
 }
 
@@ -110,6 +112,7 @@ describe('the Agents view', () => {
   });
 
   it('is turned on and off with ⇧⌘K, and stops watching when it closes', async () => {
+    window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
     const { fake, user } = await renderBoard({ agentSessions: SESSIONS });
     await user.keyboard('{Meta>}{Shift>}k{/Shift}{/Meta}');
     expect(await screen.findByRole('article', { name: /^Deploy the API,/ })).toBeTruthy();
@@ -198,5 +201,58 @@ describe('the Agents view', () => {
       (within(card('Deploy the API')).getByRole('button', { name: 'Stop Deploy the API' }) as HTMLButtonElement)
         .disabled,
     ).toBe(false);
+  });
+});
+
+describe('the agents city', () => {
+  const cityEntry = (name: RegExp) =>
+    within(screen.getByRole('list', { name: 'Agents in the city' })).getByRole('button', { name });
+
+  it('shows the city first, and remembers Cards once chosen', async () => {
+    const { user } = await openAgentsView(SESSIONS, 'city');
+    window.localStorage.removeItem(AGENTS_LAYOUT_STORAGE_KEY);
+    expect(screen.getByRole('region', { name: 'Agents city' })).toBeTruthy();
+    expect(screen.queryByRole('article')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Cards' }));
+    expect(card('Deploy the API')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Agents city' })).toBeNull();
+    expect(window.localStorage.getItem(AGENTS_LAYOUT_STORAGE_KEY)).toBe('cards');
+  });
+
+  it('lists every agent and what it is doing for screen readers', async () => {
+    await openAgentsView(SESSIONS, 'city');
+    expect(cityEntry(/^Deploy the API, executing$/)).toBeTruthy();
+    expect(cityEntry(/^Explore of Deploy the API, researching$/)).toBeTruthy();
+    expect(cityEntry(/^Plan the release, idle$/)).toBeTruthy();
+  });
+
+  it("shows a session's card from the city, and stops it after asking", async () => {
+    const { fake, user } = await openAgentsView(SESSIONS, 'city');
+    await user.click(cityEntry(/^Deploy the API,/));
+    const popover = screen.getByRole('dialog', { name: 'Deploy the API' });
+    expect(within(popover).getByText('pid 4242')).toBeTruthy();
+
+    await user.click(within(popover).getByRole('button', { name: 'Stop Deploy the API' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /^Stop/ }));
+    expect(fake.api.stopAgentSession).toHaveBeenCalledWith('/Users/me/.claude:Deploy the API', 4242, false);
+  });
+
+  it("shows a subagent's details without actions, and closes on Escape", async () => {
+    const { user } = await openAgentsView(SESSIONS, 'city');
+    await user.click(cityEntry(/^Explore of Deploy the API,/));
+    const popover = screen.getByRole('dialog', { name: 'Explore of Deploy the API' });
+    expect(within(popover).getByText('Find callers')).toBeTruthy();
+    expect(within(popover).queryByRole('button')).toBeNull();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Explore of Deploy the API' })).toBeNull();
+  });
+
+  it('closes the card of a session that leaves', async () => {
+    const { fake, user } = await openAgentsView(SESSIONS, 'city');
+    await user.click(cityEntry(/^Deploy the API,/));
+    act(() => fake.pushAgentSessions({ now: NOW, sessions: [session({ name: 'Brand new', pid: 7777 })] }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Deploy the API' })).toBeNull());
   });
 });

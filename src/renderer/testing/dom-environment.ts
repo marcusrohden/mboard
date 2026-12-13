@@ -17,6 +17,7 @@ export function useDomEnvironment(): void {
   beforeEach(() => {
     globalThis.ResizeObserver ??= ResizeObserverStub;
     Element.prototype.scrollIntoView ??= () => undefined;
+    HTMLCanvasElement.prototype.getContext = () => null;
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       value: (query: string) => ({
