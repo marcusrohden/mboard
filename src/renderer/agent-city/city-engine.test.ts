@@ -7,6 +7,7 @@ import { CYBERPUNK_THEME } from './themes/cyberpunk';
 function fakeContext(): CanvasRenderingContext2D {
   const target = {
     createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+    getTransform: () => ({ e: 0, f: 0 }),
   };
   return new Proxy(target, {
     get: (object, property) => (property in object ? object[property as keyof typeof object] : () => undefined),
@@ -123,6 +124,29 @@ describe('CityEngine', () => {
     engine.frame(0.5);
     expect(moved).toHaveBeenCalledTimes(2);
     expect(moved).toHaveBeenLastCalledWith(engine.anchorOf('a'));
+  });
+
+  it('grows the canvas to fill the space, keeping the street centred on its bottom edge', () => {
+    const canvas = fakeCanvas();
+    const engine = new CityEngine(canvas, options());
+    engine.setReducedMotion(true);
+    engine.setAgents([session('a')]);
+    engine.frame(0.5);
+    const onStreet = engine.anchorOf('a');
+
+    engine.resize(680, 370);
+    expect({ width: canvas.width, height: canvas.height }).toEqual({ width: 680, height: 370 });
+    expect(engine.size).toEqual({ width: 680, height: 370 });
+    const anchor = engine.anchorOf('a');
+    expect(anchor).toEqual({ x: (onStreet?.x ?? 0) + 100, y: (onStreet?.y ?? 0) + 100 });
+    expect(engine.agentAt({ x: anchor?.x ?? 0, y: (anchor?.y ?? 0) - 8 })).toBe('a');
+  });
+
+  it('never shrinks the canvas below the street', () => {
+    const canvas = fakeCanvas();
+    const engine = new CityEngine(canvas, options());
+    engine.resize(100, 50);
+    expect({ width: canvas.width, height: canvas.height }).toEqual({ width: 480, height: 270 });
   });
 
   it('tracks agents without running where the canvas cannot be drawn on', () => {

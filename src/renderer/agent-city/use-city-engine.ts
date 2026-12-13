@@ -9,12 +9,22 @@ const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 /**
  * Runs a `CityEngine` on the canvas for as long as the component is mounted: it follows the document's visibility
- * and the reduced-motion preference, takes in every snapshot's sessions, and outlines `selectedKey`. Returns the
+ * and the reduced-motion preference, takes in every snapshot's sessions, fills `size`, and outlines `selectedKey`. Returns the
  * engine, for hit-testing, and where the selected agent stands, which changes as it walks.
  */
 export function useCityEngine(
   canvasRef: RefObject<HTMLCanvasElement | null>,
-  { sessions, theme, selectedKey }: { sessions: readonly AgentSession[]; theme: CityTheme; selectedKey: string | null },
+  {
+    sessions,
+    theme,
+    selectedKey,
+    size,
+  }: {
+    sessions: readonly AgentSession[];
+    theme: CityTheme;
+    selectedKey: string | null;
+    size: { width: number; height: number; pixelScale: number };
+  },
 ): { engineRef: RefObject<CityEngine | null>; selectedAnchor: Point | undefined } {
   const engineRef = useRef<CityEngine | null>(null);
   const [selectedAnchor, setSelectedAnchor] = useState<Point | undefined>(undefined);
@@ -46,6 +56,10 @@ export function useCityEngine(
   useEffect(() => {
     engineRef.current?.select(selectedKey);
   }, [selectedKey]);
+
+  useEffect(() => {
+    engineRef.current?.resize(size.width, size.height, size.pixelScale);
+  }, [size.width, size.height, size.pixelScale]);
 
   return { engineRef, selectedAnchor };
 }

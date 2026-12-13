@@ -5,10 +5,10 @@ import { SUBAGENT_STATE_LABELS, sessionName } from '../agent-sessions/agent-sess
 import type { AgentSessionActions } from '../agent-sessions/use-agent-session-actions';
 import { useLightDismiss } from '../ui/use-light-dismiss';
 import { CityAgentList, subagentLabel } from './CityAgentList';
-import { CITY_HEIGHT, CITY_WIDTH, type Point } from './street-scene';
+import type { Point } from './street-scene';
 import { ACTIVE_CITY_THEME } from './themes';
 import { useCityEngine } from './use-city-engine';
-import { useFittedScale } from './use-fitted-scale';
+import { useFittedCity, type CityFit } from './use-fitted-city';
 import styles from './AgentsCity.module.css';
 
 const POPOVER_ID = 'agents-city-popover';
@@ -44,12 +44,12 @@ function findSelected(sessions: readonly AgentSession[], key: string | null): Se
  * Where the popover goes: above the agent when there's room in the street, else below it, sliding left to stay
  * inside the city's width.
  */
-function popoverPlacement(anchor: Point | undefined, scale: number, width: number): CSSProperties {
-  const point = anchor ?? { x: CITY_WIDTH / 2, y: CITY_HEIGHT };
-  const left = Math.max(0, Math.min(point.x * scale - POPOVER_LEFT_OF_AGENT, width - POPOVER_WIDTH));
+function popoverPlacement(anchor: Point | undefined, { scale, width, height }: CityFit): CSSProperties {
+  const point = anchor ?? { x: width / 2, y: height };
+  const left = Math.max(0, Math.min(point.x * scale - POPOVER_LEFT_OF_AGENT, width * scale - POPOVER_WIDTH));
   const roomAbove = point.y * scale - POPOVER_GAP * scale;
   if (roomAbove >= POPOVER_MIN_ROOM_ABOVE) {
-    return { left, bottom: CITY_HEIGHT * scale - roomAbove, maxHeight: roomAbove };
+    return { left, bottom: height * scale - roomAbove, maxHeight: roomAbove };
   }
   return { left, top: point.y * scale + POPOVER_GAP };
 }
@@ -68,11 +68,12 @@ export function AgentsCity({ sessions, now, actions }: AgentsCityProps) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [openedFromList, setOpenedFromList] = useState<string | null>(null);
-  const scale = useFittedScale(boxRef);
+  const fit = useFittedCity(boxRef);
   const { engineRef, selectedAnchor } = useCityEngine(canvasRef, {
     sessions,
     theme: ACTIVE_CITY_THEME,
     selectedKey: selectedKey ?? focusedKey,
+    size: fit,
   });
 
   const selected = useMemo(() => findSelected(sessions, selectedKey), [sessions, selectedKey]);
@@ -93,8 +94,8 @@ export function AgentsCity({ sessions, now, actions }: AgentsCityProps) {
   function pick(event: MouseEvent<HTMLCanvasElement>): void {
     const box = event.currentTarget.getBoundingClientRect();
     const point: Point = {
-      x: ((event.clientX - box.left) / box.width) * CITY_WIDTH,
-      y: ((event.clientY - box.top) / box.height) * CITY_HEIGHT,
+      x: ((event.clientX - box.left) / box.width) * fit.width,
+      y: ((event.clientY - box.top) / box.height) * fit.height,
     };
     setOpenedFromList(null);
     setSelectedKey(engineRef.current?.agentAt(point) ?? null);
@@ -105,12 +106,11 @@ export function AgentsCity({ sessions, now, actions }: AgentsCityProps) {
     setSelectedKey(key);
   }
 
-  const width = CITY_WIDTH * scale;
   const theme = ACTIVE_CITY_THEME;
   return (
     <section className={styles.city} aria-label="Agents city">
       <div ref={boxRef} className={styles.box}>
-        <div className={styles.stage} style={{ width, height: CITY_HEIGHT * scale }}>
+        <div className={styles.stage} style={{ width: fit.width * fit.scale, height: fit.height * fit.scale }}>
           <div
             className={styles.frame}
             data-scanlines={theme.frame.scanlines}
@@ -133,7 +133,7 @@ export function AgentsCity({ sessions, now, actions }: AgentsCityProps) {
                   ? sessionName(selected.session)
                   : subagentLabel(selected.subagent, selected.session)
               }
-              style={{ ...popoverPlacement(selectedAnchor, scale, width), width: POPOVER_WIDTH }}
+              style={{ ...popoverPlacement(selectedAnchor, fit), width: POPOVER_WIDTH }}
             >
               {selected.kind === 'session' ? (
                 <AgentSessionCard

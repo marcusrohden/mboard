@@ -4,6 +4,15 @@ import { drawText, drawableText, textWidth } from './pixel-font';
 import { SpriteBook, type CanvasFactory, type Pose } from './pixel-sprites';
 import { CITY_HEIGHT, CITY_WIDTH, StreetScene, type Point } from './street-scene';
 
+/** The canvas size and where the street sits in it: centred, and on its bottom edge. */
+interface Placement {
+  width: number;
+  height: number;
+  offsetX: number;
+  offsetY: number;
+  pixelScale: number;
+}
+
 /** Frames a second while the city shows. Pixel art reads well at a low rate. */
 export const CITY_FPS = 12;
 /** Frames a second with reduced motion, when nothing moves but agents changing place. */
@@ -32,20 +41,25 @@ const defaultCanvasFactory: CanvasFactory = (width, height) => {
 };
 
 /**
- * Draws the agents city on one canvas of 480×270 pixels (ADR 0024). The street that never moves is painted once
- * into a layer of its own; each frame copies it and draws the few moving things on top. Frames come from a
+ * Draws the agents city on one canvas, 480×270 pixels or bigger to fill the view (ADR 0024). The street sits
+ * centred on its bottom edge, and the scenery reaches out to the edges. What never moves is painted once, and on
+ * each `resize`, into a layer of its own; each frame copies it and draws the few moving things on top. Frames come from a
  * `setTimeout` at 12 a second, 2 with reduced motion, never from every display refresh. Nothing runs until
  * `start`, and it stops on `stop`, while the document is hidden, on `dispose`, and for good if a frame throws.
  * With reduced motion the scenery holds still and agents jump to their place. Where the canvas can't be drawn on,
  * as in tests, it keeps track of agents and draws nothing.
  */
 export class CityEngine {
-  readonly #context: CanvasRenderingContext2D | null;
+  readonly #output: CanvasRenderingContext2D | null;
+  #context: CanvasRenderingContext2D | null;
+  #pixels: HTMLCanvasElement | null = null;
   readonly #scene: StreetScene;
   readonly #walkers: CityWalkers;
   readonly #sprites: SpriteBook;
   readonly #tags = new Map<string, NameTag>();
-  readonly #layer: HTMLCanvasElement | null;
+  readonly #canvas: HTMLCanvasElement;
+  #layer: HTMLCanvasElement | null = null;
+  #placement: Placement = { width: CITY_WIDTH, height: CITY_HEIGHT, offsetX: 0, offsetY: 0, pixelScale: 1 };
   readonly #now: () => number;
   readonly #isDocumentHidden: () => boolean;
   readonly #factory: CanvasFactory;
@@ -66,12 +80,54 @@ export class CityEngine {
     this.#scene = new StreetScene(options.theme);
     this.#walkers = new CityWalkers(this.#scene);
     this.#sprites = new SpriteBook(this.#factory, options.theme);
-    canvas.width = CITY_WIDTH;
-    canvas.height = CITY_HEIGHT;
-    this.#context = canvas.getContext('2d', { alpha: false });
-    this.#layer = this.#context === null ? null : this.#factory(CITY_WIDTH, CITY_HEIGHT);
+    this.#canvas = canvas;
+    this.#output = canvas.getContext('2d', { alpha: false });
+    this.#context = this.#output;
     this.#scene.setRain(true);
+    this.resize(CITY_WIDTH, CITY_HEIGHT);
+  }
+
+  /**
+   * Sizes the city to `width`×`height` of its own pixels, at least the street's size, and repaints the scenery.
+   * With a `pixelScale` above 1, each frame is drawn at that size and then copied up, pixel for pixel, onto a
+   * canvas that many times bigger, so CSS only ever shrinks a sharp image.
+   */
+  resize(width: number, height: number, pixelScale = 1): void {
+    const fitted = {
+      width: Math.max(CITY_WIDTH, Math.floor(width)),
+      height: Math.max(CITY_HEIGHT, Math.floor(height)),
+    };
+    const placement: Placement = {
+      ...fitted,
+      offsetX: Math.floor((fitted.width - CITY_WIDTH) / 2),
+      offsetY: fitted.height - CITY_HEIGHT,
+      pixelScale: Math.max(1, Math.round(pixelScale)),
+    };
+    const isSame =
+      placement.width === this.#placement.width &&
+      placement.height === this.#placement.height &&
+      placement.pixelScale === this.#placement.pixelScale;
+    if (this.#layer !== null && isSame) return;
+    this.#placement = placement;
+    this.#canvas.width = placement.width * placement.pixelScale;
+    this.#canvas.height = placement.height * placement.pixelScale;
+    this.#pixels =
+      this.#output === null || placement.pixelScale === 1 ? null : this.#factory(placement.width, placement.height);
+    this.#context = this.#pixels === null ? this.#output : (this.#pixels.getContext('2d') ?? null);
+    this.#scene.resize({
+      left: -placement.offsetX,
+      right: placement.width - placement.offsetX,
+      top: -placement.offsetY,
+    });
+    this.#layer = this.#context === null ? null : this.#factory(placement.width, placement.height);
     this.#paintLayer();
+    if (this.#selectedKey !== null) this.#reportSelectedAnchor(true);
+    if (this.#timer !== null) this.frame(0);
+  }
+
+  /** The canvas's size in its own pixels. */
+  get size(): { width: number; height: number } {
+    return { width: this.#placement.width, height: this.#placement.height };
   }
 
   /** Takes in the agents there are now. Cheap: call it with every snapshot. */
@@ -116,14 +172,17 @@ export class CityEngine {
     this.#tags.clear();
   }
 
-  /** The agent drawn at `point`, in the city's own pixels. */
+  /** The agent drawn at `point`, in the canvas's own pixels. */
   agentAt(point: Point): string | undefined {
-    return this.#walkers.hitTest(point)?.key;
+    const { offsetX, offsetY } = this.#placement;
+    return this.#walkers.hitTest({ x: point.x - offsetX, y: point.y - offsetY })?.key;
   }
 
-  /** Where the agent with this key stands, in the city's own pixels. */
+  /** Where the agent with this key stands, in the canvas's own pixels. */
   anchorOf(key: string): Point | undefined {
-    return this.#walkers.anchorOf(key);
+    const anchor = this.#walkers.anchorOf(key);
+    if (anchor === undefined) return undefined;
+    return { x: anchor.x + this.#placement.offsetX, y: anchor.y + this.#placement.offsetY };
   }
 
   /** How much is kept, for checking that memory stays flat. */
@@ -144,18 +203,31 @@ export class CityEngine {
     this.#reportSelectedAnchor();
     const context = this.#context;
     if (context === null || this.#layer === null) return;
+    context.setTransform(1, 0, 0, 1, 0, 0);
     context.drawImage(this.#layer, 0, 0);
+    context.translate(this.#placement.offsetX, this.#placement.offsetY);
     this.#scene.paintBehind(context, this.#seconds, sceneryStep);
     for (const walker of this.#walkers.inDrawingOrder()) this.#drawWalker(context, walker);
     this.#scene.paintInFront(context, sceneryStep);
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    this.#copyUp();
   }
 
-  #reportSelectedAnchor(): void {
-    const anchor = this.#selectedKey === null ? undefined : this.#walkers.anchorOf(this.#selectedKey);
+  #copyUp(): void {
+    const output = this.#output;
+    if (this.#pixels === null || output === null) return;
+    const { width, height, pixelScale } = this.#placement;
+    output.imageSmoothingEnabled = false;
+    output.drawImage(this.#pixels, 0, 0, width * pixelScale, height * pixelScale);
+  }
+
+  #reportSelectedAnchor(isForced = false): void {
+    const anchor = this.#selectedKey === null ? undefined : this.anchorOf(this.#selectedKey);
     const previous = this.#selectedAnchor;
-    const isUnchanged =
+    const isSamePoint =
       anchor === previous ||
       (anchor !== undefined && previous !== undefined && anchor.x === previous.x && anchor.y === previous.y);
+    const isUnchanged = !isForced && isSamePoint;
     if (isUnchanged) return;
     this.#selectedAnchor = anchor;
     this.#onSelectedMoved(anchor);
@@ -192,7 +264,9 @@ export class CityEngine {
   #paintLayer(): void {
     const context = this.#layer?.getContext('2d');
     if (context === null || context === undefined) return;
+    context.translate(this.#placement.offsetX, this.#placement.offsetY);
     this.#scene.paintStatic(context);
+    context.setTransform(1, 0, 0, 1, 0, 0);
   }
 
   #poseOf(walker: Walker): Pose {
