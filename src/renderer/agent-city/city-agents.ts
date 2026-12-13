@@ -1,6 +1,7 @@
 import {
   cityHueIndex,
   contextShare,
+  isAwaitingBackground,
   sessionCityStage,
   subagentCityKey,
   subagentCityStage,
@@ -27,6 +28,7 @@ export function cityAgentsOf(sessions: readonly AgentSession[], theme: CityTheme
       hue,
       observed: sessionCityStage(session),
       context: contextShare(session.activity),
+      isAwaitingBackground: isAwaitingBackground(session),
     };
     const drones = session.subagents.map(
       (subagent): CityAgent => ({
@@ -37,6 +39,7 @@ export function cityAgentsOf(sessions: readonly AgentSession[], theme: CityTheme
         hue,
         observed: subagentCityStage(subagent),
         context: contextShare(subagent.activity),
+        isAwaitingBackground: false,
       }),
     );
     return [sessionAgent, ...drones];

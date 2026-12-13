@@ -12,6 +12,8 @@ export interface CityAgent {
   observed: CityStage | null;
   /** The share of its context window it has used, from 0 to 1, or `null` before its first reply. */
   context: number | null;
+  /** Whether its turn is over but work it started still runs in the background. */
+  isAwaitingBackground: boolean;
 }
 
 /** An agent on the street. */
@@ -22,6 +24,7 @@ export interface Walker {
   name: string;
   hue: string;
   context: number | null;
+  isAwaitingBackground: boolean;
   x: number;
   y: number;
   path: Waypoint[];
@@ -104,6 +107,7 @@ export class CityWalkers {
       walker.name = agent.name;
       walker.hue = agent.hue;
       walker.context = agent.context;
+      walker.isAwaitingBackground = agent.isAwaitingBackground;
       walker.observed = agent.observed;
       if (walker.isLeaving && agent.observed !== null) {
         walker.isLeaving = false;
@@ -182,6 +186,7 @@ export class CityWalkers {
       name: agent.name,
       hue: agent.hue,
       context: agent.context,
+      isAwaitingBackground: agent.isAwaitingBackground,
       x: entry.x,
       y: entry.y,
       path: [],

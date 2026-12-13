@@ -1,4 +1,4 @@
-import { contextShare, isContextHigh } from '../../domain';
+import { contextShare, isAwaitingBackground, isContextHigh } from '../../domain';
 import type { AgentSession, AgentSessionActivity, Subagent } from '../../shared/contract';
 import { Button } from '../ui/Button';
 import {
@@ -56,6 +56,11 @@ export function AgentSessionCard({ session, now, stopProgress, isOpening, onOpen
         <span>{formatUptime(record.startedAt, now)}</span>
         <span>{`${activity.toolCalls} tool ${activity.toolCalls === 1 ? 'call' : 'calls'}`}</span>
         <ContextUse activity={activity} />
+        {isAwaitingBackground(session) && (
+          <span className={styles.background}>
+            {`${activity.backgroundTasks.length} ${activity.backgroundTasks.length === 1 ? 'task' : 'tasks'} in background`}
+          </span>
+        )}
         <span>{`pid ${record.pid}`}</span>
         <span className={styles.path} title={record.cwd ?? ''}>
           {shortenPath(record.cwd)}

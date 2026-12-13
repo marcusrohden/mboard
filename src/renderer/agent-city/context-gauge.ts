@@ -9,6 +9,7 @@ const BAR_HEIGHT = 3;
 const PADDING = 1;
 const WARNING_SIGN = ['00100', '01110', '01010', '11111', '11011'];
 const WARNING_SIGN_WIDTH = 5;
+const HOURGLASS = ['11111', '01110', '00100', '01110', '11111'];
 
 /** The height of a gauge, in the city's pixels. */
 export const CONTEXT_GAUGE_HEIGHT = GLYPH_HEIGHT + PADDING * 2;
@@ -22,6 +23,7 @@ export class ContextGauges {
   readonly #factory: CanvasFactory;
   readonly #theme: CityTheme;
   readonly #byPercent = new Map<number, HTMLCanvasElement>();
+  #hourglass: HTMLCanvasElement | undefined;
 
   constructor(factory: CanvasFactory, theme: CityTheme) {
     this.#factory = factory;
@@ -36,6 +38,20 @@ export class ContextGauges {
       if (gauge !== null) this.#byPercent.set(percent, gauge);
     }
     return this.#byPercent.get(percent);
+  }
+
+  /** The hourglass shown beside the gauge of an agent waiting on background work, drawn once. */
+  hourglass(): HTMLCanvasElement | undefined {
+    if (this.#hourglass === undefined) {
+      const canvas = this.#factory(WARNING_SIGN_WIDTH + PADDING * 2, CONTEXT_GAUGE_HEIGHT);
+      const context = canvas?.getContext('2d');
+      if (!canvas || !context) return undefined;
+      context.fillStyle = 'rgba(5, 2, 10, 0.75)';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      this.#paintBitmap(context, HOURGLASS, PADDING, PADDING, mix(this.#theme.context.fill, '#ffffff', 0.35));
+      this.#hourglass = canvas;
+    }
+    return this.#hourglass;
   }
 
   get size(): number {
@@ -53,7 +69,7 @@ export class ContextGauges {
 
     context.fillStyle = 'rgba(5, 2, 10, 0.75)';
     context.fillRect(0, 0, width, CONTEXT_GAUGE_HEIGHT);
-    if (isHigh) this.#paintWarningSign(context, PADDING, PADDING, high);
+    if (isHigh) this.#paintBitmap(context, WARNING_SIGN, PADDING, PADDING, high);
 
     const barLeft = PADDING + signWidth;
     const barTop = Math.floor((CONTEXT_GAUGE_HEIGHT - BAR_HEIGHT) / 2);
@@ -72,9 +88,15 @@ export class ContextGauges {
     return canvas;
   }
 
-  #paintWarningSign(context: CanvasRenderingContext2D, left: number, top: number, colour: string): void {
+  #paintBitmap(
+    context: CanvasRenderingContext2D,
+    bitmap: readonly string[],
+    left: number,
+    top: number,
+    colour: string,
+  ): void {
     context.fillStyle = colour;
-    WARNING_SIGN.forEach((row, y) =>
+    bitmap.forEach((row, y) =>
       [...row].forEach((bit, x) => {
         if (bit === '1') context.fillRect(left + x, top + y, 1, 1);
       }),

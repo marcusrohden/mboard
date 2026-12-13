@@ -43,17 +43,27 @@ function toolStage(tool: string | null): CityStage | null {
 }
 
 /**
- * A session's stage. Waiting on the person, when Claude Code says so or the session asked a question; idle when
- * Claude is; otherwise what its latest tool call does, and planning when it has none yet or one the city doesn't
- * know.
+ * Whether a session has ended its turn but still waits on work it started in the background, such as a build it
+ * will be told about when it finishes. Claude Code and Herdr both call it idle; it isn't on a break.
  */
-export function sessionCityStage({
+export function isAwaitingBackground({
   record,
   state,
   activity,
-}: Pick<AgentSession, 'record' | 'state' | 'activity'>): CityStage {
+}: Pick<AgentSession, 'record' | 'state' | 'activity'>): boolean {
+  return state === 'idle' && record.status !== 'waiting' && activity.backgroundTasks.length > 0;
+}
+
+/**
+ * A session's stage. Waiting on the person, when Claude Code says so or the session asked a question; idle when
+ * Claude is and nothing it started runs in the background; otherwise what its latest tool call does, so one
+ * waiting on background work stays where it worked; and planning when it has no tool yet or one the city doesn't
+ * know.
+ */
+export function sessionCityStage(session: Pick<AgentSession, 'record' | 'state' | 'activity'>): CityStage {
+  const { record, state, activity } = session;
   if (record.status === 'waiting' || activity.lastTool === 'AskUserQuestion') return 'waiting';
-  if (state === 'idle') return 'idle';
+  if (state === 'idle' && !isAwaitingBackground(session)) return 'idle';
   return toolStage(activity.lastTool) ?? 'plan';
 }
 

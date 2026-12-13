@@ -299,6 +299,7 @@ export class CityEngine {
     const beat = Math.floor(this.#seconds * 4 + walker.phase) % 2 === 0;
     if (walker.kind === 'subagent') return Math.floor(this.#seconds * 8 + walker.phase) % 2 ? 'drone1' : 'drone2';
     if (isWalking(walker)) return Math.floor(this.#seconds * 8 + walker.phase) % 2 ? 'walk' : 'stand';
+    if (walker.isAwaitingBackground) return beat ? 'wait1' : 'wait2';
     switch (walker.district) {
       case 'execute':
       case 'delegate':
@@ -348,7 +349,12 @@ export class CityEngine {
     if (gauge === undefined) return spriteTop;
     const row = walker.kind === 'session' ? Math.max(0, walker.slot) % 2 : 0;
     const top = spriteTop - CONTEXT_GAUGE_HEIGHT - 1 - row * (CONTEXT_GAUGE_HEIGHT + 1);
-    context.drawImage(gauge, Math.round(walker.x - gauge.width / 2), top);
+    const left = Math.round(walker.x - gauge.width / 2);
+    context.drawImage(gauge, left, top);
+    const hourglass = walker.isAwaitingBackground ? this.#gauges.hourglass() : undefined;
+    if (hourglass !== undefined && Math.floor(this.#seconds) % 2 === 0) {
+      context.drawImage(hourglass, left + gauge.width + 1, top);
+    }
     return top;
   }
 

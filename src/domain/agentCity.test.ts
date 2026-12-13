@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CITY_STAGE_DWELL_MS,
   cityHueIndex,
+  isAwaitingBackground,
   sessionCityStage,
   settleCityStage,
   subagentCityKey,
@@ -39,6 +40,18 @@ describe('sessionCityStage', () => {
 
   it('sends a session Claude Code says is waiting to the person, whatever its tool', () => {
     expect(sessionCityStage(session('Bash', { status: 'waiting' }))).toBe('waiting');
+  });
+
+  it('keeps a session waiting on its own background work where it worked, not on a break', () => {
+    const waitingOnBuild = {
+      state: 'idle' as const,
+      record: { status: 'idle' } as never,
+      activity: { ...emptyAgentSessionActivity(), lastTool: 'Bash', backgroundTasks: ['toolu_1'] },
+    };
+    expect(isAwaitingBackground(waitingOnBuild)).toBe(true);
+    expect(sessionCityStage(waitingOnBuild)).toBe('execute');
+    expect(isAwaitingBackground({ ...waitingOnBuild, record: { status: 'waiting' } as never })).toBe(false);
+    expect(isAwaitingBackground({ ...waitingOnBuild, state: 'working' as const })).toBe(false);
   });
 
   it('sends an idle session on a break', () => {

@@ -100,6 +100,27 @@ describe('the Agents view', () => {
     expect(within(deploy.getByRole('region', { name: 'Subagents' })).getByText('Find callers')).toBeTruthy();
   });
 
+  it('says when an idle session is still waiting on background work', async () => {
+    const { user } = await openAgentsView({
+      now: NOW,
+      sessions: [
+        session({
+          name: 'Deploy the API',
+          pid: 2001,
+          state: 'idle',
+          activity: { ...emptyAgentSessionActivity(), lastTool: 'Bash', backgroundTasks: ['toolu_1'] },
+        }),
+      ],
+    });
+    expect(within(card('Deploy the API')).getByText('1 task in background')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'City' }));
+    expect(
+      within(screen.getByRole('list', { name: 'Agents in the city' })).getByRole('button', {
+        name: 'Deploy the API, executing, waiting on background work',
+      }),
+    ).toBeTruthy();
+  });
+
   it('shows how much context each session has used, flagged past 30%', async () => {
     const usage = (contextTokens: number) => ({
       ...emptyAgentSessionActivity(),
