@@ -31,10 +31,10 @@ export interface AgentSessionMonitorOptions {
   watchMs?: number;
   /** How often a snapshot is pushed even when nothing changed, so the view's times move on. */
   heartbeatMs?: number;
-  /** How long an ended session stays in view. */
-  endedRetentionMs?: number;
   /** After this long without writes, a running subagent is quiet. */
   subagentStaleMs?: number;
+  /** How long a finished subagent stays in view. */
+  subagentDoneMs?: number;
 }
 
 const DEFAULTS = {
@@ -42,18 +42,17 @@ const DEFAULTS = {
   pollMs: 1000,
   watchMs: 30_000,
   heartbeatMs: 15_000,
-  endedRetentionMs: 60_000,
   subagentStaleMs: 10 * 60_000,
+  subagentDoneMs: 5 * 60_000,
 };
-const RECENT_DONE_MULTIPLIER = 5;
 const ABANDONED_MULTIPLIER = 6;
 
 /**
  * Keeps a live picture of every agent session on this Mac and its subagents, from the files Claude Code writes
- * (ADR 0022). It polls only while watched: the Agents view renews a watch while it shows, so nothing is read while
+ * (ADR 0022, ADR 0023). It polls only while watched: the Agents view renews a watch while it shows, so nothing is read while
  * the view is closed or the window is hidden. It tells listeners when something they'd see changed, and at least
- * every heartbeat while watched. What it keeps for a session is released once the session has ended and left the
- * view, so memory stays flat however long mboard runs.
+ * every heartbeat while watched. A session leaves the view on the first poll after its process ends, and what was
+ * kept for it is released then, so memory stays flat however long mboard runs.
  */
 export class AgentSessionMonitor {
   readonly #options: Required<AgentSessionMonitorOptions>;
@@ -64,9 +63,6 @@ export class AgentSessionMonitor {
   readonly #sessions = new Map<string, AgentSession>();
   readonly #activities = new Map<string, AgentSessionActivity>();
   readonly #locations = new Map<string, TranscriptLocation>();
-  readonly #releasedRecords = new Set<string>();
-  /** When each ended session was first seen ended, on the `elapsed` clock, which decides when it is let go. */
-  readonly #endedSince = new Map<string, number>();
   readonly #listeners = new Set<(snapshot: AgentSessionsSnapshot) => void>();
   #snapshot: AgentSessionsSnapshot;
   #fingerprint = '';
@@ -86,7 +82,7 @@ export class AgentSessionMonitor {
     return this.#snapshot;
   }
 
-  /** The session with this key as last seen, including an ended one still in view. */
+  /** The session with this key as last seen. */
   session(key: string): AgentSession | undefined {
     return this.#sessions.get(key);
   }
@@ -149,9 +145,8 @@ export class AgentSessionMonitor {
     const configDirs = await this.#options.configDirs();
     const allRecords = (await Promise.all(configDirs.map((dir) => readSessionRecords(dir, this.#liveness)))).flat();
     this.#liveness.retainOnly(allRecords);
-    this.#forgetReleasedRecordsThatVanished(allRecords);
 
-    const records = oneRecordPerSession(allRecords).filter((record) => !this.#releasedRecords.has(recordId(record)));
+    const records = oneRecordPerSession(allRecords.filter((record) => record.alive));
     const seen = new Set<string>();
     await Promise.all(
       records.map(async (record) => {
@@ -160,9 +155,8 @@ export class AgentSessionMonitor {
         this.#sessions.set(key, await this.#build(key, record, now));
       }),
     );
-    const elapsed = this.#options.elapsed();
-    this.#endOrRelease(seen, now, elapsed);
-    this.#publish(now, elapsed);
+    this.#releaseEnded(seen);
+    this.#publish(now, this.#options.elapsed());
   }
 
   async #build(key: string, record: AgentSessionRecord, now: number): Promise<AgentSession> {
@@ -179,13 +173,11 @@ export class AgentSessionMonitor {
         ? []
         : await this.#scanner.scan(location.sessionFolder, {
             now,
-            parentAlive: record.alive,
             staleMs: this.#options.subagentStaleMs,
-            recentDoneMs: this.#options.endedRetentionMs * RECENT_DONE_MULTIPLIER,
+            recentDoneMs: this.#options.subagentDoneMs,
             abandonedMs: this.#options.subagentStaleMs * ABANDONED_MULTIPLIER,
           });
-    const state = agentSessionState(record, activity, now);
-    return { key, record, state, endedAt: state === 'ended' ? (previous?.endedAt ?? now) : null, activity, subagents };
+    return { key, record, state: agentSessionState(record, activity, now), activity, subagents };
   }
 
   async #refreshActivity(transcript: string): Promise<AgentSessionActivity> {
@@ -196,24 +188,13 @@ export class AgentSessionMonitor {
     return next;
   }
 
-  #endOrRelease(seen: ReadonlySet<string>, now: number, elapsed: number): void {
-    for (const [key, session] of this.#sessions) {
-      const current = !seen.has(key) && session.state !== 'ended' ? endedSession(session, now) : session;
-      this.#sessions.set(key, current);
-      if (current.state !== 'ended') {
-        this.#endedSince.delete(key);
-        continue;
-      }
-      const endedSince = this.#endedSince.get(key) ?? elapsed;
-      this.#endedSince.set(key, endedSince);
-      if (elapsed - endedSince > this.#options.endedRetentionMs) this.#release(key, current);
-    }
+  /** Lets go of every session whose process no longer runs, so it leaves the view in this same poll. */
+  #releaseEnded(running: ReadonlySet<string>): void {
+    for (const [key, session] of this.#sessions) if (!running.has(key)) this.#release(key, session);
   }
 
   #release(key: string, session: AgentSession): void {
     this.#sessions.delete(key);
-    this.#endedSince.delete(key);
-    this.#releasedRecords.add(recordId(session.record));
     this.#locator.forget(session.record.configDir, session.record.sessionId);
     const location = this.#locations.get(key);
     if (location === undefined) return;
@@ -221,11 +202,6 @@ export class AgentSessionMonitor {
     this.#tail.forget(location.transcript);
     this.#scanner.forgetSession(location.sessionFolder);
     this.#locations.delete(key);
-  }
-
-  #forgetReleasedRecordsThatVanished(records: readonly AgentSessionRecord[]): void {
-    const present = new Set(records.map(recordId));
-    for (const id of this.#releasedRecords) if (!present.has(id)) this.#releasedRecords.delete(id);
   }
 
   #publish(now: number, elapsed: number): void {
@@ -240,19 +216,4 @@ export class AgentSessionMonitor {
     this.#snapshot = { sessions, now };
     for (const listener of this.#listeners) listener(this.#snapshot);
   }
-}
-
-function endedSession(session: AgentSession, now: number): AgentSession {
-  return {
-    ...session,
-    state: 'ended',
-    endedAt: now,
-    subagents: session.subagents.map((subagent) =>
-      subagent.state === 'done' ? subagent : { ...subagent, state: 'stopped' },
-    ),
-  };
-}
-
-function recordId(record: AgentSessionRecord): string {
-  return `${agentSessionKey(record)}:${record.pid}`;
 }

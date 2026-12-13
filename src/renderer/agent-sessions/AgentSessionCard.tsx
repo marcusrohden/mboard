@@ -26,7 +26,7 @@ interface AgentSessionCardProps {
 }
 
 /**
- * One agent session: its name, which opens it where it lives, its state and a Stop button while it runs, where it
+ * One running agent session: its name, which opens it where it lives, its state and a Stop button, where it
  * was started, its model, uptime, tool calls, pid and folder, its latest tool call and prompt, and its subagents.
  */
 export function AgentSessionCard({ session, now, stopProgress, isOpening, onOpen, onStop }: AgentSessionCardProps) {
@@ -47,7 +47,7 @@ export function AgentSessionCard({ session, now, stopProgress, isOpening, onOpen
           </button>
         )}
         <span className={styles.stateLabel}>{SESSION_STATE_LABELS[state]}</span>
-        {state !== 'ended' && <StopControl progress={stopProgress} name={name} onStop={onStop} />}
+        <StopControl progress={stopProgress} name={name} onStop={onStop} />
       </div>
       <div className={styles.meta}>
         <span className={styles.badge}>{entrypointLabel(record.entrypoint)}</span>
