@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.26.1](https://github.com/marcusrohden/mboard/compare/v0.26.0...v0.26.1) (2026-12-13)
+
+### Bug Fixes
+
+* fit the New agent dialog inside its panel ([#60](https://github.com/marcusrohden/mboard/pull/60)) ([cf94798](https://github.com/marcusrohden/mboard/commit/cf94798e6bbb31cb08c975b45772a2fe236d5f63))
+
 ## [0.26.0](https://github.com/marcusrohden/mboard/compare/v0.25.0...v0.26.0) (2026-12-13)
 
 ### Features
