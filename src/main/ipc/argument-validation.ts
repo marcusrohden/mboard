@@ -21,6 +21,7 @@ import {
 import type {
   AgeThresholds,
   AgentPromptDraft,
+  AgentStartRequest,
   AgentPromptId,
   AgentSettings,
   ChatCommand,
@@ -338,6 +339,24 @@ export function readChatKeys(value: unknown): ChatKey[] {
     throw invalidRequest(`the keys must be one of ${CHAT_KEYS.join(', ')}`);
   }
   return value;
+}
+
+const AGENT_START_PATH_MAX_LENGTH = 4096;
+const AGENT_START_REQUEST_KEYS = ['configDir', 'folder', 'message'] as const;
+
+/**
+ * Where to start an agent and its first message. Whether the folder is one the person picked, and the config folder
+ * one mboard reads, is the starter's to say.
+ */
+export function readAgentStartRequest(value: unknown): AgentStartRequest {
+  if (!isPlainObject(value) || !hasExactKeys(value, AGENT_START_REQUEST_KEYS)) {
+    throw invalidRequest(`a start request needs exactly ${AGENT_START_REQUEST_KEYS.join(', ')}`);
+  }
+  return {
+    folder: readBoundedString(value['folder'], 'the folder', AGENT_START_PATH_MAX_LENGTH),
+    configDir: readBoundedString(value['configDir'], 'the config folder', AGENT_START_PATH_MAX_LENGTH),
+    message: readChatText(value['message']),
+  };
 }
 
 /** The longest terminal screen the chat sends back with an answer, in characters. */

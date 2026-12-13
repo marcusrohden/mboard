@@ -5,6 +5,7 @@ import type {
   AgentLauncher,
   AgentPromptStore,
   AgentChat,
+  AgentStarting,
   AgentSessions,
   AppUpdates,
   BoardService,
@@ -22,6 +23,7 @@ import {
   readChatCommand,
   readChatKeys,
   readChatScreen,
+  readAgentStartRequest,
   readChatText,
   readAgentSettings,
   readBoolean,
@@ -55,6 +57,7 @@ export interface InvokeHandlerDependencies {
   agentPrompts: AgentPromptStore;
   agentSessions: AgentSessions;
   agentChat: AgentChat;
+  agentStarter: AgentStarting;
   appUpdates: AppUpdates;
   /** Claims a pending request from the menu to open Settings. */
   settingsRequests: { take(): boolean };
@@ -223,6 +226,14 @@ function agentSessionHandlers({ agentSessions }: InvokeHandlerDependencies) {
   };
 }
 
+function agentStartHandlers({ agentStarter }: InvokeHandlerDependencies) {
+  return {
+    getAgentStartChoices: withoutArguments(() => agentStarter.choices()),
+    pickAgentFolder: withoutArguments(() => agentStarter.pickFolder()),
+    startAgent: async (...args: unknown[]) => agentStarter.start(readAgentStartRequest(expectArguments(args, 1)[0])),
+  };
+}
+
 function agentChatHandlers({ agentChat }: InvokeHandlerDependencies) {
   return {
     watchAgentChat: async (...args: unknown[]) => agentChat.watch(readAgentSessionKey(expectArguments(args, 1)[0])),
@@ -270,6 +281,7 @@ export function createInvokeHandlers(dependencies: InvokeHandlerDependencies): I
     ...agentHandlers(dependencies),
     ...agentSessionHandlers(dependencies),
     ...agentChatHandlers(dependencies),
+    ...agentStartHandlers(dependencies),
     ...appHandlers(dependencies),
   };
   return allPresentable(handlers);
