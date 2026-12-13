@@ -134,6 +134,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     agentSessions,
     agentChat: {
       onChange: vi.fn(() => () => undefined),
+      onNotice: vi.fn(() => () => undefined),
       watch: vi.fn(async (key: string) => ({
         key,
         entries: [],
@@ -141,7 +142,8 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
         screen: null,
         handoff: null,
         continuedAs: null,
-        notice: null,
+        isHerdrAnswering: true,
+        unsentNote: null,
       })),
       unwatch: vi.fn(() => undefined),
       send: vi.fn(async () => undefined),

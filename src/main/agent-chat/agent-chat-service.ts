@@ -28,7 +28,6 @@ export interface AgentChatServiceOptions {
   handoffStepMs?: number;
   handoffTimeoutMs?: number;
   handoffClearTimeoutMs?: number;
-  handoffSettleMs?: number;
 }
 
 const DEFAULTS = { pollMs: 1000, watchMs: 30_000, lookupMs: 10_000 };
@@ -48,22 +47,26 @@ export const ChatMessage = {
   timedOut: "Herdr didn't answer in time, so it may have gone through. Check the conversation before trying again.",
   noTranscript: "mboard can't find this session's conversation, so it can't hand off.",
   handoffRunning: HandoffMessage.running,
-  handoffFailed: HandoffMessage.noNote,
+  handoffCleared: 'The handoff has already cleared the session. Wait for it to finish.',
+  actionRunning: 'Wait for the last action to finish.',
+  screenUnchanged: 'Wait for the terminal to show what that key did before pressing another.',
 };
 
 interface Watched {
   key: string;
   record: AgentSessionRecord;
+  /** The watch's own reader, so a read still running for a watch let go can't move another's place. */
+  tail: TranscriptTail;
   transcript: string | null;
   entries: ChatEntry[];
   /** The pane Herdr runs the session in, kept apart from the agent so a failed read doesn't lose it. */
   paneId: string | null;
   agent: HerdrAgent | null;
-  /** When to ask Herdr again for the session's pane, after it wasn't found. */
+  /** When to ask Herdr again for the session's pane, after it wasn't found or didn't answer. */
   lookupAt: number;
+  isHerdrAnswering: boolean;
   screen: string | null;
   continuedAs: string | null;
-  notice: string | null;
 }
 
 /** A session the conversation went on in after a clear, before the Agents view has seen it. */
@@ -95,13 +98,17 @@ function messageOf(error: unknown): Error {
  */
 export class AgentChatService {
   readonly #options: Required<
-    Omit<AgentChatServiceOptions, 'handoffStepMs' | 'handoffTimeoutMs' | 'handoffClearTimeoutMs' | 'handoffSettleMs'>
+    Omit<AgentChatServiceOptions, 'handoffStepMs' | 'handoffTimeoutMs' | 'handoffClearTimeoutMs'>
   >;
-  readonly #tail = new TranscriptTail();
   readonly #locator: TranscriptLocator;
   readonly #handoffs: Handoffs;
   readonly #listeners = new Set<(snapshot: AgentChatSnapshot) => void>();
+  readonly #noticeListeners = new Set<(notice: string) => void>();
   readonly #continuations = new Map<string, Continuation>();
+  /** The panes an action is under way in, so a second can't act on what the first is changing. */
+  readonly #busyPanes = new Set<string>();
+  /** What each pane's terminal showed when a key was last pressed to answer it. */
+  readonly #answeredScreens = new Map<string, string>();
   #watched: Watched | null = null;
   #watchedUntil = 0;
   #timer: ReturnType<typeof setInterval> | null = null;
@@ -115,11 +122,21 @@ export class AgentChatService {
       herdr: options.herdr,
       elapsed: options.elapsed,
       onChange: (paneId) => this.#onHandoffChange(paneId),
+      onNotice: (notice) => {
+        for (const listener of this.#noticeListeners) listener(notice);
+      },
       stepMs: options.handoffStepMs,
       writeTimeoutMs: options.handoffTimeoutMs,
       clearTimeoutMs: options.handoffClearTimeoutMs,
-      settleMs: options.handoffSettleMs,
     });
+  }
+
+  /** Tells `listener` what the person should hear, such as a handoff that failed, whether or not it is watched. */
+  onNotice(listener: (notice: string) => void): () => void {
+    this.#noticeListeners.add(listener);
+    return () => {
+      this.#noticeListeners.delete(listener);
+    };
   }
 
   onChange(listener: (snapshot: AgentChatSnapshot) => void): () => void {
@@ -151,40 +168,70 @@ export class AgentChatService {
     if (trimmed === '') throw new Error(ChatMessage.empty);
     if (trimmed.length > MAX_CHAT_MESSAGE_LENGTH) throw new Error(ChatMessage.tooLong);
     if (hasControlCharacters(trimmed)) throw new Error(ChatMessage.controlCharacters);
-    const agent = await this.#agentFor(key);
-    this.#refuseDuringHandoff(agent);
-    if (agent.status === 'blocked') throw new Error(ChatMessage.blocked);
-    await this.#prompt(agent, trimmed);
-    this.#pollSoon();
+    await this.#act(key, async (agent) => {
+      this.#refuseDuringHandoff(agent);
+      if (agent.status === 'blocked') throw new Error(ChatMessage.blocked);
+      await this.#prompt(agent, trimmed);
+      this.#handoffs.forgetUnsentNote(agent.paneId);
+    });
   }
 
-  /** Presses Esc once, which stops Claude's turn, and stops a handoff the turn was writing. */
+  /**
+   * Presses Esc once, which stops Claude's turn, and stops a handoff whose note Claude is writing. After a handoff
+   * has typed `/clear`, it refuses: the turn it would stop is the fresh session's.
+   */
   async interrupt(key: string): Promise<void> {
-    const agent = await this.#agentFor(key);
-    if (agent.status !== 'working') throw new Error(ChatMessage.notWorking);
-    this.#handoffs.cancel(agent.paneId);
-    await this.#sendKeys(agent, ['esc']);
-    this.#pollSoon();
+    await this.#act(key, async (agent) => {
+      if (agent.status !== 'working') throw new Error(ChatMessage.notWorking);
+      const stage = this.#handoffs.stageOf(agent.paneId);
+      if (stage === 'clearing' || stage === 'continuing') throw new Error(ChatMessage.handoffCleared);
+      this.#handoffs.cancel(agent.paneId);
+      await this.#sendKeys(agent, ['esc']);
+    });
   }
 
-  /** Presses one key to answer the prompt the session is blocked at. */
+  /**
+   * Presses one key to answer the prompt the session is blocked at. A key is pressed only once the terminal shows
+   * something other than what it showed for the last one, so a second press can't answer a prompt the person never
+   * saw. Esc stops a handoff whose note Claude is writing, as Stop does.
+   */
   async answer(key: string, keys: readonly ChatKey[]): Promise<void> {
     if (keys.length !== 1) throw new Error(ChatMessage.oneKey);
-    const agent = await this.#agentFor(key);
-    if (agent.status !== 'blocked') throw new Error(ChatMessage.notBlocked);
-    await this.#sendKeys(agent, keys);
-    this.#pollSoon();
+    await this.#act(key, async (agent) => {
+      if (agent.status !== 'blocked') throw new Error(ChatMessage.notBlocked);
+      const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+      if (screen === null || screen === this.#answeredScreens.get(agent.paneId)) {
+        throw new Error(ChatMessage.screenUnchanged);
+      }
+      if (keys[0] === 'esc') this.#handoffs.cancel(agent.paneId);
+      await this.#sendKeys(agent, keys);
+      this.#answeredScreens.set(agent.paneId, screen);
+    });
   }
 
   /** Compacts or clears the session's context, or hands off to a fresh session and clears this one. */
   async command(key: string, command: ChatCommand): Promise<void> {
+    await this.#act(key, async (agent) => {
+      this.#refuseDuringHandoff(agent);
+      if (agent.status === 'blocked') throw new Error(ChatMessage.blocked);
+      if (agent.status !== 'idle' && agent.status !== 'done') throw new Error(ChatMessage.busy);
+      if (command === 'compact') await this.#prompt(agent, '/compact');
+      if (command === 'clear') await this.#prompt(agent, '/clear');
+      if (command === 'handoff') await this.#startHandoff(key, agent);
+      this.#handoffs.forgetUnsentNote(agent.paneId);
+    });
+  }
+
+  /** Runs one action on the session's agent, read afresh, with no other action under way in its pane. */
+  async #act(key: string, action: (agent: HerdrAgent) => Promise<void>): Promise<void> {
     const agent = await this.#agentFor(key);
-    this.#refuseDuringHandoff(agent);
-    if (agent.status === 'blocked') throw new Error(ChatMessage.blocked);
-    if (agent.status !== 'idle' && agent.status !== 'done') throw new Error(ChatMessage.busy);
-    if (command === 'compact') await this.#prompt(agent, '/compact');
-    if (command === 'clear') await this.#prompt(agent, '/clear');
-    if (command === 'handoff') await this.#startHandoff(key, agent);
+    if (this.#busyPanes.has(agent.paneId)) throw new Error(ChatMessage.actionRunning);
+    this.#busyPanes.add(agent.paneId);
+    try {
+      await action(agent);
+    } finally {
+      this.#busyPanes.delete(agent.paneId);
+    }
     this.#pollSoon();
   }
 
@@ -215,20 +262,20 @@ export class AgentChatService {
     this.#watched = {
       key,
       record,
+      tail: new TranscriptTail(),
       transcript: null,
       entries: [],
       paneId: continuation?.paneId ?? null,
       agent: null,
       lookupAt: 0,
+      isHerdrAnswering: true,
       screen: null,
       continuedAs: null,
-      notice: null,
     };
     this.#fingerprint = '';
   }
 
   #release(): void {
-    if (this.#watched?.transcript) this.#tail.forget(this.#watched.transcript);
     this.#watched = null;
   }
 
@@ -273,7 +320,7 @@ export class AgentChatService {
       watched.transcript = location?.transcript ?? null;
     }
     if (watched.transcript === null) return;
-    const read = await this.#tail.read(watched.transcript);
+    const read = await watched.tail.read(watched.transcript);
     if (read === null) return;
     if (read.restarted) watched.entries = foldChat([], read.entries);
     else if (read.entries.length > 0) watched.entries = foldChat(watched.entries, read.entries);
@@ -282,27 +329,31 @@ export class AgentChatService {
   /**
    * Reads what Herdr says the session's pane is doing. A pane that now runs another session has moved on, after a
    * clear or a handoff: the snapshot names that session, and the pane keeps being followed. Herdr missing or not
-   * answering counts as the session not running in Herdr, until it answers again; a session Herdr doesn't run is
-   * looked for again only now and then.
+   * answering leaves the session read only, and Herdr is asked again only now and then, as it is for a session it
+   * doesn't run.
    */
   async #readAgent(watched: Watched): Promise<void> {
-    const { herdr } = this.#options;
+    const { herdr, elapsed, lookupMs } = this.#options;
+    if (elapsed() < watched.lookupAt) return;
     try {
       let agent = watched.paneId === null ? null : await herdr.get(watched.paneId);
       if (watched.paneId !== null && agent === null) watched.paneId = null;
-      if (watched.paneId === null && this.#options.elapsed() >= watched.lookupAt) {
+      if (watched.paneId === null) {
         agent = await herdr.findBySession(watched.record.sessionId);
         watched.paneId = agent?.paneId ?? null;
-        if (agent === null) watched.lookupAt = this.#options.elapsed() + this.#options.lookupMs;
+        if (agent === null) watched.lookupAt = elapsed() + lookupMs;
       }
       if (agent !== null) this.#noteContinuation(watched, agent);
+      if (agent?.status !== 'blocked' && watched.paneId !== null) this.#answeredScreens.delete(watched.paneId);
       watched.agent = agent;
+      watched.isHerdrAnswering = true;
       watched.screen = agent?.status === 'blocked' ? await herdr.screen(agent.paneId).catch(() => null) : null;
     } catch {
       watched.agent = null;
       watched.screen = null;
+      watched.isHerdrAnswering = false;
+      watched.lookupAt = elapsed() + lookupMs;
     }
-    watched.notice = this.#handoffs.takeNotice(watched.paneId) ?? watched.notice;
   }
 
   /** Names the session the pane runs now, when it isn't the one followed, and remembers it so it can be followed. */
@@ -323,7 +374,6 @@ export class AgentChatService {
   #onHandoffChange(paneId: string): void {
     const watched = this.#watched;
     if (watched === null || watched.paneId !== paneId) return;
-    watched.notice = this.#handoffs.takeNotice(paneId) ?? watched.notice;
     if (watched.agent !== null) this.#noteContinuation(watched, watched.agent);
     this.#publish();
   }
@@ -354,7 +404,6 @@ export class AgentChatService {
     const watched = this.#watched?.key === key ? this.#watched : null;
     const record = watched?.record ?? this.#options.recordOf(key) ?? this.#continuations.get(key)?.record;
     if (record === undefined) throw new Error(ChatMessage.gone);
-    if (watched !== null) watched.notice = null;
     const { herdr } = this.#options;
     try {
       const followed = watched?.paneId == null ? null : await herdr.get(watched.paneId);
@@ -366,6 +415,8 @@ export class AgentChatService {
       if (watched !== null) {
         watched.agent = agent;
         watched.paneId = agent.paneId;
+        watched.isHerdrAnswering = true;
+        watched.lookupAt = 0;
       }
       return agent;
     } catch (error) {
@@ -392,7 +443,16 @@ export class AgentChatService {
   #snapshot(): AgentChatSnapshot {
     const watched = this.#watched;
     if (watched === null) {
-      return { key: '', entries: [], status: null, screen: null, handoff: null, continuedAs: null, notice: null };
+      return {
+        key: '',
+        entries: [],
+        status: null,
+        screen: null,
+        handoff: null,
+        continuedAs: null,
+        isHerdrAnswering: true,
+        unsentNote: null,
+      };
     }
     return {
       key: watched.key,
@@ -401,7 +461,8 @@ export class AgentChatService {
       screen: watched.screen,
       handoff: this.#handoffs.stageOf(watched.paneId),
       continuedAs: watched.continuedAs,
-      notice: watched.notice,
+      isHerdrAnswering: watched.isHerdrAnswering,
+      unsentNote: this.#handoffs.unsentNoteOf(watched.paneId),
     };
   }
 
@@ -416,7 +477,8 @@ export class AgentChatService {
       snapshot.screen,
       snapshot.handoff,
       snapshot.continuedAs,
-      snapshot.notice,
+      snapshot.isHerdrAnswering,
+      snapshot.unsentNote,
     ]);
     if (fingerprint === this.#fingerprint) return;
     this.#fingerprint = fingerprint;

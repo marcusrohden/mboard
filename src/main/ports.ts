@@ -379,6 +379,8 @@ export interface AgentSessions {
 export interface AgentChat {
   /** Tells `listener` each change to the conversation followed. Returns a function that stops listening. */
   onChange(listener: (snapshot: AgentChatSnapshot) => void): () => void;
+  /** Tells `listener` what the person should hear, such as a handoff that failed, watched or not. */
+  onNotice(listener: (notice: string) => void): () => void;
   /** Starts following `key`, or keeps following it for another watch period. */
   watch(key: string): Promise<AgentChatSnapshot>;
   unwatch(): void;

@@ -2,7 +2,7 @@
  * The conversation of an agent session as the chat drawer shows it (ADR 0027): the person's messages, Claude's
  * replies, and a line per tool call, read from the session's transcript. These are the pure rules.
  */
-import { summariseToolInput, withoutHarnessBlocks } from './agentSessions';
+import { summariseToolInput, withoutHarnessBlocks, withoutPastedText } from './agentSessions';
 
 /** One line of the conversation. `id` is stable across reads, so a view can key on it. */
 export type ChatEntry =
@@ -52,12 +52,13 @@ const INTERRUPTED = /^\[Request interrupted\b/;
  * only the harness's, such as a shell command's output or the note Claude Code leaves when a turn is interrupted.
  */
 function sentText(raw: string): string | null {
-  if (BASH_OUTPUT.test(raw) || INTERRUPTED.test(raw.trim())) return null;
-  const shell = BASH_INPUT.exec(raw)?.[1]?.trim();
+  const typed = withoutPastedText(raw);
+  if (BASH_OUTPUT.test(typed) || INTERRUPTED.test(typed.trim())) return null;
+  const shell = BASH_INPUT.exec(typed)?.[1]?.trim();
   if (shell !== undefined) return shell === '' ? null : `!${shell}`;
-  const command = COMMAND_NAME.exec(raw)?.[1]?.trim();
+  const command = COMMAND_NAME.exec(typed)?.[1]?.trim();
   if (command !== undefined && command !== '') {
-    const args = COMMAND_ARGS.exec(raw)?.[1]?.trim() ?? '';
+    const args = COMMAND_ARGS.exec(typed)?.[1]?.trim() ?? '';
     return args === '' ? command : `${command} ${args}`;
   }
   const text = withoutHarnessBlocks(raw);
@@ -140,20 +141,55 @@ export function foldChat(previous: readonly ChatEntry[], entries: readonly unkno
   return [...previous, ...added].slice(-MAX_CHAT_ENTRIES);
 }
 
-/** How far the reading of a handoff note has got: whether the ask was seen, and what Claude has replied since. */
+/**
+ * How far the reading of a handoff note has got: `waiting` for the ask, Claude `writing`, its turn ended with the
+ * note `written`, or `abandoned` when the turn was interrupted, failed, or the person sent something else.
+ */
+export type HandoffNoteState = 'waiting' | 'writing' | 'written' | 'abandoned';
+
+/** A handoff note as read so far: its state, and Claude's text since its last tool call. */
 export interface HandoffNoteReading {
-  isAsked: boolean;
+  state: HandoffNoteState;
   parts: readonly string[];
 }
 
-export const NO_HANDOFF_NOTE: HandoffNoteReading = { isAsked: false, parts: [] };
+export const NO_HANDOFF_NOTE: HandoffNoteReading = { state: 'waiting', parts: [] };
+
+const SYNTHETIC_MODEL = '<synthetic>';
 
 const normalised = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
+/** Whether an entry is the note Claude Code leaves when the person interrupts a turn. */
+function isInterruptNote(entry: Entry): boolean {
+  if (entry['type'] !== 'user' || entry['isSidechain'] === true) return false;
+  return INTERRUPTED.test(withoutPastedText(textOfBlocks(blocksOf(entry))).trim());
+}
+
+/** Whether an assistant entry is one Claude Code wrote itself, such as an API error or a usage limit. */
+function isSyntheticReply(entry: Entry): boolean {
+  const message = entry['message'];
+  return entry['isApiErrorMessage'] === true || (isRecord(message) && message['model'] === SYNTHETIC_MODEL);
+}
+
+function readReply(reading: HandoffNoteReading, entry: Entry): HandoffNoteReading {
+  if (isSyntheticReply(entry)) return { state: 'abandoned', parts: [] };
+  let parts = [...reading.parts];
+  for (const block of blocksOf(entry)) {
+    if (block['type'] === 'tool_use') parts = [];
+    if (block['type'] === 'text' && typeof block['text'] === 'string' && block['text'].trim() !== '') {
+      parts.push(block['text'].trim());
+    }
+  }
+  const message = entry['message'];
+  const hasEndedTurn = isRecord(message) && message['stop_reason'] === 'end_turn';
+  return { state: hasEndedTurn ? 'written' : 'writing', parts };
+}
+
 /**
- * Reads newly appended transcript entries, oldest first, for Claude's handoff note: everything Claude says after
- * the person's message that is exactly `ask`. A later sight of the ask starts the note again. Pure: returns a new
- * reading.
+ * Reads newly appended transcript entries, oldest first, for Claude's handoff note: what Claude says after the
+ * person's message that is exactly `ask`, from its last tool call to the end of its turn, so a preamble before it
+ * looked around is left out. An interrupt, a reply Claude Code wrote itself (an API error), or any other message
+ * from the person abandons the note. A later sight of the ask starts it again. Pure: returns a new reading.
  */
 export function readHandoffNote(
   reading: HandoffNoteReading,
@@ -163,32 +199,39 @@ export function readHandoffNote(
   const target = normalised(ask);
   let next = reading;
   for (const entry of entries) {
+    if (!isRecord(entry) || entry['isSidechain'] === true) continue;
     const sent = sentMessageOf(entry);
     if (sent !== null && normalised(sent) === target) {
-      next = { isAsked: true, parts: [] };
+      next = { state: 'writing', parts: [] };
+    } else if (next.state === 'waiting' || next.state === 'abandoned') {
       continue;
+    } else if (sent !== null || isInterruptNote(entry)) {
+      next = { state: 'abandoned', parts: [] };
+    } else if (entry['type'] === 'assistant') {
+      next = readReply(next, entry);
     }
-    const reply = next.isAsked ? replyTextOf(entry) : null;
-    if (reply !== null) next = { isAsked: true, parts: [...next.parts, reply] };
   }
   return next;
 }
 
-/** The note read so far, or `null` before Claude has written any of it. */
+/** The note, once Claude's turn has ended with one written, else `null`. */
 export function handoffNoteOf(reading: HandoffNoteReading): string | null {
-  return reading.parts.length === 0 ? null : reading.parts.join('\n\n');
+  return reading.state === 'written' && reading.parts.length > 0 ? reading.parts.join('\n\n') : null;
 }
 
 const TAB = 0x09;
 const NEWLINE = 0x0a;
 const DELETE = 0x7f;
+const LAST_C1_CONTROL = 0x9f;
 
 function isControlCharacter(character: string): boolean {
   const code = character.charCodeAt(0);
-  return (code < 0x20 && code !== TAB && code !== NEWLINE) || code === DELETE;
+  return (code < 0x20 && code !== TAB && code !== NEWLINE) || (code >= DELETE && code <= LAST_C1_CONTROL);
 }
 
-/** Whether `text` holds a control character other than a newline or a tab, which a terminal would act on. */
+/**
+ * Whether `text` holds a control character other than a newline or a tab, C0 or C1, which a terminal would act on.
+ */
 export function hasControlCharacters(text: string): boolean {
   return [...text].some(isControlCharacter);
 }
@@ -223,6 +266,11 @@ export interface AgentChatSnapshot {
   handoff: HandoffStage | null;
   /** The session the conversation goes on in after a clear or a handoff, once its pane runs a new one. */
   continuedAs: string | null;
-  /** Something the person should know that no request of theirs is waiting to hear, such as a handoff that failed. */
-  notice: string | null;
+  /** Whether Herdr answers: when it doesn't, the session is read only until it does, keeping what was typed. */
+  isHerdrAnswering: boolean;
+  /**
+   * The message carrying a handoff note that couldn't be sent to the fresh session after a clear, so the person can
+   * send it themselves, or `null`.
+   */
+  unsentNote: string | null;
 }

@@ -47,7 +47,8 @@ function chat(overrides: Partial<AgentChatSnapshot> = {}): AgentChatSnapshot {
     screen: null,
     handoff: null,
     continuedAs: null,
-    notice: null,
+    isHerdrAnswering: true,
+    unsentNote: null,
     ...overrides,
   };
 }
@@ -109,14 +110,23 @@ describe('the chat drawer', () => {
     expect((drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toBe('hello');
   });
 
-  it('shows the terminal while Claude waits on a prompt, and answers with a key', async () => {
+  it('shows the terminal while Claude waits on a prompt, and answers with one key at a time', async () => {
     const { drawer, fake, user } = await openChat(
       chat({ status: 'blocked', screen: 'Do you want to proceed?\n❯ 1. Yes' }),
     );
     expect(drawer.getByText(/Do you want to proceed\?/)).toBeTruthy();
-    expect((drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).disabled).toBe(true);
+    const box = drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+    expect(box.readOnly).toBe(true);
+    expect(box.getAttribute('aria-disabled')).toBe('true');
+    let finish = (): void => undefined;
+    fake.api.answerAgentChat.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
     await user.click(drawer.getByRole('button', { name: 'Press 1' }));
     expect(fake.api.answerAgentChat).toHaveBeenCalledWith(KEY, ['1']);
+    expect((drawer.getByRole('button', { name: 'Press 2' }) as HTMLButtonElement).disabled).toBe(true);
+    act(() => finish());
+    await waitFor(() =>
+      expect((drawer.getByRole('button', { name: 'Press 2' }) as HTMLButtonElement).disabled).toBe(false),
+    );
   });
 
   it('stops Claude’s turn while it works, once at a time', async () => {
@@ -146,6 +156,51 @@ describe('the chat drawer', () => {
     await waitFor(() => expect(fake.api.watchAgentChat).toHaveBeenLastCalledWith(next));
   });
 
+  it('keeps Stop turn in place, disabled, once Claude stops working', async () => {
+    const { drawer, fake } = await openChat(chat({ status: 'working' }));
+    act(() => fake.pushAgentChat(chat({ status: 'idle' })));
+    await waitFor(() =>
+      expect((drawer.getByRole('button', { name: 'Stop turn' }) as HTMLButtonElement).disabled).toBe(true),
+    );
+  });
+
+  it('disables the session commands while a handoff runs', async () => {
+    const { drawer } = await openChat(chat({ handoff: 'writing' }));
+    expect((drawer.getByRole('button', { name: 'Compact' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(drawer.getByRole('status', { name: '' }).textContent).toContain('writing its handoff note');
+  });
+
+  it('offers a handoff note that didn’t reach the fresh session, to send by hand', async () => {
+    const { drawer, user } = await openChat(chat({ unsentNote: 'Here is the handoff note… carry on.' }));
+    await user.click(drawer.getByRole('button', { name: 'Put the note in the reply box' }));
+    expect((drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toBe(
+      'Here is the handoff note… carry on.',
+    );
+  });
+
+  it('keeps what was typed while Herdr isn’t answering', async () => {
+    const { drawer, fake, user } = await openChat();
+    await user.type(drawer.getByRole('textbox', { name: 'Message' }), 'half written');
+    act(() => fake.pushAgentChat(chat({ status: null, isHerdrAnswering: false })));
+    expect(await drawer.findByText(/Herdr isn't answering/)).toBeTruthy();
+    expect((drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toBe('half written');
+  });
+
+  it('shows what main says about a handoff, wherever the person is', async () => {
+    const { fake } = await openChat();
+    act(() => fake.pushAgentChatNotice('The handoff was stopped, and nothing was cleared.'));
+    expect(await screen.findByText('The handoff was stopped, and nothing was cleared.')).toBeTruthy();
+  });
+
+  it('says so when the session can’t be followed', async () => {
+    window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
+    const rendered = await renderBoard({ agentSessions: { now: NOW, sessions: [session] }, agentChat: chat() });
+    rendered.fake.api.watchAgentChat.mockRejectedValue(new Error('That session has ended.'));
+    await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
+    await rendered.user.click(await screen.findByRole('button', { name: 'Chat with mboard' }));
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'That session has ended.');
+  });
+
   it('only shows a session that doesn’t run in Herdr', async () => {
     const { drawer } = await openChat(chat({ status: null }));
     expect(drawer.getByText(/doesn't run in Herdr, so mboard can only show it/)).toBeTruthy();
@@ -163,6 +218,9 @@ describe('the chat drawer', () => {
   it('takes focus when it opens, closes on Esc, and gives focus back to the Chat button', async () => {
     const { drawer, user } = await openChat();
     expect(document.activeElement).toBe(drawer.getByRole('heading', { name: 'mboard' }));
+    await user.type(drawer.getByRole('textbox', { name: 'Message' }), 'draft{Escape}');
+    expect(screen.getByRole('complementary', { name: 'Chat with mboard' })).toBeTruthy();
+    await user.clear(drawer.getByRole('textbox', { name: 'Message' }));
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('complementary', { name: 'Chat with mboard' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Chat with mboard' }));
@@ -176,5 +234,6 @@ describe('the chat drawer', () => {
     await waitFor(() => expect(fake.api.watchAgentChat).toHaveBeenLastCalledWith(next));
     const box = (await screen.findByRole('textbox', { name: 'Message' })) as HTMLTextAreaElement;
     expect(box.value).toBe('');
+    expect(document.activeElement?.tagName).not.toBe('H2');
   });
 });

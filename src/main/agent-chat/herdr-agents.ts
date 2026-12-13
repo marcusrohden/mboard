@@ -10,6 +10,8 @@ export interface HerdrAgent {
 }
 
 const STATUSES: readonly HerdrAgentStatus[] = ['idle', 'working', 'blocked', 'done', 'unknown'];
+/** A Claude Code session id. Anything else Herdr reports is ignored, since it ends up in keys and file paths. */
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SCREEN_LINES = 40;
 
 type Reply = Readonly<Record<string, unknown>>;
@@ -24,7 +26,8 @@ function agentOf(value: unknown): HerdrAgent | null {
     ? (value['agent_status'] as HerdrAgentStatus)
     : 'unknown';
   const session = value['agent_session'];
-  const sessionId = isRecord(session) && typeof session['value'] === 'string' ? session['value'] : null;
+  const reported = isRecord(session) ? session['value'] : null;
+  const sessionId = typeof reported === 'string' && SESSION_ID.test(reported) ? reported : null;
   return { paneId: value['pane_id'], status, sessionId };
 }
 
@@ -81,6 +84,7 @@ export class HerdrAgents {
   /** The agent's screen as it shows now, as text. */
   async screen(paneId: string): Promise<string> {
     const reply = await this.#run(['agent', 'read', paneId, '--source', 'visible', '--lines', String(SCREEN_LINES)]);
-    return typeof reply === 'string' ? reply : '';
+    if (reply === null) return '';
+    return typeof reply === 'string' ? reply : JSON.stringify(reply);
   }
 }

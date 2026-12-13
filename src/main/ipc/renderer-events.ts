@@ -23,7 +23,7 @@ export interface RendererEventSources {
   agent: Pick<AgentLauncher, 'onSettingsChange'>;
   appUpdates: Pick<AppUpdates, 'onChange'>;
   agentSessions: Pick<AgentSessions, 'onChange'>;
-  agentChat: Pick<AgentChat, 'onChange'>;
+  agentChat: Pick<AgentChat, 'onChange' | 'onNotice'>;
 }
 
 /** How often a fresh snapshot is pushed even when nothing changed, so `now` and `today` roll over. */
@@ -32,7 +32,7 @@ export const SNAPSHOT_REFRESH_INTERVAL_MS = 60_000;
 /**
  * Forwards every change the renderer must hear about: a snapshot after each board scan or write, the app
  * state after each setup change, the profiles after each change to them, the platform's reminder banner and
- * preferences, the age-colour thresholds, the agent settings, the app update status and the agent sessions.
+ * preferences, the age-colour thresholds, the agent settings, the app update status, the agent sessions, and the chat's conversation and notices.
  * It also pushes a fresh snapshot every minute, carrying the main process's clock, so the board rolls over
  * at midnight.
  *
@@ -54,6 +54,7 @@ export function bridgeRendererEvents(
     sources.appUpdates.onChange((status) => send('appUpdateStatus', status)),
     sources.agentSessions.onChange((snapshot) => send('agentSessions', snapshot)),
     sources.agentChat.onChange((snapshot) => send('agentChat', snapshot)),
+    sources.agentChat.onNotice((notice) => send('agentChatNotice', notice)),
   ];
   const refreshTimer = setInterval(() => send('snapshot', sources.board.snapshot()), refreshIntervalMs);
   return () => {

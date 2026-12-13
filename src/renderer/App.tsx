@@ -1,5 +1,6 @@
 import type { AppState } from '../shared/contract';
 import styles from './App.module.css';
+import { AgentChatNotices } from './agent-chat/use-agent-chat';
 import { AppUpdateNotice } from './app-update/AppUpdateNotice';
 import { AppUpdateProvider } from './app-update/AppUpdateProvider';
 import { ToastProvider } from './notices/ToastProvider';
@@ -64,6 +65,7 @@ function AppShell() {
           <SettingsProvider appState={load.status === 'loaded' ? load.state : null} onAppState={applyState}>
             <div className={styles.app}>
               <AppUpdateNotice />
+              <AgentChatNotices />
               <div className={styles.content}>
                 <AppRoutes load={load} applyState={applyState} />
               </div>

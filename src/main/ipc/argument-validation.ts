@@ -324,7 +324,7 @@ export function readProfileName(value: unknown): string {
  */
 export function readChatText(value: unknown): string {
   const text = readString(value, 'the message');
-  if (text.length > MAX_CHAT_MESSAGE_LENGTH) throw invalidRequest('the message is too long');
+  if (text.trim().length > MAX_CHAT_MESSAGE_LENGTH) throw invalidRequest('the message is too long');
   if (hasControlCharacters(text)) throw invalidRequest('the message must not hold control characters');
   return text;
 }

@@ -1,32 +1,50 @@
 import { useEffect, useState } from 'react';
 import type { AgentChatSnapshot } from '../../shared/contract';
 import { getMboardApi } from '../mboard-api';
+import { useToasts } from '../notices/ToastProvider';
 
 /** How often the drawer renews its watch, well inside main's 30-second watch period. */
 export const CHAT_WATCH_RENEW_MS = 10_000;
 
+/** The conversation the drawer shows, or why it can't be followed. */
+export interface AgentChatView {
+  /** `null` until the first snapshot for this key arrives. */
+  snapshot: AgentChatSnapshot | null;
+  /** Why main couldn't follow the session, such as it having ended, or `null`. */
+  error: string | null;
+}
+
+const logFailure = (error: unknown): void =>
+  console.error('mboard could not follow the agent chat:', error instanceof Error ? error.message : error);
+
 /**
  * The conversation of the session with `key`, for as long as the chat drawer shows it and the window can be seen
  * (ADR 0027). It watches when the key changes and renews the watch every 10 seconds, stops while the window is
- * hidden, and stops on unmount. `null` until the first snapshot for this key arrives.
+ * hidden, and stops on unmount.
  */
-export function useAgentChat(key: string): AgentChatSnapshot | null {
-  const [snapshot, setSnapshot] = useState<AgentChatSnapshot | null>(null);
+export function useAgentChat(key: string): AgentChatView {
+  const [view, setView] = useState<AgentChatView>({ snapshot: null, error: null });
 
   useEffect(() => {
     const api = getMboardApi();
     let renewTimer: ReturnType<typeof setInterval> | null = null;
     let isCurrent = true;
-    setSnapshot(null);
+    setView({ snapshot: null, error: null });
 
     const accept = (next: AgentChatSnapshot): void => {
-      if (isCurrent && next.key === key) setSnapshot(next);
+      if (isCurrent && next.key === key) setView({ snapshot: next, error: null });
     };
     const watch = (): void => {
       api
         .watchAgentChat(key)
         .then(accept)
-        .catch((error: unknown) => console.error('mboard could not follow the agent chat:', error));
+        .catch((error: unknown) => {
+          logFailure(error);
+          if (isCurrent) {
+            const message = error instanceof Error ? error.message : String(error);
+            setView((current) => (current.snapshot === null ? { snapshot: null, error: message } : current));
+          }
+        });
     };
     const start = (): void => {
       if (renewTimer !== null) return;
@@ -37,7 +55,7 @@ export function useAgentChat(key: string): AgentChatSnapshot | null {
       if (renewTimer === null) return;
       clearInterval(renewTimer);
       renewTimer = null;
-      void api.unwatchAgentChat();
+      api.unwatchAgentChat().catch(logFailure);
     };
     const followVisibility = (): void => (document.visibilityState === 'hidden' ? pause() : start());
 
@@ -52,5 +70,15 @@ export function useAgentChat(key: string): AgentChatSnapshot | null {
     };
   }, [key]);
 
-  return snapshot;
+  return view;
+}
+
+/**
+ * Shows, as a toast, what main tells the person about the chat whatever is on screen, such as a handoff that failed
+ * after the drawer closed. Mount it once, inside the toasts.
+ */
+export function AgentChatNotices(): null {
+  const notify = useToasts();
+  useEffect(() => getMboardApi().onAgentChatNotice((notice) => notify(notice)), [notify]);
+  return null;
 }

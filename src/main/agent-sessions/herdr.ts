@@ -101,7 +101,8 @@ export function createHerdrRunner(options: HerdrRunnerOptions): RunHerdr {
       const { stdout } = await execFileAsync(bin, [...args], { timeout: options.timeoutMs ?? HERDR_TIMEOUT_MS });
       return parseReply(stdout);
     } catch (error) {
-      const failure = error as { stderr?: unknown; killed?: unknown };
+      const failure = error as { stderr?: unknown; killed?: unknown; code?: unknown };
+      if (failure.code === 'ENOENT') found = null;
       const code = failure.killed === true ? HERDR_TIMED_OUT : errorCodeOf(failure.stderr);
       console.error(`mboard: herdr ${args[0] ?? ''} ${args[1] ?? ''} failed (${failureOf(error, code)})`);
       throw new HerdrCommandError(code);

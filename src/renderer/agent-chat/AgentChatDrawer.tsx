@@ -75,33 +75,35 @@ interface AgentChatDrawerProps {
   onClose: () => void;
   /** Called when the conversation goes on in another session, after a clear or a handoff. */
   onContinue: (key: string) => void;
+  /** Whether to move focus into the drawer when it mounts: when the person opened it, not when it followed a pane. */
+  takesFocus: boolean;
 }
+
+/** A request to main that is under way, which disables what would send another. */
+type InFlight = 'stop' | 'answer' | 'command' | null;
 
 /**
  * The chat drawer (ADR 0027): one session's conversation, and, for one running in Herdr, a box to reply, Stop to
  * interrupt Claude's turn, answers to the prompt it is waiting at, and Hand off & clear, Compact and Clear. Mount it
- * keyed by `chatKey`, so nothing typed for one session is sent to another. Focus moves to its title when it opens,
- * and Esc closes it.
+ * keyed by `chatKey`, so nothing typed for one session is sent to another. When the person opens it, focus moves to
+ * its title; Esc closes it unless they are typing.
  */
-export function AgentChatDrawer({ chatKey, session, onClose, onContinue }: AgentChatDrawerProps) {
-  const chat = useAgentChat(chatKey);
+export function AgentChatDrawer({ chatKey, session, onClose, onContinue, takesFocus }: AgentChatDrawerProps) {
+  const { snapshot: chat, error } = useAgentChat(chatKey);
   const notify = useToasts();
   const [confirming, setConfirming] = useState<ChatCommand | null>(null);
   const [pending, setPending] = useState<PendingMessage | null>(null);
-  const [isStopping, setIsStopping] = useState(false);
+  const [inFlight, setInFlight] = useState<InFlight>(null);
+  const [draft, setDraft] = useState('');
   const titleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    titleRef.current?.focus();
-  }, []);
+    if (takesFocus) titleRef.current?.focus();
+  }, [takesFocus]);
 
   useEffect(() => {
     if (chat?.continuedAs) onContinue(chat.continuedAs);
   }, [chat?.continuedAs, onContinue]);
-
-  useEffect(() => {
-    if (chat?.notice) notify(chat.notice);
-  }, [chat?.notice, notify]);
 
   const lastSent = lastSentId(chat?.entries);
   useEffect(() => {
@@ -118,10 +120,17 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue }: Agent
     try {
       await action();
       return true;
-    } catch (error) {
-      notify(error instanceof Error ? error.message : String(error));
+    } catch (failure) {
+      notify(failure instanceof Error ? failure.message : String(failure));
       return false;
     }
+  }
+
+  async function runOnce(kind: NonNullable<InFlight>, action: () => Promise<void>): Promise<void> {
+    if (inFlight !== null) return;
+    setInFlight(kind);
+    await run(action);
+    setInFlight(null);
   }
 
   async function send(text: string): Promise<boolean> {
@@ -131,21 +140,19 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue }: Agent
     return isSent;
   }
 
-  async function stop(): Promise<void> {
-    setIsStopping(true);
-    await run(() => getMboardApi().interruptAgentChat(chatKey));
-    setIsStopping(false);
-  }
-
   function onKeyDown(event: KeyboardEvent<HTMLElement>): void {
-    if (event.key !== 'Escape' || event.defaultPrevented || confirming !== null) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (confirming !== null) return;
+    if (event.target instanceof HTMLTextAreaElement && event.target.value !== '') return;
     event.preventDefault();
     onClose();
   }
 
   const status = chat?.status ?? null;
-  const canSend = status !== null && status !== 'blocked' && chat?.handoff === null;
-  const canCommand = status === 'idle' || status === 'done';
+  const isAnswering = chat?.isHerdrAnswering ?? true;
+  const isHandingOff = chat?.handoff != null;
+  const canSend = status !== null && status !== 'blocked' && !isHandingOff;
+  const canCommand = (status === 'idle' || status === 'done') && !isHandingOff && inFlight === null;
   const name = session?.label ?? 'Agent';
   return (
     <aside className={styles.drawer} aria-label={`Chat with ${name}`} onKeyDown={onKeyDown}>
@@ -156,13 +163,16 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue }: Agent
           </h2>
           <p className={styles.meta}>
             <span data-status={status ?? 'none'} className={styles.status}>
-              {status === null ? 'Not in Herdr' : STATUS_LABELS[status]}
+              {status !== null ? STATUS_LABELS[status] : isAnswering ? 'Not in Herdr' : 'Herdr not answering'}
             </span>
             {session !== undefined && <ContextFigure session={session} />}
           </p>
         </div>
-        {status === 'working' && (
-          <Button disabled={isStopping} onClick={() => void stop()}>
+        {status !== null && (
+          <Button
+            disabled={status !== 'working' || inFlight !== null}
+            onClick={() => void runOnce('stop', () => getMboardApi().interruptAgentChat(chatKey))}
+          >
             Stop turn
           </Button>
         )}
@@ -181,26 +191,41 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue }: Agent
         </div>
       )}
 
-      <Conversation entries={chat?.entries ?? []} pending={pending} isLoading={chat === null} />
-
-      {chat?.handoff ? (
-        <p role="status" className={styles.notice}>
-          {HANDOFF_LABELS[chat.handoff]}
+      {chat === null && error !== null ? (
+        <p role="alert" className={styles.notice}>
+          {error}
         </p>
-      ) : null}
+      ) : (
+        <Conversation entries={chat?.entries ?? []} pending={pending} isLoading={chat === null} />
+      )}
+
+      <p role="status" className={styles.notice} hidden={!isHandingOff}>
+        {chat?.handoff ? HANDOFF_LABELS[chat.handoff] : ''}
+      </p>
+      {chat?.unsentNote != null && (
+        <section className={styles.unsent} aria-label="Handoff note not sent">
+          <p className={styles.unsentText}>The handoff note didn&apos;t reach the fresh session.</p>
+          <Button variant="quiet" onClick={() => setDraft(chat.unsentNote ?? '')}>
+            Put the note in the reply box
+          </Button>
+        </section>
+      )}
       {status === 'blocked' && chat?.screen != null && (
         <BlockedPrompt
           screen={chat.screen}
-          onAnswer={(keys) => void run(() => getMboardApi().answerAgentChat(chatKey, keys))}
+          isEnabled={inFlight === null}
+          onAnswer={(keys) => void runOnce('answer', () => getMboardApi().answerAgentChat(chatKey, keys))}
         />
       )}
-      {status === null && chat !== null ? (
+      {status === null && chat !== null && (
         <p className={styles.notice}>
-          This session doesn&apos;t run in Herdr, so mboard can only show it. Open it in its terminal or the Claude app
-          to reply.
+          {isAnswering
+            ? "This session doesn't run in Herdr, so mboard can only show it. Open it in its terminal or the Claude app to reply."
+            : "Herdr isn't answering, so mboard can only show this session for now. It keeps trying."}
         </p>
-      ) : (
-        <Composer isEnabled={canSend} onSend={send} />
+      )}
+      {(status !== null || !isAnswering) && (
+        <Composer draft={draft} onDraftChange={setDraft} isEnabled={canSend} onSend={send} />
       )}
 
       {confirming !== null && (
@@ -212,7 +237,7 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue }: Agent
           onConfirm={() => {
             const command = confirming;
             setConfirming(null);
-            void run(() => getMboardApi().commandAgentChat(chatKey, command));
+            void runOnce('command', () => getMboardApi().commandAgentChat(chatKey, command));
           }}
         />
       )}
@@ -314,7 +339,15 @@ const ChatLine = memo(function ChatLine({ entry }: { entry: ChatEntry }) {
 });
 
 /** What the terminal shows while Claude waits at a prompt, with the keys to answer it. */
-function BlockedPrompt({ screen, onAnswer }: { screen: string; onAnswer: (keys: ChatKey[]) => void }) {
+function BlockedPrompt({
+  screen,
+  isEnabled,
+  onAnswer,
+}: {
+  screen: string;
+  isEnabled: boolean;
+  onAnswer: (keys: ChatKey[]) => void;
+}) {
   return (
     <section className={styles.blocked} aria-label="Claude is waiting on you">
       <pre className={styles.screen}>{screen.trimEnd()}</pre>
@@ -324,6 +357,7 @@ function BlockedPrompt({ screen, onAnswer }: { screen: string; onAnswer: (keys: 
             key={key}
             variant="quiet"
             aria-label={`Press ${key === 'up' ? 'Up' : key === 'down' ? 'Down' : label}`}
+            disabled={!isEnabled}
             onClick={() => onAnswer([key])}
           >
             {label}
@@ -334,18 +368,30 @@ function BlockedPrompt({ screen, onAnswer }: { screen: string; onAnswer: (keys: 
   );
 }
 
-/** The reply box: Enter sends, Shift+Enter starts a new line. Kept as typed when sending fails. */
-function Composer({ isEnabled, onSend }: { isEnabled: boolean; onSend: (text: string) => Promise<boolean> }) {
-  const [text, setText] = useState('');
+/**
+ * The reply box: Enter sends, Shift+Enter starts a new line. Kept as typed when sending fails. While Claude can't take
+ * a message it is read only rather than disabled, so it keeps focus and what was typed.
+ */
+function Composer({
+  draft,
+  onDraftChange,
+  isEnabled,
+  onSend,
+}: {
+  draft: string;
+  onDraftChange: (text: string) => void;
+  isEnabled: boolean;
+  onSend: (text: string) => Promise<boolean>;
+}) {
   const [isSending, setIsSending] = useState(false);
 
   async function submit(event?: FormEvent): Promise<void> {
     event?.preventDefault();
-    if (text.trim() === '' || isSending || !isEnabled) return;
+    if (draft.trim() === '' || isSending || !isEnabled) return;
     setIsSending(true);
-    const isSent = await onSend(text);
+    const isSent = await onSend(draft);
     setIsSending(false);
-    if (isSent) setText('');
+    if (isSent) onDraftChange('');
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
@@ -362,12 +408,13 @@ function Composer({ isEnabled, onSend }: { isEnabled: boolean; onSend: (text: st
         aria-label="Message"
         placeholder={isEnabled ? 'Reply to Claude…' : 'Claude can’t take a message right now'}
         rows={3}
-        value={text}
-        disabled={!isEnabled}
-        onChange={(event) => setText(event.target.value)}
+        value={draft}
+        readOnly={!isEnabled}
+        aria-disabled={!isEnabled}
+        onChange={(event) => onDraftChange(event.target.value)}
         onKeyDown={onKeyDown}
       />
-      <Button type="submit" variant="primary" disabled={!isEnabled || isSending || text.trim() === ''}>
+      <Button type="submit" variant="primary" disabled={!isEnabled || isSending || draft.trim() === ''}>
         Send
       </Button>
     </form>

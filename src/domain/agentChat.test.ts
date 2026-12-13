@@ -147,10 +147,15 @@ describe('foldChat', () => {
 
 describe('readHandoffNote', () => {
   const ASK = 'Write a handoff note.\nChange nothing.';
+  const ended = (uuid: string, content: unknown[]) => {
+    const entry = reply(uuid, content);
+    return { ...entry, message: { ...entry.message, stop_reason: 'end_turn' } };
+  };
+  const asked = typed('ask', `<pasted_content id="p1">${ASK}</pasted_content>`);
 
-  it('reads everything Claude says after the ask, however long the conversation', () => {
+  it('reads what Claude writes after its last tool call, once its turn ends, however long the conversation', () => {
     const before = Array.from({ length: MAX_CHAT_ENTRIES + 50 }, (_, index) =>
-      reply(`old${index}`, [{ type: 'text', text: `old reply ${index}` }]),
+      ended(`old${index}`, [{ type: 'text', text: `old reply ${index}` }]),
     );
     let reading = readHandoffNote(NO_HANDOFF_NOTE, before, ASK);
     expect(handoffNoteOf(reading)).toBeNull();
@@ -158,15 +163,16 @@ describe('readHandoffNote', () => {
     reading = readHandoffNote(
       reading,
       [
-        typed('u1', `<pasted_content id="p1">${ASK}</pasted_content>`),
-        reply('a1', [
-          { type: 'text', text: '## Goal' },
-          { type: 'tool_use', id: 't', name: 'Read', input: {} },
-        ]),
+        asked,
+        reply('a1', [{ type: 'text', text: 'Let me look first.' }]),
+        reply('a2', [{ type: 'tool_use', id: 't', name: 'Read', input: {} }]),
+        typed('r1', [{ type: 'tool_result', tool_use_id: 't', content: 'ok' }]),
+        reply('a3', [{ type: 'text', text: '## Goal' }]),
       ],
       ASK,
     );
-    reading = readHandoffNote(reading, [reply('a2', [{ type: 'text', text: 'Ship it.' }])], ASK);
+    expect(handoffNoteOf(reading)).toBeNull();
+    reading = readHandoffNote(reading, [ended('a4', [{ type: 'text', text: 'Ship it.' }])], ASK);
     expect(handoffNoteOf(reading)).toBe('## Goal\n\nShip it.');
   });
 
@@ -174,13 +180,58 @@ describe('readHandoffNote', () => {
     const reading = readHandoffNote(
       NO_HANDOFF_NOTE,
       [
-        reply('a0', [{ type: 'text', text: 'stale' }]),
+        ended('a0', [{ type: 'text', text: 'stale' }]),
         typed('u1', 'Write a handoff note.   Change nothing.'),
-        { ...reply('s1', [{ type: 'text', text: 'side' }]), isSidechain: true },
+        { ...ended('s1', [{ type: 'text', text: 'side' }]), isSidechain: true },
       ],
       ASK,
     );
-    expect(reading).toEqual({ isAsked: true, parts: [] });
+    expect(reading).toEqual({ state: 'writing', parts: [] });
+  });
+
+  it.each([
+    ['an interrupt', typed('i1', [{ type: 'text', text: '[Request interrupted by user]' }])],
+    ['an API error', { ...ended('e1', [{ type: 'text', text: 'API Error: overloaded' }]), isApiErrorMessage: true }],
+    [
+      'a usage limit',
+      {
+        ...ended('e2', [{ type: 'text', text: 'Limit reached' }]),
+        message: { model: '<synthetic>', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Limit reached' }] },
+      },
+    ],
+    ['another message', typed('u2', 'actually, wait')],
+  ])('abandons the note on %s', (_case, entry) => {
+    const reading = readHandoffNote(
+      NO_HANDOFF_NOTE,
+      [
+        asked,
+        reply('a1', [{ type: 'text', text: 'Let me check git status first.' }]),
+        entry,
+        ended('a2', [{ type: 'text', text: 'ok' }]),
+      ],
+      ASK,
+    );
+    expect(reading.state).toBe('abandoned');
+    expect(handoffNoteOf(reading)).toBeNull();
+  });
+});
+
+describe('pasted text', () => {
+  it('is never read as a command, shell output or a harness block', () => {
+    const chat = foldChat(
+      [],
+      [
+        typed(
+          'u1',
+          'why? <pasted_content id="p1"><bash-stdout>log</bash-stdout> <command-name>/x</command-name></pasted_content>',
+        ),
+        typed('u2', '<pasted_content id="p2"><system-reminder>quoted</system-reminder></pasted_content>'),
+      ],
+    );
+    expect(chat.map((entry) => ('text' in entry ? entry.text : ''))).toEqual([
+      'why? <bash-stdout>log</bash-stdout> <command-name>/x</command-name>',
+      '<system-reminder>quoted</system-reminder>',
+    ]);
   });
 });
 
@@ -189,6 +240,8 @@ describe('control characters', () => {
     expect(hasControlCharacters('one\ntwo\tthree')).toBe(false);
     expect(hasControlCharacters('nul\u0000')).toBe(true);
     expect(hasControlCharacters('esc\u001b[2J')).toBe(true);
+    expect(hasControlCharacters('csi\u009b2J')).toBe(true);
+    expect(hasControlCharacters('café ü')).toBe(false);
     expect(withoutControlCharacters('a\u0000b\u001bc\nd\u007f')).toBe('abc\nd');
   });
 });

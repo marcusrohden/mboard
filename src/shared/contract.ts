@@ -297,6 +297,8 @@ export interface MboardEventApi {
   onAppUpdateStatus(listener: (status: AppUpdateStatus) => void): () => void;
   onAgentSessions(listener: (snapshot: AgentSessionsSnapshot) => void): () => void;
   onAgentChat(listener: (snapshot: AgentChatSnapshot) => void): () => void;
+  /** Tells the person something about a session's chat no request of theirs is waiting to hear, such as a failed handoff. */
+  onAgentChatNotice(listener: (notice: string) => void): () => void;
   /** Signals that the menu asked to open Settings; claim the request with `takeOpenSettingsRequest`. */
   onOpenSettings(listener: () => void): () => void;
 }
@@ -319,6 +321,7 @@ export interface MboardEventPayloads {
   appUpdateStatus: AppUpdateStatus;
   agentSessions: AgentSessionsSnapshot;
   agentChat: AgentChatSnapshot;
+  agentChatNotice: string;
   openSettings: void;
 }
 
@@ -337,6 +340,7 @@ export const EVENT_SUBSCRIBERS = {
   appUpdateStatus: 'onAppUpdateStatus',
   agentSessions: 'onAgentSessions',
   agentChat: 'onAgentChat',
+  agentChatNotice: 'onAgentChatNotice',
   openSettings: 'onOpenSettings',
 } as const satisfies Record<EventName, keyof MboardEventApi>;
 
@@ -414,6 +418,7 @@ export const IPC = {
     appUpdateStatus: 'app:appUpdateStatus',
     agentSessions: 'sessions:snapshot',
     agentChat: 'chat:snapshot',
+    agentChatNotice: 'chat:notice',
     openSettings: 'app:openSettings',
   },
 } as const satisfies {

@@ -9,7 +9,6 @@ import type { HerdrAgent } from './herdr-agents';
 
 const SESSION_ID = '11111111-2222-3333-4444-555555555555';
 const NEXT_SESSION_ID = '99999999-2222-3333-4444-555555555555';
-const SETTLE_MS = 3000;
 const CLEAR_TIMEOUT_MS = 5000;
 
 let config: ClaudeConfigFixture;
@@ -26,11 +25,11 @@ afterEach(() => config.remove());
 
 const line = (entry: unknown) => `${JSON.stringify(entry)}\n`;
 
-const reply = (text: string) => ({
+const reply = (text: string, stopReason: string | null = 'end_turn') => ({
   type: 'assistant',
   uuid: `a-${text}`,
   timestamp: new Date().toISOString(),
-  message: { model: 'claude-opus-5-5', content: [{ type: 'text', text }] },
+  message: { model: 'claude-opus-5-5', stop_reason: stopReason, content: [{ type: 'text', text }] },
 });
 
 /**
@@ -42,6 +41,7 @@ function fakeHerdr(status: HerdrAgentStatus = 'idle') {
   const typed: string[] = [];
   const pressed: string[][] = [];
   const calls = { list: 0, get: 0 };
+  const terminal = { screen: 'Do you want to proceed?\n❯ 1. Yes\n  2. No' };
   const failures: Partial<Record<'prompt' | 'get' | 'list' | 'sendKeys', Error>> = {};
   const failIfAsked = (command: keyof typeof failures): void => {
     const failure = failures[command];
@@ -53,6 +53,7 @@ function fakeHerdr(status: HerdrAgentStatus = 'idle') {
     pressed,
     calls,
     failures,
+    terminal,
     herdr: {
       findBySession: async (sessionId: string) => {
         calls.list++;
@@ -75,7 +76,7 @@ function fakeHerdr(status: HerdrAgentStatus = 'idle') {
         failIfAsked('sendKeys');
         pressed.push([...keys]);
       },
-      screen: async () => 'Do you want to proceed?\n❯ 1. Yes\n  2. No',
+      screen: async () => terminal.screen,
     },
   };
 }
@@ -101,19 +102,23 @@ function record(): AgentSessionRecord {
 const KEY = () => `${config.root}:${SESSION_ID}`;
 const NEXT_KEY = () => `${config.root}:${NEXT_SESSION_ID}`;
 
+let notices: string[];
+
 function createService(
   fake: ReturnType<typeof fakeHerdr>,
   recordOf = (key: string) => (key === KEY() ? record() : undefined),
 ) {
-  return new AgentChatService({
+  const chat = new AgentChatService({
     herdr: fake.herdr,
     recordOf,
     elapsed: () => elapsed,
     handoffTimeoutMs: 1000,
     handoffClearTimeoutMs: CLEAR_TIMEOUT_MS,
-    handoffSettleMs: SETTLE_MS,
     handoffStepMs: 60_000,
   });
+  notices = [];
+  chat.onNotice((notice) => notices.push(notice));
+  return chat;
 }
 
 /** Has Claude take a turn writing `note`, after a handoff started, then moves the handoff on. */
@@ -123,6 +128,12 @@ async function writeNote(chat: AgentChatService, fake: ReturnType<typeof fakeHer
   await appendFile(transcript, line(reply(note)));
   fake.pane.status = 'idle';
   await chat.stepHandoffs();
+}
+
+/** Starts a handoff on an idle session, and has Claude write `note` until the pane is cleared. */
+async function clearWithNote(chat: AgentChatService, fake: ReturnType<typeof fakeHerdr>, note: string) {
+  await chat.command(KEY(), 'handoff');
+  await writeNote(chat, fake, note);
 }
 
 describe('AgentChatService', () => {
@@ -166,8 +177,26 @@ describe('AgentChatService', () => {
     fake.failures.get = new HerdrNotFoundError();
     const chat = createService(fake);
     const snapshot = await chat.watch(KEY());
-    expect(snapshot).toMatchObject({ status: null, entries: [{ kind: 'you', text: 'build the thing' }] });
+    expect(snapshot).toMatchObject({
+      status: null,
+      isHerdrAnswering: false,
+      entries: [{ kind: 'you', text: 'build the thing' }],
+    });
     await expect(chat.send(KEY(), 'hi')).rejects.toBeInstanceOf(HerdrNotFoundError);
+    chat.close();
+  });
+
+  it('asks a Herdr that isn’t answering again only now and then, and picks up when it answers', async () => {
+    const fake = fakeHerdr();
+    fake.failures.list = new HerdrCommandError(HERDR_TIMED_OUT);
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    await chat.poll();
+    expect(fake.calls.list).toBe(1);
+    delete fake.failures.list;
+    elapsed += 10_001;
+    await chat.poll();
+    expect(await chat.watch(KEY())).toMatchObject({ status: 'idle', isHerdrAnswering: true });
     chat.close();
   });
 
@@ -229,9 +258,12 @@ describe('AgentChatService', () => {
     expect((await chat.watch(KEY())).screen).toContain('Do you want to proceed?');
     await expect(chat.answer(KEY(), ['1', 'enter'])).rejects.toThrow(ChatMessage.oneKey);
     await chat.answer(KEY(), ['1']);
+    await expect(chat.answer(KEY(), ['1'])).rejects.toThrow(ChatMessage.screenUnchanged);
+    fake.terminal.screen = 'Run this command?\n❯ 1. Yes\n  2. No';
+    await chat.answer(KEY(), ['2']);
     fake.pane.status = 'idle';
     await expect(chat.answer(KEY(), ['2'])).rejects.toThrow(ChatMessage.notBlocked);
-    expect(fake.pressed).toEqual([['1']]);
+    expect(fake.pressed).toEqual([['1'], ['2']]);
     chat.close();
   });
 
@@ -256,13 +288,30 @@ describe('AgentChatService', () => {
     await expect(chat.command(KEY(), 'clear')).rejects.toThrow(ChatMessage.busy);
   });
 
+  it('runs one action at a time in a pane', async () => {
+    const fake = fakeHerdr();
+    let finish = (): void => undefined;
+    const typing = fake.herdr.prompt;
+    fake.herdr.prompt = (paneId, text) =>
+      new Promise<void>((resolve) => {
+        finish = () => void typing(paneId, text).then(resolve);
+      });
+    const chat = createService(fake);
+    const clearing = chat.command(KEY(), 'clear');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await expect(chat.command(KEY(), 'handoff')).rejects.toThrow(ChatMessage.actionRunning);
+    finish();
+    await clearing;
+    expect(fake.typed).toEqual(['/clear']);
+  });
+
   it('refuses to follow a session that has ended', async () => {
     await expect(createService(fakeHerdr(), () => undefined).watch(KEY())).rejects.toThrow(ChatMessage.gone);
   });
 });
 
 describe('AgentChatService handoff', () => {
-  it('asks for a note, clears once Claude has written it, and sends it to the fresh session', async () => {
+  it('asks for a note, clears once Claude’s turn has ended with it, and sends it to the fresh session', async () => {
     const fake = fakeHerdr();
     const history = Array.from({ length: 260 }, (_, index) => reply(`earlier ${index}`));
     await appendFile(transcript, history.map(line).join(''));
@@ -282,14 +331,15 @@ describe('AgentChatService handoff', () => {
     await chat.stepHandoffs();
     expect(fake.typed.at(-1)).toBe(continuationPrompt('## Goal\nShip it.'));
     const snapshot = await chat.watch(KEY());
-    expect(snapshot).toMatchObject({ continuedAs: NEXT_KEY(), handoff: null, notice: null });
+    expect(snapshot).toMatchObject({ continuedAs: NEXT_KEY(), handoff: null, unsentNote: null });
+    expect(notices).toEqual([]);
 
     await config.writeTranscript(NEXT_SESSION_ID, [prompt('carry on')]);
     expect((await chat.watch(NEXT_KEY())).entries).toMatchObject([{ kind: 'you', text: 'carry on' }]);
     chat.close();
   });
 
-  it('carries on when the drawer closes or moves to another session mid-handoff', async () => {
+  it('carries on when the drawer closes mid-handoff', async () => {
     const fake = fakeHerdr();
     const chat = createService(fake);
     await chat.watch(KEY());
@@ -302,44 +352,60 @@ describe('AgentChatService handoff', () => {
     chat.close();
   });
 
-  it('never takes a reply from before the ask as the note', async () => {
+  it('never takes a reply from before the ask, or one mid-turn, as the note', async () => {
     const fake = fakeHerdr();
     await appendFile(transcript, line(reply('an old answer')));
     const chat = createService(fake);
     await chat.command(KEY(), 'handoff');
-    for (let step = 0; step < 3; step++) {
-      elapsed += SETTLE_MS;
-      await chat.stepHandoffs();
-    }
+    await chat.stepHandoffs();
+    await appendFile(transcript, line(reply('Let me look first.', 'tool_use')));
+    await chat.stepHandoffs();
     expect(fake.typed).not.toContain('/clear');
     chat.close();
   });
 
-  it('takes a quick turn’s note once Claude has stayed idle with it', async () => {
+  it.each([
+    ['an interrupt', prompt('[Request interrupted by user]')],
+    ['an API error', { ...reply('API Error: overloaded'), isApiErrorMessage: true }],
+    ['a message typed in the terminal', prompt('actually, wait')],
+  ])('stops, clearing nothing, on %s', async (_case, entry) => {
     const fake = fakeHerdr();
     const chat = createService(fake);
     await chat.command(KEY(), 'handoff');
-    await appendFile(transcript, line(reply('quick note')));
+    await appendFile(transcript, line(reply('Let me check git status first.', 'tool_use')) + line(entry));
+    await appendFile(transcript, line(reply('ok')));
     await chat.stepHandoffs();
-    expect(fake.typed).not.toContain('/clear');
-    elapsed += SETTLE_MS;
-    await chat.stepHandoffs();
-    expect(fake.typed.at(-1)).toBe('/clear');
+    expect(fake.typed).toEqual([HANDOFF_PROMPT]);
+    expect(notices).toEqual([HandoffMessage.stopped]);
     chat.close();
   });
 
-  it('stops when the person stops Claude’s turn, clearing nothing', async () => {
+  it('stops when the person stops Claude’s turn or presses Esc at a prompt, clearing nothing', async () => {
     const fake = fakeHerdr();
     const chat = createService(fake);
     await chat.watch(KEY());
     await chat.command(KEY(), 'handoff');
     fake.pane.status = 'working';
-    await appendFile(transcript, line(reply('Let me look around first.')));
     await chat.interrupt(KEY());
+    expect(await chat.watch(KEY())).toMatchObject({ handoff: null });
+    expect(notices).toEqual([HandoffMessage.stopped]);
+
     fake.pane.status = 'idle';
-    await chat.stepHandoffs();
-    expect(fake.typed).toEqual([HANDOFF_PROMPT]);
-    expect(await chat.watch(KEY())).toMatchObject({ handoff: null, notice: HandoffMessage.stopped });
+    await chat.command(KEY(), 'handoff');
+    fake.pane.status = 'blocked';
+    await chat.answer(KEY(), ['esc']);
+    expect(notices).toEqual([HandoffMessage.stopped, HandoffMessage.stopped]);
+    expect(fake.typed).toEqual([HANDOFF_PROMPT, HANDOFF_PROMPT]);
+    chat.close();
+  });
+
+  it('refuses Stop once the handoff has cleared the session', async () => {
+    const fake = fakeHerdr();
+    const chat = createService(fake);
+    await clearWithNote(chat, fake, 'the note');
+    fake.pane.status = 'working';
+    await expect(chat.interrupt(KEY())).rejects.toThrow(ChatMessage.handoffCleared);
+    expect(fake.pressed).toEqual([]);
     chat.close();
   });
 
@@ -360,7 +426,8 @@ describe('AgentChatService handoff', () => {
     await chat.command(KEY(), 'handoff');
     elapsed += 2000;
     await chat.stepHandoffs();
-    expect(await chat.watch(KEY())).toMatchObject({ handoff: null, notice: ChatMessage.handoffFailed });
+    expect((await chat.watch(KEY())).handoff).toBeNull();
+    expect(notices).toEqual([HandoffMessage.noNote]);
     expect(fake.typed).not.toContain('/clear');
     chat.close();
   });
@@ -368,20 +435,31 @@ describe('AgentChatService handoff', () => {
   it('gives up, clearing nothing, when the session moves on before the note', async () => {
     const fake = fakeHerdr();
     const chat = createService(fake);
-    await chat.watch(KEY());
     await chat.command(KEY(), 'handoff');
     fake.pane.sessionId = NEXT_SESSION_ID;
     await chat.stepHandoffs();
     expect(fake.typed).toEqual([HANDOFF_PROMPT]);
-    expect((await chat.watch(KEY())).notice).toBe(HandoffMessage.movedOn);
+    expect(notices).toEqual([HandoffMessage.movedOn]);
+    chat.close();
+  });
+
+  it('waits to clear while Herdr can’t say which session the pane runs', async () => {
+    const fake = fakeHerdr();
+    const chat = createService(fake);
+    await chat.command(KEY(), 'handoff');
+    fake.pane.sessionId = null;
+    await writeNote(chat, fake, 'the note');
+    expect(fake.typed).not.toContain('/clear');
+    fake.pane.sessionId = SESSION_ID;
+    await chat.stepHandoffs();
+    expect(fake.typed.at(-1)).toBe('/clear');
     chat.close();
   });
 
   it('waits out a failed read of the pane, and sends the note once it reads again', async () => {
     const fake = fakeHerdr();
     const chat = createService(fake);
-    await chat.command(KEY(), 'handoff');
-    await writeNote(chat, fake, 'the note');
+    await clearWithNote(chat, fake, 'the note');
     fake.failures.get = new HerdrCommandError(HERDR_TIMED_OUT);
     fake.pane.sessionId = NEXT_SESSION_ID;
     await chat.stepHandoffs();
@@ -392,32 +470,56 @@ describe('AgentChatService handoff', () => {
     chat.close();
   });
 
-  it('gives up when the pane doesn’t start a fresh session after /clear', async () => {
+  it('waits to see whether /clear ran when Herdr didn’t answer in time', async () => {
+    const fake = fakeHerdr();
+    const chat = createService(fake);
+    await chat.command(KEY(), 'handoff');
+    fake.failures.prompt = new HerdrCommandError(HERDR_TIMED_OUT);
+    await writeNote(chat, fake, 'the note');
+    delete fake.failures.prompt;
+    expect(notices).toEqual([]);
+    fake.pane.sessionId = NEXT_SESSION_ID;
+    await chat.stepHandoffs();
+    expect(fake.typed).toEqual([HANDOFF_PROMPT, continuationPrompt('the note')]);
+    chat.close();
+  });
+
+  it('keeps the note to send by hand when the pane doesn’t start a fresh session after /clear', async () => {
     const fake = fakeHerdr();
     const chat = createService(fake);
     await chat.watch(KEY());
-    await chat.command(KEY(), 'handoff');
-    await writeNote(chat, fake, 'the note');
+    await clearWithNote(chat, fake, 'the note');
     elapsed += CLEAR_TIMEOUT_MS + 1;
     await chat.stepHandoffs();
-    expect(fake.typed.at(-1)).toBe('/clear');
-    expect(await chat.watch(KEY())).toMatchObject({ handoff: null, notice: HandoffMessage.noFreshSession });
+    expect(await chat.watch(KEY())).toMatchObject({ handoff: null, unsentNote: continuationPrompt('the note') });
+    expect(notices).toEqual([HandoffMessage.noFreshSession]);
+
+    await chat.send(KEY(), continuationPrompt('the note'));
+    expect((await chat.watch(KEY())).unsentNote).toBeNull();
+    chat.close();
+  });
+
+  it('keeps the note when Herdr refuses it in the fresh session', async () => {
+    const fake = fakeHerdr();
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    await clearWithNote(chat, fake, 'the note');
+    fake.pane.sessionId = NEXT_SESSION_ID;
+    fake.failures.prompt = new HerdrCommandError(null);
+    await chat.stepHandoffs();
+    expect(notices).toEqual([HandoffMessage.noteFailed]);
+    expect((await chat.watch(KEY())).unsentNote).toBe(continuationPrompt('the note'));
     chat.close();
   });
 
   it('types /clear at most once when Herdr refuses it, and says so', async () => {
     const fake = fakeHerdr();
     const chat = createService(fake);
-    await chat.watch(KEY());
     await chat.command(KEY(), 'handoff');
-    fake.pane.status = 'working';
-    await chat.stepHandoffs();
-    await appendFile(transcript, line(reply('the note')));
-    fake.pane.status = 'idle';
     fake.failures.prompt = new HerdrCommandError(null);
+    await writeNote(chat, fake, 'the note');
     await chat.stepHandoffs();
-    await chat.stepHandoffs();
-    expect(await chat.watch(KEY())).toMatchObject({ handoff: null, notice: HandoffMessage.clearFailed });
+    expect(notices).toEqual([HandoffMessage.clearFailed]);
     delete fake.failures.prompt;
     await chat.stepHandoffs();
     expect(fake.typed).toEqual([HANDOFF_PROMPT]);

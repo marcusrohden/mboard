@@ -17,16 +17,17 @@ export interface HandoffsOptions {
   elapsed: () => number;
   /** Called whenever a handoff moves on, fails or finishes, with its pane. */
   onChange: (paneId: string) => void;
+  /** Called with what the person should hear when a handoff stops short. */
+  onNotice: (notice: string) => void;
   stepMs?: number;
   /** How long Claude has to write its note. */
   writeTimeoutMs?: number;
   /** How long the pane has to start a fresh session after `/clear`. */
   clearTimeoutMs?: number;
-  /** How long Claude must stay idle with its note written, when its turn was too quick to be seen working. */
-  settleMs?: number;
 }
 
-const DEFAULTS = { stepMs: 1000, writeTimeoutMs: 5 * 60_000, clearTimeoutMs: 60_000, settleMs: 3000 };
+const DEFAULTS = { stepMs: 1000, writeTimeoutMs: 5 * 60_000, clearTimeoutMs: 60_000 };
+const MAX_UNSENT_NOTES = 16;
 
 /** What the person is told when a handoff stops short. */
 export const HandoffMessage = {
@@ -34,10 +35,12 @@ export const HandoffMessage = {
   noNote: "Claude didn't write its handoff note in time, so nothing was cleared.",
   movedOn: 'The session moved on before Claude wrote its handoff note, so nothing was cleared.',
   stopped: 'The handoff was stopped, and nothing was cleared.',
-  clearFailed: "mboard couldn't clear the session after Claude wrote its handoff note. Check the terminal.",
-  noFreshSession: "The session didn't start afresh after /clear, so the handoff note wasn't sent.",
-  noteFailed: "mboard couldn't send the handoff note to the fresh session. Check the terminal.",
-  mayHaveSent: "Herdr didn't answer in time, so the handoff may be half done. Check the terminal.",
+  clearFailed: "mboard couldn't clear the session after Claude wrote its handoff note, so nothing was cleared.",
+  noFreshSession:
+    "The session didn't start afresh after /clear, so the handoff note wasn't sent. It is kept in the chat to send yourself.",
+  noteFailed: "mboard couldn't send the handoff note to the fresh session. It is kept in the chat to send yourself.",
+  noteMayHaveSent:
+    "Herdr didn't answer in time, so the handoff note may not have reached the fresh session. It is kept in the chat in case.",
 };
 
 /** The message that asks Claude for a handoff note, as its whole reply. */
@@ -61,14 +64,12 @@ export interface HandoffTarget {
 
 interface Job extends HandoffTarget {
   stage: HandoffStage;
+  /** Whether the ask is still being sent, so no step reads the job yet. */
+  isAsking: boolean;
   startedAt: number;
   stageStartedAt: number;
   tail: TranscriptTail;
   reading: HandoffNoteReading;
-  /** Whether Herdr has said Claude is working since the note was asked for, so an idle reading is after its turn. */
-  sawWorking: boolean;
-  /** Since when Claude has been idle with a note written, or `null`. */
-  idleWithNoteSince: number | null;
   note: string | null;
   /** The session the pane runs after `/clear`, once one other than the original is seen. */
   freshSessionId: string | null;
@@ -78,17 +79,19 @@ const isReady = (agent: HerdrAgent): boolean => agent.status === 'idle' || agent
 
 /**
  * The handoffs under way (ADR 0027), one per pane, each run by main on its own clock whether or not the chat drawer
- * shows it. A handoff asks Claude for a note, reads it from the transcript after that ask, clears the session once
- * Claude has finished its turn, and sends the note to the fresh session the pane then runs. Each step that types
- * into the pane moves the stage on first, so no step runs twice, and a failure ends the handoff with a notice for
- * the pane.
+ * shows it. A handoff asks Claude for a note and reads it from the transcript after that ask. Once Claude's turn has
+ * ended with the note written, and the pane still runs that session and is idle, it types `/clear`. Once the pane
+ * runs a fresh session and is idle, it sends that session the note. Each step that types moves the stage on first,
+ * so no step runs twice. A handoff that stops short tells the person why; one that stops after `/clear` keeps the
+ * note, by pane, for the person to send.
  */
 export class Handoffs {
   readonly #options: Required<HandoffsOptions>;
   readonly #jobs = new Map<string, Job>();
-  readonly #notices = new Map<string, string>();
+  readonly #unsentNotes = new Map<string, string>();
   #timer: ReturnType<typeof setInterval> | null = null;
   #stepping: Promise<void> | null = null;
+  #isClosed = false;
 
   constructor(options: HandoffsOptions) {
     this.#options = { ...DEFAULTS, ...options };
@@ -104,17 +107,16 @@ export class Handoffs {
     const job: Job = {
       ...target,
       stage: 'writing',
+      isAsking: true,
       startedAt: now,
       stageStartedAt: now,
       tail: new TranscriptTail(),
       reading: NO_HANDOFF_NOTE,
-      sawWorking: false,
-      idleWithNoteSince: null,
       note: null,
       freshSessionId: null,
     };
     this.#jobs.set(target.paneId, job);
-    this.#notices.delete(target.paneId);
+    this.#unsentNotes.delete(target.paneId);
     try {
       await job.tail.read(job.transcript);
       await ask(HANDOFF_PROMPT);
@@ -122,6 +124,7 @@ export class Handoffs {
       this.#jobs.delete(target.paneId);
       throw error;
     }
+    job.isAsking = false;
     this.#startTimer();
     this.#options.onChange(target.paneId);
   }
@@ -136,17 +139,24 @@ export class Handoffs {
     return paneId === null ? null : (this.#jobs.get(paneId)?.freshSessionId ?? null);
   }
 
-  /** Stops the handoff on `paneId`, when the person stops Claude's turn. */
-  cancel(paneId: string): void {
-    if (this.#jobs.has(paneId)) this.#fail(paneId, HandoffMessage.stopped);
+  /** The message carrying a note a handoff on `paneId` couldn't send, for the person to send themselves. */
+  unsentNoteOf(paneId: string | null): string | null {
+    return paneId === null ? null : (this.#unsentNotes.get(paneId) ?? null);
   }
 
-  /** Takes what the person should hear about the last handoff on `paneId`, once. */
-  takeNotice(paneId: string | null): string | null {
-    if (paneId === null) return null;
-    const notice = this.#notices.get(paneId) ?? null;
-    this.#notices.delete(paneId);
-    return notice;
+  /** Forgets the note kept for `paneId`, once the person has sent something there. */
+  forgetUnsentNote(paneId: string): void {
+    if (this.#unsentNotes.delete(paneId)) this.#options.onChange(paneId);
+  }
+
+  /**
+   * Stops the handoff on `paneId` while Claude is still writing its note, when the person stops Claude's turn.
+   * Returns whether it did: after `/clear`, a handoff can't be stopped.
+   */
+  cancel(paneId: string): boolean {
+    if (this.#jobs.get(paneId)?.stage !== 'writing') return false;
+    this.#fail(paneId, HandoffMessage.stopped);
+    return true;
   }
 
   /** Moves every handoff on once. Steps never overlap. */
@@ -157,13 +167,17 @@ export class Handoffs {
     await this.#stepping;
   }
 
+  /** Stops every handoff for good, when mboard quits. */
   close(): void {
+    this.#isClosed = true;
     this.#stopTimer();
     this.#jobs.clear();
+    this.#unsentNotes.clear();
   }
 
   async #stepAll(): Promise<void> {
     for (const job of this.#jobs.values()) {
+      if (job.isAsking) continue;
       try {
         if (job.stage === 'writing') await this.#stepWriting(job);
         else if (job.stage === 'clearing') await this.#stepClearing(job);
@@ -188,24 +202,20 @@ export class Handoffs {
     const read = await job.tail.read(job.transcript).catch(() => undefined);
     if (read === null) return this.#fail(job.paneId, HandoffMessage.movedOn);
     if (read !== undefined) {
-      const reading = read.restarted ? NO_HANDOFF_NOTE : job.reading;
-      job.reading = readHandoffNote(reading, read.entries, HANDOFF_PROMPT);
+      job.reading = readHandoffNote(read.restarted ? NO_HANDOFF_NOTE : job.reading, read.entries, HANDOFF_PROMPT);
     }
+    if (job.reading.state === 'abandoned') return this.#fail(job.paneId, HandoffMessage.stopped);
 
     const agent = await this.#agentOf(job);
     if (agent === null || (agent?.sessionId != null && agent.sessionId !== job.sessionId)) {
       return this.#fail(job.paneId, HandoffMessage.movedOn);
     }
-    if (agent?.status === 'working') job.sawWorking = true;
     const note = handoffNoteOf(job.reading);
-    const isIdleWithNote = note !== null && agent !== undefined && isReady(agent);
-    job.idleWithNoteSince = isIdleWithNote ? (job.idleWithNoteSince ?? now) : null;
-    const hasSettled = job.idleWithNoteSince !== null && now - job.idleWithNoteSince >= this.#options.settleMs;
-
-    if (note !== null && isIdleWithNote && (job.sawWorking || hasSettled)) {
+    const runsTheSession = agent !== undefined && agent.sessionId === job.sessionId;
+    if (note !== null && runsTheSession && isReady(agent)) {
       this.#advance(job, 'clearing', now);
       job.note = note;
-      await this.#type(job, '/clear', HandoffMessage.clearFailed);
+      await this.#typeClear(job);
       return;
     }
     if (now - job.startedAt > this.#options.writeTimeoutMs) this.#fail(job.paneId, HandoffMessage.noNote);
@@ -214,7 +224,7 @@ export class Handoffs {
   async #stepClearing(job: Job): Promise<void> {
     const now = this.#options.elapsed();
     const agent = await this.#agentOf(job);
-    if (agent === null) return this.#fail(job.paneId, HandoffMessage.noFreshSession);
+    if (agent === null) return this.#failKeepingNote(job, HandoffMessage.noFreshSession);
     const sessionNow = agent?.sessionId ?? null;
     if (job.freshSessionId === null && sessionNow !== null && sessionNow !== job.sessionId) {
       job.freshSessionId = sessionNow;
@@ -222,12 +232,14 @@ export class Handoffs {
     }
     const isFreshAndReady =
       agent !== undefined && job.freshSessionId !== null && sessionNow === job.freshSessionId && isReady(agent);
-    if (isFreshAndReady && job.note !== null) {
+    if (isFreshAndReady) {
       this.#advance(job, 'continuing', now);
-      if (await this.#type(job, continuationPrompt(job.note), HandoffMessage.noteFailed)) this.#finish(job.paneId);
+      await this.#typeNote(job);
       return;
     }
-    if (now - job.stageStartedAt > this.#options.clearTimeoutMs) this.#fail(job.paneId, HandoffMessage.noFreshSession);
+    if (now - job.stageStartedAt > this.#options.clearTimeoutMs) {
+      this.#failKeepingNote(job, HandoffMessage.noFreshSession);
+    }
   }
 
   #advance(job: Job, stage: HandoffStage, now: number): void {
@@ -236,16 +248,30 @@ export class Handoffs {
     this.#options.onChange(job.paneId);
   }
 
-  /** Types `text` into the job's pane, once. Ends the handoff with `failure` when Herdr refuses it. */
-  async #type(job: Job, text: string, failure: string): Promise<boolean> {
+  /** Types `/clear`, once. When Herdr doesn't answer in time it may have run, so the handoff waits to see. */
+  async #typeClear(job: Job): Promise<void> {
     try {
-      await this.#options.herdr.prompt(job.paneId, text);
-      return true;
+      await this.#type(job, '/clear');
+    } catch (error) {
+      if (error instanceof HerdrCommandError && error.code === HERDR_TIMED_OUT) return;
+      this.#fail(job.paneId, HandoffMessage.clearFailed);
+    }
+  }
+
+  /** Types the note into the fresh session, once, and finishes the handoff. */
+  async #typeNote(job: Job): Promise<void> {
+    try {
+      await this.#type(job, continuationPrompt(job.note ?? ''));
+      this.#finish(job.paneId);
     } catch (error) {
       const timedOut = error instanceof HerdrCommandError && error.code === HERDR_TIMED_OUT;
-      this.#fail(job.paneId, timedOut ? HandoffMessage.mayHaveSent : failure);
-      return false;
+      this.#failKeepingNote(job, timedOut ? HandoffMessage.noteMayHaveSent : HandoffMessage.noteFailed);
     }
+  }
+
+  async #type(job: Job, text: string): Promise<void> {
+    if (this.#isClosed) throw new Error('mboard is quitting.');
+    await this.#options.herdr.prompt(job.paneId, text);
   }
 
   #finish(paneId: string): void {
@@ -255,8 +281,21 @@ export class Handoffs {
 
   #fail(paneId: string, notice: string): void {
     this.#jobs.delete(paneId);
-    this.#notices.set(paneId, notice);
+    this.#options.onNotice(notice);
     this.#options.onChange(paneId);
+  }
+
+  #failKeepingNote(job: Job, notice: string): void {
+    if (job.note !== null) {
+      this.#unsentNotes.delete(job.paneId);
+      this.#unsentNotes.set(job.paneId, continuationPrompt(job.note));
+      while (this.#unsentNotes.size > MAX_UNSENT_NOTES) {
+        const oldest = this.#unsentNotes.keys().next().value;
+        if (oldest === undefined) break;
+        this.#unsentNotes.delete(oldest);
+      }
+    }
+    this.#fail(job.paneId, notice);
   }
 
   #startTimer(): void {

@@ -116,7 +116,8 @@ const INJECTED_BLOCK =
   /<(system-reminder|task-notification|command-[a-z]+|local-command-[a-z]+|user-prompt-submit-hook|[a-z]+-event|agent-message|relay)\b[^>]*>[\s\S]*?<\/\1>/g;
 
 /** Text the person pasted, which Claude Code wraps in a tag. Herdr types every message it sends as a paste. */
-const PASTED_BLOCK = /<pasted_content\b[^>]*>([\s\S]*?)<\/pasted_content>/g;
+const PASTED_BLOCK = /<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content>/g;
+const PASTED_PARTS = /<pasted_content\b[^>]*>([\s\S]*?)<\/pasted_content>/;
 
 /** The fields of a tool call's input that describe it best, most telling first. */
 const TOOL_INPUT_SUMMARY_KEYS = [
@@ -254,14 +255,20 @@ function typedPrompt(entry: TranscriptEntry): string | null {
  */
 export function withoutHarnessBlocks(text: string): string {
   return text
-    .replace(INJECTED_BLOCK, '')
-    .replace(PASTED_BLOCK, (_block, pasted: string) => pasted.trim())
+    .split(PASTED_PARTS)
+    .map((part, index) => (index % 2 === 1 ? part.trim() : part.replace(INJECTED_BLOCK, '')))
+    .join('')
     .trim();
+}
+
+/** `text` without what the person pasted into it, leaving what they typed and what the harness added. */
+export function withoutPastedText(text: string): string {
+  return text.replace(PASTED_BLOCK, '');
 }
 
 /** A prompt's summary: what the person wrote themselves, or what they pasted when they wrote nothing else. */
 function cleanPrompt(text: string): string | null {
-  const ownWords = text.replace(INJECTED_BLOCK, '').replace(PASTED_BLOCK, '').trim();
+  const ownWords = withoutPastedText(text).replace(INJECTED_BLOCK, '').trim();
   const summary = ownWords === '' ? withoutHarnessBlocks(text) : ownWords;
   return summary === '' ? null : truncate(summary);
 }

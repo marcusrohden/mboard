@@ -99,6 +99,7 @@ export interface FakeMboard {
   /** Does what main does after a poll that changed something: keeps the snapshot and pushes it. */
   pushAgentSessions(snapshot: AgentSessionsSnapshot): void;
   pushAgentChat(snapshot: AgentChatSnapshot): void;
+  pushAgentChatNotice(notice: string): void;
   /** The profiles as the fake's main process holds them now. */
   profiles(): ProfileList;
   /** Does what the app menu's Settings… does: leaves a request pending and pushes `openSettings`. */
@@ -182,7 +183,8 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     screen: null,
     handoff: null,
     continuedAs: null,
-    notice: null,
+    isHerdrAnswering: true,
+    unsentNote: null,
   };
   let profileLibrary = libraryOf(options.profiles ?? firstProfiles(appState));
   const profileTasks = new Map<ProfileId, Task[]>(Object.entries(options.profileTasks ?? {}));
@@ -201,6 +203,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
   const appUpdateListeners: Listeners<AppUpdateStatus> = new Set();
   const agentSessionsListeners: Listeners<AgentSessionsSnapshot> = new Set();
   const agentChatListeners: Listeners<AgentChatSnapshot> = new Set();
+  const agentChatNoticeListeners: Listeners<string> = new Set();
   const openSettingsListeners: Listeners<void> = new Set();
 
   const snapshot = (): BoardSnapshot => ({
@@ -577,6 +580,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     onAppUpdateStatus: vi.fn((listener) => subscribe(appUpdateListeners, listener)),
     onAgentSessions: vi.fn((listener) => subscribe(agentSessionsListeners, listener)),
     onAgentChat: vi.fn((listener) => subscribe(agentChatListeners, listener)),
+    onAgentChatNotice: vi.fn((listener) => subscribe(agentChatNoticeListeners, listener)),
     onOpenSettings: vi.fn((listener) => subscribe(openSettingsListeners, listener)),
   };
 
@@ -616,6 +620,9 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     pushAgentSessions(next) {
       agentSessions = structuredClone(next);
       emitAll(agentSessionsListeners, structuredClone(agentSessions));
+    },
+    pushAgentChatNotice(notice) {
+      emitAll(agentChatNoticeListeners, notice);
     },
     pushAgentChat(next) {
       agentChat = structuredClone(next);

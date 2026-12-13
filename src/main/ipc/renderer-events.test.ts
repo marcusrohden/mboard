@@ -58,7 +58,7 @@ describe('bridgeRendererEvents', () => {
       agent: { onSettingsChange: agent.subscribe },
       appUpdates: { onChange: appUpdates.subscribe },
       agentSessions: { onChange: agentSessions.subscribe },
-      agentChat: { onChange: () => () => undefined },
+      agentChat: { onChange: () => () => undefined, onNotice: () => () => undefined },
     };
     const send = vi.fn();
     const stop = bridgeRendererEvents(sources, send);

@@ -21,14 +21,15 @@ export function AgentsView() {
   const snapshot = useAgentSessions();
   const { layout, setLayout } = useAgentsLayout();
   const actions = useAgentSessionActions(snapshot?.sessions);
-  const [chatKey, setChatKey] = useState<string | null>(null);
+  const [chat, setChat] = useState<{ key: string; isOpenedByPerson: boolean } | null>(null);
   const chatOpener = useRef<HTMLElement | null>(null);
   const openChat = useCallback((key: string) => {
     chatOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setChatKey(key);
+    setChat({ key, isOpenedByPerson: true });
   }, []);
+  const continueChat = useCallback((key: string) => setChat({ key, isOpenedByPerson: false }), []);
   const closeChat = useCallback(() => {
-    setChatKey(null);
+    setChat(null);
     if (chatOpener.current?.isConnected === true) chatOpener.current.focus();
     chatOpener.current = null;
   }, []);
@@ -87,13 +88,14 @@ export function AgentsView() {
         )}
         {actions.confirmation}
       </div>
-      {chatKey !== null && (
+      {chat !== null && (
         <AgentChatDrawer
-          key={chatKey}
-          chatKey={chatKey}
-          session={snapshot.sessions.find((session) => session.key === chatKey)}
+          key={chat.key}
+          chatKey={chat.key}
+          session={snapshot.sessions.find((session) => session.key === chat.key)}
           onClose={closeChat}
-          onContinue={setChatKey}
+          onContinue={continueChat}
+          takesFocus={chat.isOpenedByPerson}
         />
       )}
     </div>
