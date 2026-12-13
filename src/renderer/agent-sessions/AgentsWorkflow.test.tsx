@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyAgentSessionActivity, firstAgentMessage } from '../../domain';
 import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { buildTask } from '../testing/builders';
+import { answerMoveComment } from '../testing/move-comment';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
 import { AGENTS_LAYOUT_STORAGE_KEY } from './use-agents-layout';
@@ -96,6 +97,21 @@ describe('starting an agent on a task', () => {
       expect(fake.api.moveTask).toHaveBeenCalledWith('tasks/Fix login.md', 'In progress', expect.anything(), null),
     );
     expect(await screen.findByRole('complementary', { name: /^Chat with/ })).toBeTruthy();
+  });
+
+  it('asks for the move comment when the task comes back from Internal', async () => {
+    const internal = buildTask({ title: 'Waiting on ops', status: 'Internal' });
+    const { fake, user } = await renderWithStartFolder({ tasks: [internal] });
+    await user.click(within(taskCard('Waiting on ops')).getByRole('button', { name: 'Start agent' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
+    await waitFor(() =>
+      expect((dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement).value).not.toBe(''),
+    );
+    await user.click(dialog.getByRole('button', { name: /^Start/ }));
+    await answerMoveComment(user, 'In progress', 'Agent on it');
+    await waitFor(() =>
+      expect(fake.api.moveTask).toHaveBeenCalledWith(internal.id, 'In progress', null, 'Agent on it'),
+    );
   });
 
   it('leaves the task where it was when the person cancels', async () => {

@@ -394,6 +394,17 @@ describe('labelAgentSessions', () => {
     ).toEqual(['mboard #3172', 'mboard #cb20', 'rag']);
   });
 
+  it('tells sessions in the same folder apart by their chat titles when each has its own', () => {
+    expect(
+      labelled(
+        { cwd: '/Users/me/Projects', name: 'Lunch bookings', sessionId: '31721893-0000-0000-0000-000000000000' },
+        { cwd: '/Users/me/Projects', name: 'Fix login', sessionId: 'cb20df96-0000-0000-0000-000000000000' },
+        { cwd: '/Users/me/Projects', name: null, sessionId: 'aa11bb22-0000-0000-0000-000000000000' },
+        { cwd: '/p/rag', name: 'Fix login' },
+      ),
+    ).toEqual(['Lunch bookings', 'Projects #cb20', 'Projects #aa11', 'rag']);
+  });
+
   it('falls back to the name, then the id, without a folder', () => {
     expect(
       labelled(
