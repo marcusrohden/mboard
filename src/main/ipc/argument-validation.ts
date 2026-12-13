@@ -3,6 +3,7 @@ import {
   CHAT_COMMANDS,
   CHAT_KEYS,
   MAX_CHAT_MESSAGE_LENGTH,
+  hasControlCharacters,
   AGENT_PROMPT_NAME_MAX_LENGTH,
   AGENT_TERMINALS,
   COLUMNS,
@@ -317,18 +318,22 @@ export function readProfileName(value: unknown): string {
   return readBoundedString(value, "the profile's name", PROFILE_NAME_MAX_LENGTH);
 }
 
-/** A chat message: text, up to the chat's limit. Whether it is empty once trimmed is the service's to say. */
+/**
+ * A chat message: text, up to the chat's limit, with no control characters but newlines and tabs, which the
+ * terminal would act on. Whether it is empty once trimmed is the service's to say.
+ */
 export function readChatText(value: unknown): string {
   const text = readString(value, 'the message');
   if (text.length > MAX_CHAT_MESSAGE_LENGTH) throw invalidRequest('the message is too long');
+  if (hasControlCharacters(text)) throw invalidRequest('the message must not hold control characters');
   return text;
 }
 
-/** Keys to press in a session: one to eight of the few the chat allows. */
+/** The key to press in a session, as a list of one: one of the few the chat allows. */
 export function readChatKeys(value: unknown): ChatKey[] {
   const isAllowed = (key: unknown): key is ChatKey => CHAT_KEYS.includes(key as ChatKey);
-  if (!Array.isArray(value) || value.length === 0 || value.length > 8 || !value.every(isAllowed)) {
-    throw invalidRequest(`the keys must be one to eight of ${CHAT_KEYS.join(', ')}`);
+  if (!Array.isArray(value) || value.length !== 1 || !value.every(isAllowed)) {
+    throw invalidRequest(`the keys must be one of ${CHAT_KEYS.join(', ')}`);
   }
   return value;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { memo, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { contextPercent, contextShare, isContextHigh } from '../../domain';
 import type { AgentChatSnapshot, AgentSession, ChatCommand, ChatEntry, ChatKey } from '../../shared/contract';
 import { MarkdownText } from '../markdown/MarkdownText';
@@ -22,6 +22,20 @@ const HANDOFF_LABELS: Readonly<Record<NonNullable<AgentChatSnapshot['handoff']>,
   clearing: 'Clearing the session…',
   continuing: 'Sending the note to the fresh session…',
 };
+
+/** How long a sent message shows as sending when the transcript doesn't show it, as when Claude queues it. */
+export const PENDING_MESSAGE_MS = 60_000;
+
+/** A message the person sent that the conversation doesn't show yet. */
+interface PendingMessage {
+  text: string;
+  /** The person's latest message in the conversation when this one was sent. */
+  after: string | null;
+}
+
+function lastSentId(entries: readonly ChatEntry[] | undefined): string | null {
+  return entries?.findLast((entry) => entry.kind === 'you')?.id ?? null;
+}
 
 const ANSWER_KEYS: readonly { key: ChatKey; label: string }[] = [
   { key: '1', label: '1' },
@@ -65,13 +79,21 @@ interface AgentChatDrawerProps {
 
 /**
  * The chat drawer (ADR 0027): one session's conversation, and, for one running in Herdr, a box to reply, Stop to
- * interrupt Claude's turn, answers to the prompt it is waiting at, and Hand off & clear, Compact and Clear.
+ * interrupt Claude's turn, answers to the prompt it is waiting at, and Hand off & clear, Compact and Clear. Mount it
+ * keyed by `chatKey`, so nothing typed for one session is sent to another. Focus moves to its title when it opens,
+ * and Esc closes it.
  */
 export function AgentChatDrawer({ chatKey, session, onClose, onContinue }: AgentChatDrawerProps) {
   const chat = useAgentChat(chatKey);
   const notify = useToasts();
   const [confirming, setConfirming] = useState<ChatCommand | null>(null);
-  const [pending, setPending] = useState<string | null>(null);
+  const [pending, setPending] = useState<PendingMessage | null>(null);
+  const [isStopping, setIsStopping] = useState(false);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    titleRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     if (chat?.continuedAs) onContinue(chat.continuedAs);
@@ -81,10 +103,16 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue }: Agent
     if (chat?.notice) notify(chat.notice);
   }, [chat?.notice, notify]);
 
+  const lastSent = lastSentId(chat?.entries);
   useEffect(() => {
-    if (pending !== null && chat?.entries.some((entry) => entry.kind === 'you' && entry.text === pending))
-      setPending(null);
-  }, [chat?.entries, pending]);
+    if (pending !== null && lastSent !== pending.after) setPending(null);
+  }, [lastSent, pending]);
+
+  useEffect(() => {
+    if (pending === null) return undefined;
+    const timer = setTimeout(() => setPending(null), PENDING_MESSAGE_MS);
+    return () => clearTimeout(timer);
+  }, [pending]);
 
   async function run(action: () => Promise<void>): Promise<boolean> {
     try {
@@ -97,10 +125,22 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue }: Agent
   }
 
   async function send(text: string): Promise<boolean> {
-    setPending(text.trim());
+    setPending({ text: text.trim(), after: lastSent });
     const isSent = await run(() => getMboardApi().sendAgentChat(chatKey, text));
     if (!isSent) setPending(null);
     return isSent;
+  }
+
+  async function stop(): Promise<void> {
+    setIsStopping(true);
+    await run(() => getMboardApi().interruptAgentChat(chatKey));
+    setIsStopping(false);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLElement>): void {
+    if (event.key !== 'Escape' || event.defaultPrevented || confirming !== null) return;
+    event.preventDefault();
+    onClose();
   }
 
   const status = chat?.status ?? null;
@@ -108,10 +148,12 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue }: Agent
   const canCommand = status === 'idle' || status === 'done';
   const name = session?.label ?? 'Agent';
   return (
-    <aside className={styles.drawer} aria-label={`Chat with ${name}`}>
+    <aside className={styles.drawer} aria-label={`Chat with ${name}`} onKeyDown={onKeyDown}>
       <header className={styles.header}>
         <div className={styles.heading}>
-          <h2 className={styles.title}>{name}</h2>
+          <h2 ref={titleRef} className={styles.title} tabIndex={-1}>
+            {name}
+          </h2>
           <p className={styles.meta}>
             <span data-status={status ?? 'none'} className={styles.status}>
               {status === null ? 'Not in Herdr' : STATUS_LABELS[status]}
@@ -120,7 +162,9 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue }: Agent
           </p>
         </div>
         {status === 'working' && (
-          <Button onClick={() => void run(() => getMboardApi().interruptAgentChat(chatKey))}>Stop turn</Button>
+          <Button disabled={isStopping} onClick={() => void stop()}>
+            Stop turn
+          </Button>
         )}
         <Button variant="quiet" aria-label="Close chat" onClick={onClose}>
           ✕
@@ -186,17 +230,20 @@ function ContextFigure({ session }: { session: AgentSession }) {
   );
 }
 
-/** The conversation, newest at the bottom, kept scrolled to the end as lines arrive unless the person scrolled up. */
+/**
+ * The conversation, newest at the bottom, kept scrolled to the end as lines arrive unless the person scrolled up. It
+ * is a log, so a screen reader reads out lines as they arrive.
+ */
 function Conversation({
   entries,
   pending,
   isLoading,
 }: {
   entries: readonly ChatEntry[];
-  pending: string | null;
+  pending: PendingMessage | null;
   isLoading: boolean;
 }) {
-  const listRef = useRef<HTMLOListElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const isPinnedRef = useRef(true);
   useEffect(() => {
     const list = listRef.current;
@@ -211,8 +258,9 @@ function Conversation({
     );
   }
   return (
-    <ol
+    <div
       ref={listRef}
+      role="log"
       className={styles.conversation}
       aria-label="Conversation"
       onScroll={(event) => {
@@ -220,20 +268,22 @@ function Conversation({
         isPinnedRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
       }}
     >
-      {entries.map((entry) => (
-        <ChatLine key={entry.id} entry={entry} />
-      ))}
-      {pending !== null && (
-        <li className={styles.you} data-pending="true">
-          <p className={styles.bubble}>{pending}</p>
-          <span className={styles.sending}>Sending…</span>
-        </li>
-      )}
-    </ol>
+      <ol className={styles.lines}>
+        {entries.map((entry) => (
+          <ChatLine key={entry.id} entry={entry} />
+        ))}
+        {pending !== null && (
+          <li className={styles.you} data-pending="true">
+            <p className={styles.bubble}>{pending.text}</p>
+            <span className={styles.sending}>Sending…</span>
+          </li>
+        )}
+      </ol>
+    </div>
   );
 }
 
-function ChatLine({ entry }: { entry: ChatEntry }) {
+const ChatLine = memo(function ChatLine({ entry }: { entry: ChatEntry }) {
   switch (entry.kind) {
     case 'you':
       return (
@@ -261,7 +311,7 @@ function ChatLine({ entry }: { entry: ChatEntry }) {
         </li>
       );
   }
-}
+});
 
 /** What the terminal shows while Claude waits at a prompt, with the keys to answer it. */
 function BlockedPrompt({ screen, onAnswer }: { screen: string; onAnswer: (keys: ChatKey[]) => void }) {

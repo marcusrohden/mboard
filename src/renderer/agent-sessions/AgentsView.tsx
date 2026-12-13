@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { AgentChatDrawer } from '../agent-chat/AgentChatDrawer';
 import { AgentsCity } from '../agent-city/AgentsCity';
 import { AgentSessionCard } from './AgentSessionCard';
@@ -22,7 +22,16 @@ export function AgentsView() {
   const { layout, setLayout } = useAgentsLayout();
   const actions = useAgentSessionActions(snapshot?.sessions);
   const [chatKey, setChatKey] = useState<string | null>(null);
-  const closeChat = useCallback(() => setChatKey(null), []);
+  const chatOpener = useRef<HTMLElement | null>(null);
+  const openChat = useCallback((key: string) => {
+    chatOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setChatKey(key);
+  }, []);
+  const closeChat = useCallback(() => {
+    setChatKey(null);
+    if (chatOpener.current?.isConnected === true) chatOpener.current.focus();
+    chatOpener.current = null;
+  }, []);
 
   if (snapshot === null) {
     return (
@@ -57,7 +66,7 @@ export function AgentsView() {
           </p>
         )}
         {layout === 'city' ? (
-          <AgentsCity sessions={snapshot.sessions} now={snapshot.now} actions={actions} onChat={setChatKey} />
+          <AgentsCity sessions={snapshot.sessions} now={snapshot.now} actions={actions} onChat={openChat} />
         ) : (
           snapshot.sessions.length > 0 && (
             <div className={styles.grid}>
@@ -70,7 +79,7 @@ export function AgentsView() {
                   isOpening={actions.isOpening(session.key)}
                   onOpen={() => actions.open(session.key)}
                   onStop={(force) => actions.requestStop(session, force)}
-                  onChat={() => setChatKey(session.key)}
+                  onChat={() => openChat(session.key)}
                 />
               ))}
             </div>
@@ -80,6 +89,7 @@ export function AgentsView() {
       </div>
       {chatKey !== null && (
         <AgentChatDrawer
+          key={chatKey}
           chatKey={chatKey}
           session={snapshot.sessions.find((session) => session.key === chatKey)}
           onClose={closeChat}

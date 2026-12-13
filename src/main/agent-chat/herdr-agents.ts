@@ -1,5 +1,5 @@
 import type { ChatKey, HerdrAgentStatus } from '../../domain';
-import type { RunHerdr } from '../agent-sessions/herdr';
+import { HerdrCommandError, type RunHerdr } from '../agent-sessions/herdr';
 
 /** A coding agent Herdr sees in one of its panes. */
 export interface HerdrAgent {
@@ -55,12 +55,16 @@ export class HerdrAgents {
     return (await this.list()).find((agent) => agent.sessionId === sessionId) ?? null;
   }
 
-  /** The agent in `paneId` now, or `null` when the pane holds none. */
+  /**
+   * The agent in `paneId` now, or `null` when Herdr says the pane or its agent is gone. Rejects when Herdr can't be
+   * asked, so a caller can tell "gone" from "can't tell right now".
+   */
   async get(paneId: string): Promise<HerdrAgent | null> {
     try {
       return agentOf(resultOf(await this.#run(['agent', 'get', paneId]))?.['agent']);
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof HerdrCommandError && error.code?.endsWith('_not_found') === true) return null;
+      throw error;
     }
   }
 

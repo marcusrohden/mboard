@@ -40,14 +40,67 @@ function idOf(entry: Entry, index: number): string {
   return `${uuid}:${index}`;
 }
 
-/** What the person typed in a user entry, without what the harness added, or `null` for a tool result or a note. */
-function typedText(entry: Entry): string | null {
-  if (entry['isMeta'] === true) return null;
+const BASH_INPUT = /<bash-input>([\s\S]*?)<\/bash-input>/;
+const BASH_OUTPUT = /<bash-(stdout|stderr)>/;
+const COMMAND_NAME = /<command-name>([\s\S]*?)<\/command-name>/;
+const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
+const INTERRUPTED = /^\[Request interrupted\b/;
+
+/**
+ * What the person sent, as they would recognise it: a shell command as `!cmd`, a Claude Code command as
+ * `/name args`, and anything else without what the harness added, pasted text kept. `null` for a turn that is
+ * only the harness's, such as a shell command's output or the note Claude Code leaves when a turn is interrupted.
+ */
+function sentText(raw: string): string | null {
+  if (BASH_OUTPUT.test(raw) || INTERRUPTED.test(raw.trim())) return null;
+  const shell = BASH_INPUT.exec(raw)?.[1]?.trim();
+  if (shell !== undefined) return shell === '' ? null : `!${shell}`;
+  const command = COMMAND_NAME.exec(raw)?.[1]?.trim();
+  if (command !== undefined && command !== '') {
+    const args = COMMAND_ARGS.exec(raw)?.[1]?.trim() ?? '';
+    return args === '' ? command : `${command} ${args}`;
+  }
+  const text = withoutHarnessBlocks(raw);
+  return text === '' ? null : text;
+}
+
+function textOfBlocks(blocks: readonly Entry[]): string {
+  return blocks
+    .filter((block) => block['type'] === 'text' && typeof block['text'] === 'string')
+    .map((block) => block['text'] as string)
+    .join('\n\n');
+}
+
+/** A message the person sent while Claude was busy, recorded when Claude Code hands it over. */
+function queuedPrompt(entry: Entry): string | null {
+  const attachment = entry['attachment'];
+  if (entry['type'] !== 'attachment' || !isRecord(attachment)) return null;
+  if (attachment['type'] !== 'queued_command' || attachment['commandMode'] !== 'prompt') return null;
+  const prompt = attachment['prompt'];
+  if (typeof prompt === 'string') return prompt;
+  return Array.isArray(prompt) ? textOfBlocks(prompt.filter(isRecord)) : null;
+}
+
+/**
+ * What the person sent in a transcript entry, typed or queued while Claude was busy, or `null` for an entry that
+ * isn't a message of theirs, such as a tool result, a note or a compaction summary.
+ */
+export function sentMessageOf(entry: unknown): string | null {
+  if (!isRecord(entry) || entry['isSidechain'] === true) return null;
+  const queued = queuedPrompt(entry);
+  if (queued !== null) return sentText(queued);
+  if (entry['type'] !== 'user' || entry['isMeta'] === true || entry['isCompactSummary'] === true) return null;
   const blocks = blocksOf(entry);
   if (blocks.some((block) => block['type'] === 'tool_result')) return null;
-  const text = blocks
+  return sentText(textOfBlocks(blocks));
+}
+
+/** What Claude said in a transcript entry, outside side chains, or `null` when it said nothing. */
+export function replyTextOf(entry: unknown): string | null {
+  if (!isRecord(entry) || entry['type'] !== 'assistant' || entry['isSidechain'] === true) return null;
+  const text = blocksOf(entry)
     .filter((block) => block['type'] === 'text' && typeof block['text'] === 'string')
-    .map((block) => withoutHarnessBlocks(block['text'] as string))
+    .map((block) => (block['text'] as string).trim())
     .filter((part) => part !== '')
     .join('\n\n');
   return text === '' ? null : text;
@@ -59,8 +112,8 @@ function linesOf(entry: Entry): ChatEntry[] {
   if (entry['type'] === 'system' && entry['subtype'] === 'compact_boundary') {
     return [{ kind: 'compacted', id: idOf(entry, 0), at }];
   }
-  if (entry['type'] === 'user') {
-    const text = typedText(entry);
+  if (entry['type'] === 'user' || entry['type'] === 'attachment') {
+    const text = sentMessageOf(entry);
     return text === null ? [] : [{ kind: 'you', id: idOf(entry, 0), text, at }];
   }
   if (entry['type'] !== 'assistant') return [];
@@ -87,13 +140,62 @@ export function foldChat(previous: readonly ChatEntry[], entries: readonly unkno
   return [...previous, ...added].slice(-MAX_CHAT_ENTRIES);
 }
 
-/** The latest of Claude's replies in the conversation, or `null` before it has said anything. */
-export function latestReply(entries: readonly ChatEntry[]): string | null {
-  for (let index = entries.length - 1; index >= 0; index--) {
-    const entry = entries[index];
-    if (entry?.kind === 'claude') return entry.text;
+/** How far the reading of a handoff note has got: whether the ask was seen, and what Claude has replied since. */
+export interface HandoffNoteReading {
+  isAsked: boolean;
+  parts: readonly string[];
+}
+
+export const NO_HANDOFF_NOTE: HandoffNoteReading = { isAsked: false, parts: [] };
+
+const normalised = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/**
+ * Reads newly appended transcript entries, oldest first, for Claude's handoff note: everything Claude says after
+ * the person's message that is exactly `ask`. A later sight of the ask starts the note again. Pure: returns a new
+ * reading.
+ */
+export function readHandoffNote(
+  reading: HandoffNoteReading,
+  entries: readonly unknown[],
+  ask: string,
+): HandoffNoteReading {
+  const target = normalised(ask);
+  let next = reading;
+  for (const entry of entries) {
+    const sent = sentMessageOf(entry);
+    if (sent !== null && normalised(sent) === target) {
+      next = { isAsked: true, parts: [] };
+      continue;
+    }
+    const reply = next.isAsked ? replyTextOf(entry) : null;
+    if (reply !== null) next = { isAsked: true, parts: [...next.parts, reply] };
   }
-  return null;
+  return next;
+}
+
+/** The note read so far, or `null` before Claude has written any of it. */
+export function handoffNoteOf(reading: HandoffNoteReading): string | null {
+  return reading.parts.length === 0 ? null : reading.parts.join('\n\n');
+}
+
+const TAB = 0x09;
+const NEWLINE = 0x0a;
+const DELETE = 0x7f;
+
+function isControlCharacter(character: string): boolean {
+  const code = character.charCodeAt(0);
+  return (code < 0x20 && code !== TAB && code !== NEWLINE) || code === DELETE;
+}
+
+/** Whether `text` holds a control character other than a newline or a tab, which a terminal would act on. */
+export function hasControlCharacters(text: string): boolean {
+  return [...text].some(isControlCharacter);
+}
+
+/** `text` without control characters other than newlines and tabs. */
+export function withoutControlCharacters(text: string): string {
+  return [...text].filter((character) => !isControlCharacter(character)).join('');
 }
 
 /** What Herdr says a coding agent in a pane is doing. `blocked` is waiting at an approval or a question. */

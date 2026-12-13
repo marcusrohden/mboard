@@ -18,7 +18,8 @@ let herdr: string;
 
 /**
  * A stand-in for Herdr: one pane running the session, idle. `agent prompt` writes what it was given to a log and
- * appends it to the transcript as Claude Code would, so the drawer sees the message arrive.
+ * appends it to the transcript as Claude Code records a paste, which is how Herdr types, so the drawer sees the
+ * message arrive.
  */
 function fakeHerdrScript(): string {
   const agent = {
@@ -36,7 +37,7 @@ else if (args[0] === 'agent' && args[1] === 'get') console.log(JSON.stringify({ 
 else if (args[0] === 'agent' && args[1] === 'prompt') {
   const text = args[args.indexOf('--') + 1];
   fs.appendFileSync(${JSON.stringify(typedLog)}, JSON.stringify(args) + '\\n');
-  fs.appendFileSync(${JSON.stringify(transcript)}, JSON.stringify({ type: 'user', uuid: 'typed-' + Date.now(), timestamp: new Date().toISOString(), message: { role: 'user', content: text } }) + '\\n');
+  fs.appendFileSync(${JSON.stringify(transcript)}, JSON.stringify({ type: 'user', uuid: 'typed-' + Date.now(), timestamp: new Date().toISOString(), message: { role: 'user', content: '<pasted_content id="p1">' + text + '</pasted_content>' } }) + '\\n');
 } else console.log('{}');
 `;
 }
@@ -109,13 +110,17 @@ test('chats with a session in Herdr from the Agents view', async ({ userDataDir 
 
     await drawer.getByRole('textbox', { name: 'Message' }).fill('--now run the tests');
     await drawer.getByRole('textbox', { name: 'Message' }).press('Enter');
-    await expect(drawer.getByRole('list', { name: 'Conversation' }).getByText('--now run the tests')).toBeVisible();
+    await expect(drawer.getByRole('log', { name: 'Conversation' }).getByText('--now run the tests')).toBeVisible();
     await expect(drawer.getByText('Sending…')).toBeHidden();
     const typed = (await readFile(typedLog, 'utf8'))
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line) as string[]);
     expect(typed).toEqual([['agent', 'prompt', 'w9:p1', '--', '--now run the tests']]);
+
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Chat with mboard' })).toBeFocused();
   } finally {
     await app.close();
   }
