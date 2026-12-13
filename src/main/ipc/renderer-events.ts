@@ -1,5 +1,13 @@
 import type { AppState, EventName, MboardEventPayloads } from '../../shared/contract';
-import type { AgeThresholdsSetting, AgentLauncher, AppUpdates, BoardService, Platform, Profiles } from '../ports';
+import type {
+  AgeThresholdsSetting,
+  AgentLauncher,
+  AgentSessions,
+  AppUpdates,
+  BoardService,
+  Platform,
+  Profiles,
+} from '../ports';
 
 /** Sends one push event to the renderer. */
 export type RendererEventSender = <Event extends EventName>(event: Event, payload: MboardEventPayloads[Event]) => void;
@@ -13,6 +21,7 @@ export interface RendererEventSources {
   ageThresholds: Pick<AgeThresholdsSetting, 'onChange'>;
   agent: Pick<AgentLauncher, 'onSettingsChange'>;
   appUpdates: Pick<AppUpdates, 'onChange'>;
+  agentSessions: Pick<AgentSessions, 'onChange'>;
 }
 
 /** How often a fresh snapshot is pushed even when nothing changed, so `now` and `today` roll over. */
@@ -21,7 +30,7 @@ export const SNAPSHOT_REFRESH_INTERVAL_MS = 60_000;
 /**
  * Forwards every change the renderer must hear about: a snapshot after each board scan or write, the app
  * state after each setup change, the profiles after each change to them, the platform's reminder banner and
- * preferences, the age-colour thresholds, the agent settings and the app update status.
+ * preferences, the age-colour thresholds, the agent settings, the app update status and the agent sessions.
  * It also pushes a fresh snapshot every minute, carrying the main process's clock, so the board rolls over
  * at midnight.
  *
@@ -41,6 +50,7 @@ export function bridgeRendererEvents(
     sources.ageThresholds.onChange((thresholds) => send('ageThresholds', thresholds)),
     sources.agent.onSettingsChange((settings) => send('agentSettings', settings)),
     sources.appUpdates.onChange((status) => send('appUpdateStatus', status)),
+    sources.agentSessions.onChange((snapshot) => send('agentSessions', snapshot)),
   ];
   const refreshTimer = setInterval(() => send('snapshot', sources.board.snapshot()), refreshIntervalMs);
   return () => {

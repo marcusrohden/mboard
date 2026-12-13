@@ -6,6 +6,7 @@ import { TerminalAgentLauncher } from './agent/agent-launcher';
 import { loginShell } from './agent/login-shell';
 import { ProfileAgentPromptStore } from './agent/profile-agent-prompt-store';
 import { createTerminalOpener } from './agent/terminal-opener';
+import { createAgentSessions } from './agent-sessions';
 import { registerAppSchemeAsPrivileged, serveRendererBundle } from './app-protocol';
 import { createAppUpdateService } from './app-update';
 import { runCommand } from './app-update/child-processes';
@@ -69,8 +70,8 @@ function applyLaunchConfig(config: LaunchConfig): void {
 }
 
 /**
- * The composition root: builds the clock, profiles, settings, saved prompts, board, setup, platform, agent launcher
- * and app updates, wires IPC, push events, the app menu and the window, then resolves the launch state before
+ * The composition root: builds the clock, profiles, settings, saved prompts, board, setup, platform, agent launcher,
+ * agent sessions and app updates, wires IPC, push events, the app menu and the window, then resolves the launch state before
  * showing the window. The profiles are read first, so the board an earlier mboard kept becomes the first profile
  * before anything else runs (ADR 0019); when they can't be read or saved, mboard doesn't start, and nothing is
  * written.
@@ -112,6 +113,15 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     launchBoardPath: launchConfig.boardPath,
     onFirstSetup: async () => platform.setOpenAtLogin((await settings.read()).openAtLogin),
   });
+  const personShell = loginShell(process.env['SHELL'], os.userInfo().shell);
+  const agentSessions = createAgentSessions({
+    launchConfig,
+    clock,
+    home: os.homedir(),
+    shell: personShell,
+    claudeConfigDirEnv: process.env['CLAUDE_CONFIG_DIR'],
+    openExternal: (url) => shell.openExternal(url),
+  });
   const agent = new TerminalAgentLauncher({
     settings,
     prompts: agentPrompts,
@@ -120,7 +130,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       const state = await setup.getAppState();
       return state.kind === 'ready' ? state.boardPath : null;
     },
-    shell: loginShell(process.env['SHELL'], os.userInfo().shell),
+    shell: personShell,
     temporaryFolder: os.tmpdir(),
     openInTerminal: createTerminalOpener(runCommand),
     clock,
@@ -168,6 +178,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       ageThresholds,
       agent,
       agentPrompts,
+      agentSessions,
       appUpdates,
       settingsRequests,
       pickBoardFolder: () => dialogs.pickBoardFolder(),
@@ -179,12 +190,13 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     profiles.refresh().catch((error: unknown) => console.error('mboard could not read its profiles:', error));
   });
   const stopRendererEvents = bridgeRendererEvents(
-    { board, setup, profiles, platform, ageThresholds, agent, appUpdates },
+    { board, setup, profiles, platform, ageThresholds, agent, appUpdates, agentSessions },
     windows.send,
   );
   installAppMenu({ openSettings, changeBoardFolder });
   handleAppLifecycle(windows, showWindow, () => {
     stopRendererEvents();
+    agentSessions.close();
     platform.stop();
     appUpdates.stop();
     void board.close();

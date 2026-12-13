@@ -80,6 +80,8 @@ export async function launchMboard(
     args: [PROJECT_ROOT],
     env: {
       ...inheritedEnvironment(),
+      MBOARD_CLAUDE_CONFIG_DIRS: path.join(userDataDir, 'no-claude-config'),
+      MBOARD_HERDR_BIN: '/usr/bin/false',
       ...launchEnv,
       MBOARD_USER_DATA: userDataDir,
       MBOARD_DISABLE_APP_UPDATE_CHECK: '1',

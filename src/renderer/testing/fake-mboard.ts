@@ -32,6 +32,7 @@ import {
 import type {
   AgeThresholds,
   AgentPromptLibrary,
+  AgentSessionsSnapshot,
   AgentSettings,
   AppState,
   AppUpdateStage,
@@ -67,6 +68,8 @@ export interface FakeMboardOptions {
   agentPrompts?: AgentPromptLibrary;
   projectColours?: ProjectColours;
   appUpdateStatus?: AppUpdateStatus;
+  /** The agent sessions main reads while the Agents view watches. None unless set. */
+  agentSessions?: AgentSessionsSnapshot;
   /** Whether the menu asked to open Settings before the app mounted. */
   pendingSettingsRequest?: boolean;
   /** The profiles. One profile, `Board` with id `default` and the ready board's folder, unless set. */
@@ -91,6 +94,8 @@ export interface FakeMboard {
   pushPreferences(preferences: Preferences): void;
   pushAgeThresholds(thresholds: AgeThresholds): void;
   pushAppUpdateStage(stage: AppUpdateStage): void;
+  /** Does what main does after a poll that changed something: keeps the snapshot and pushes it. */
+  pushAgentSessions(snapshot: AgentSessionsSnapshot): void;
   /** The profiles as the fake's main process holds them now. */
   profiles(): ProfileList;
   /** Does what the app menu's Settings… does: leaves a request pending and pushes `openSettings`. */
@@ -163,6 +168,10 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
   let projectColours: Record<string, ProjectColour> = { ...options.projectColours };
   let appUpdateStatus = options.appUpdateStatus ?? { currentVersion: '0.1.0', stage: { kind: 'idle' } };
   let isSettingsRequested = options.pendingSettingsRequest ?? false;
+  let agentSessions: AgentSessionsSnapshot = options.agentSessions ?? {
+    sessions: [],
+    now: Date.parse(options.now ?? TEST_NOW),
+  };
   let profileLibrary = libraryOf(options.profiles ?? firstProfiles(appState));
   const profileTasks = new Map<ProfileId, Task[]>(Object.entries(options.profileTasks ?? {}));
   let profileIds = 0;
@@ -178,6 +187,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
   const ageThresholdsListeners: Listeners<AgeThresholds> = new Set();
   const agentSettingsListeners: Listeners<AgentSettings> = new Set();
   const appUpdateListeners: Listeners<AppUpdateStatus> = new Set();
+  const agentSessionsListeners: Listeners<AgentSessionsSnapshot> = new Set();
   const openSettingsListeners: Listeners<void> = new Set();
 
   const snapshot = (): BoardSnapshot => ({
@@ -518,6 +528,11 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
       emitAll(bannerListeners, banner);
     }),
 
+    watchAgentSessions: vi.fn(async () => structuredClone(agentSessions)),
+    unwatchAgentSessions: vi.fn(async () => undefined),
+    stopAgentSession: vi.fn(async () => undefined),
+    openAgentSession: vi.fn(async () => 'focusedInHerdr' as const),
+
     getAppUpdateStatus: vi.fn(async () => appUpdateStatus),
     checkForAppUpdate: vi.fn(async () => setAppUpdateStage({ kind: 'upToDate', checkedAt: now })),
     installAppUpdate: vi.fn(async () => {
@@ -541,6 +556,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     onAgeThresholds: vi.fn((listener) => subscribe(ageThresholdsListeners, listener)),
     onAgentSettings: vi.fn((listener) => subscribe(agentSettingsListeners, listener)),
     onAppUpdateStatus: vi.fn((listener) => subscribe(appUpdateListeners, listener)),
+    onAgentSessions: vi.fn((listener) => subscribe(agentSessionsListeners, listener)),
     onOpenSettings: vi.fn((listener) => subscribe(openSettingsListeners, listener)),
   };
 
@@ -577,6 +593,10 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
       emitAll(ageThresholdsListeners, ageThresholds);
     },
     pushAppUpdateStage: (stage) => void setAppUpdateStage(stage),
+    pushAgentSessions(next) {
+      agentSessions = structuredClone(next);
+      emitAll(agentSessionsListeners, structuredClone(agentSessions));
+    },
     profiles: () => summariseProfiles(profileLibrary),
     requestSettings() {
       isSettingsRequested = true;

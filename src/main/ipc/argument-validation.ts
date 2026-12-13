@@ -155,6 +155,23 @@ export function readFolderPath(value: unknown): string {
   return readString(value, 'the folder path');
 }
 
+/** The longest agent session key read: a config folder's path, a colon and a session id. */
+const AGENT_SESSION_KEY_MAX_LENGTH = 4096;
+
+/** An agent session's key: text naming a session the Agents view shows. Whether it does is the service's decision. */
+export function readAgentSessionKey(value: unknown): string {
+  if (typeof value !== 'string' || value === '' || value.length > AGENT_SESSION_KEY_MAX_LENGTH)
+    throw invalidRequest('the session must be named by its key');
+  return value;
+}
+
+/** A process id the Agents view saw: a whole number above 1, since 1 and below name launchd or process groups. */
+export function readProcessId(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 1)
+    throw invalidRequest('the process id must be a whole number above 1');
+  return value;
+}
+
 /** A yes or no setting. */
 export function readBoolean(value: unknown, what: string): boolean {
   if (typeof value !== 'boolean') throw invalidRequest(`${what} must be true or false`);

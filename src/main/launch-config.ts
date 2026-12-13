@@ -13,6 +13,8 @@ export const LaunchEnvVariable = {
   trashDir: 'MBOARD_TRASH_DIR',
   disableLoginItem: 'MBOARD_DISABLE_LOGIN_ITEM',
   disableAppUpdateCheck: 'MBOARD_DISABLE_APP_UPDATE_CHECK',
+  claudeConfigDirs: 'MBOARD_CLAUDE_CONFIG_DIRS',
+  herdrBin: 'MBOARD_HERDR_BIN',
 } as const;
 
 /**
@@ -28,6 +30,10 @@ export interface LaunchConfig {
   readonly trashDirectory: string | undefined;
   readonly loginItemDisabled: boolean;
   readonly appUpdateCheckDisabled: boolean;
+  /** The Claude config folders the Agents view reads, instead of the ones it finds in the home folder. */
+  readonly claudeConfigDirs: readonly string[] | undefined;
+  /** The Herdr command the Agents view runs, instead of the one it finds. */
+  readonly herdrBin: string | undefined;
 }
 
 type LaunchEnvironment = Readonly<Record<string, string | undefined>>;
@@ -47,7 +53,7 @@ export class LaunchConfigError extends Error {
 /**
  * Reads mboard's launch settings from the given environment.
  *
- * @throws {LaunchConfigError} when a path variable is relative or `MBOARD_FAKE_NOW` isn't a local
+ * @throws {LaunchConfigError} when a path variable holds a relative path or `MBOARD_FAKE_NOW` isn't a local
  * `YYYY-MM-DDTHH:mm:ss`.
  */
 export function readLaunchConfig(env: LaunchEnvironment): LaunchConfig {
@@ -60,6 +66,8 @@ export function readLaunchConfig(env: LaunchEnvironment): LaunchConfig {
     trashDirectory: readAbsolutePath(env, LaunchEnvVariable.trashDir),
     loginItemDisabled: readFlag(env, LaunchEnvVariable.disableLoginItem),
     appUpdateCheckDisabled: readFlag(env, LaunchEnvVariable.disableAppUpdateCheck),
+    claudeConfigDirs: readAbsolutePaths(env, LaunchEnvVariable.claudeConfigDirs),
+    herdrBin: readAbsolutePath(env, LaunchEnvVariable.herdrBin),
   };
 }
 
@@ -77,6 +85,20 @@ function readAbsolutePath(env: LaunchEnvironment, variableName: string): string 
     throw new LaunchConfigError(variableName, `must be an absolute path, but was "${value}".`);
   }
   return path.normalize(value);
+}
+
+function readAbsolutePaths(env: LaunchEnvironment, variableName: string): string[] | undefined {
+  const value = readValue(env, variableName);
+  if (value === undefined) return undefined;
+  return value
+    .split(':')
+    .filter((entry) => entry !== '')
+    .map((entry) => {
+      if (!path.isAbsolute(entry)) {
+        throw new LaunchConfigError(variableName, `must list absolute paths separated by colons, but had "${entry}".`);
+      }
+      return path.normalize(entry);
+    });
 }
 
 function readFlag(env: LaunchEnvironment, variableName: string): boolean {

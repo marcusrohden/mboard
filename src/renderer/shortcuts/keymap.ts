@@ -58,6 +58,7 @@ const NAMED = {
   newTask: { chord: letter('N'), scopes: ['board'] },
   focusSearch: { chord: letter('F'), scopes: ['board'] },
   toggleArchived: { chord: letter('E', { shift: true }), scopes: ['board'] },
+  toggleAgents: { chord: letter('K', { shift: true }), scopes: ['board'] },
   openAgent: { chord: letter('O', { shift: true }), scopes: ['board'] },
   projectFilter: { chord: letter('P', { shift: true }), scopes: ['board'] },
   dueFilter: { chord: letter('D', { shift: true }), scopes: ['board'] },

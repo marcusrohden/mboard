@@ -20,7 +20,14 @@ import type {
   TaskEdit,
   TaskId,
 } from '../shared/contract';
-import type { BoardSettings, ProfileId, ProfileLibrary, ProfileList } from '../domain';
+import type {
+  AgentSessionOpened,
+  AgentSessionsSnapshot,
+  BoardSettings,
+  ProfileId,
+  ProfileLibrary,
+  ProfileList,
+} from '../domain';
 import type { LaunchConfig } from './launch-config';
 
 /** The single source of "now" in the main process. Tests replace it through `MBOARD_FAKE_NOW`. */
@@ -330,4 +337,34 @@ export interface AppUpdates {
   install(): Promise<void>;
   /** Opens the known release's page in the browser, or the latest release when none is known. */
   openReleasePage(): Promise<void>;
+}
+
+/**
+ * The Claude Code sessions running on this Mac and their subagents, for the Agents view (ADR 0022). Read from the
+ * files Claude Code writes, only while the view watches. Shared by every profile.
+ */
+export interface AgentSessions {
+  /** The latest snapshot, which is empty until the first watch. */
+  snapshot(): AgentSessionsSnapshot;
+  /** Tells `listener` each new snapshot while watched. Returns a function that stops listening. */
+  onChange(listener: (snapshot: AgentSessionsSnapshot) => void): () => void;
+  /** Starts reading, or keeps reading for another watch period, and resolves with a fresh snapshot. */
+  watch(): Promise<AgentSessionsSnapshot>;
+  /** Stops reading until the next watch. */
+  unwatch(): void;
+  /**
+   * Stops the session with this key, still running as `pid`: SIGTERM, or SIGKILL when `force` is set.
+   *
+   * @throws Error with a user-presentable message when the session is gone, ended, now another process, or its
+   * process can't be confirmed or signalled.
+   */
+  stop(key: string, pid: number, force: boolean): Promise<void>;
+  /**
+   * Opens the session with this key: in the Claude app, or in Herdr for a CLI session.
+   *
+   * @throws Error with a user-presentable message when it can't be opened.
+   */
+  open(key: string): Promise<AgentSessionOpened>;
+  /** Stops reading for good, when mboard quits. */
+  close(): void;
 }

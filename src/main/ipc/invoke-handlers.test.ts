@@ -9,8 +9,14 @@ import type {
 } from '../../shared/contract';
 import { IPC } from '../../shared/contract';
 import { DEFAULT_AGENT_SETTINGS, startAgentPromptLibrary } from '../../domain';
-import type { AgentPromptDraft, AgentSettings, ProfileList, TaskComment } from '../../shared/contract';
-import type { BoardService, BoardSetupService, Profiles } from '../ports';
+import type {
+  AgentPromptDraft,
+  AgentSessionsSnapshot,
+  AgentSettings,
+  ProfileList,
+  TaskComment,
+} from '../../shared/contract';
+import type { AgentSessions, BoardService, BoardSetupService, Profiles } from '../ports';
 import { createInvokeHandlers, type InvokeHandlerDependencies } from './invoke-handlers';
 
 const SNAPSHOT: BoardSnapshot = {
@@ -32,6 +38,8 @@ const COMMENT: TaskComment = { at: '2026-11-17 09:00', text: 'Client replied' };
 const EDITED_COMMENT: TaskComment = { ...COMMENT, edited: true };
 const DRAFT: AgentPromptDraft = { name: 'Standup', text: 'Summarise yesterday.' };
 const PROFILES: ProfileList = { profiles: [{ id: 'work', name: 'Work', boardPath: '/Vault/Work' }], activeId: 'work' };
+const SESSION_KEY = '/Users/me/.claude:11111111-2222-3333-4444-555555555555';
+const SESSIONS: AgentSessionsSnapshot = { sessions: [], now: 1_797_000_000_000 };
 const NEW_TASK: NewTaskInput = {
   title: 'A',
   status: 'To do',
@@ -106,6 +114,15 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     select: vi.fn(async () => PROMPTS),
     promptText: vi.fn(async () => 'List my work.'),
   };
+  const agentSessions = {
+    snapshot: vi.fn(() => SESSIONS),
+    onChange: vi.fn(() => () => undefined),
+    watch: vi.fn(async () => SESSIONS),
+    unwatch: vi.fn(() => undefined),
+    stop: vi.fn(async () => undefined),
+    open: vi.fn(async () => 'focusedInHerdr' as const),
+    close: vi.fn(() => undefined),
+  } satisfies AgentSessions;
   const dependencies: InvokeHandlerDependencies = {
     board: board as unknown as BoardService,
     setup: setup as unknown as BoardSetupService,
@@ -114,6 +131,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     ageThresholds,
     agent,
     agentPrompts,
+    agentSessions,
     appUpdates,
     settingsRequests,
     pickBoardFolder: vi.fn(async () => '/Vault/Board'),
@@ -130,6 +148,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     ageThresholds,
     agent,
     agentPrompts,
+    agentSessions,
     appUpdates,
     settingsRequests,
   };
@@ -292,18 +311,54 @@ describe('createInvokeHandlers', () => {
       ['tasks/A.md', 2, { ...EXPECTED, historyLength: '4' }],
     ],
     ['revertTask with a wrongly typed entry text', 'revertTask', ['tasks/A.md', 2, { ...EXPECTED, text: null }]],
+    ['watchAgentSessions with an argument', 'watchAgentSessions', [SESSION_KEY]],
+    ['stopAgentSession without a pid', 'stopAgentSession', [SESSION_KEY]],
+    ['stopAgentSession with a pid as text', 'stopAgentSession', [SESSION_KEY, '4242', false]],
+    ['stopAgentSession with pid 1', 'stopAgentSession', [SESSION_KEY, 1, false]],
+    ['stopAgentSession with a negative pid', 'stopAgentSession', [SESSION_KEY, -1, true]],
+    ['stopAgentSession with force as text', 'stopAgentSession', [SESSION_KEY, 4242, 'yes']],
+    ['stopAgentSession with an empty key', 'stopAgentSession', ['', 4242, false]],
+    ['openAgentSession with an object key', 'openAgentSession', [{ key: SESSION_KEY }]],
+    ['openAgentSession with far too long a key', 'openAgentSession', ['x'.repeat(5000)]],
   ] as const)('rejects %s before it reaches a service', async (_description, method, args) => {
-    const { dependencies, board, profiles, platform, ageThresholds, agent, agentPrompts, appUpdates } =
+    const { dependencies, board, profiles, platform, ageThresholds, agent, agentPrompts, agentSessions, appUpdates } =
       fakeDependencies();
     const handlers = createInvokeHandlers(dependencies);
 
     await expect((handlers[method] as (...values: unknown[]) => Promise<unknown>)(...args)).rejects.toThrow(
       /^That request wasn't valid: /,
     );
-    const services = [board, profiles, platform, ageThresholds, agent, agentPrompts, appUpdates];
+    const services = [board, profiles, platform, ageThresholds, agent, agentPrompts, agentSessions, appUpdates];
     for (const spy of services.flatMap((service) => Object.values(service))) {
       if (spy !== board.snapshot) expect(spy).not.toHaveBeenCalled();
     }
+  });
+
+  it('watches, stops and opens agent sessions by key', async () => {
+    const { dependencies, agentSessions } = fakeDependencies();
+    const handlers = createInvokeHandlers(dependencies);
+
+    await expect(handlers.watchAgentSessions()).resolves.toBe(SESSIONS);
+    await handlers.unwatchAgentSessions();
+    await handlers.stopAgentSession(SESSION_KEY, 4242, false);
+    await handlers.stopAgentSession(SESSION_KEY, 4242, true);
+    await expect(handlers.openAgentSession(SESSION_KEY)).resolves.toBe('focusedInHerdr');
+
+    expect(agentSessions.unwatch).toHaveBeenCalledOnce();
+    expect(agentSessions.stop.mock.calls).toEqual([
+      [SESSION_KEY, 4242, false],
+      [SESSION_KEY, 4242, true],
+    ]);
+    expect(agentSessions.open).toHaveBeenCalledWith(SESSION_KEY);
+  });
+
+  it("passes a refused stop's message through to the renderer", async () => {
+    const { dependencies, agentSessions } = fakeDependencies();
+    agentSessions.stop.mockRejectedValueOnce(new Error('That session has already ended.'));
+
+    await expect(createInvokeHandlers(dependencies).stopAgentSession(SESSION_KEY, 4242, false)).rejects.toThrow(
+      'That session has already ended.',
+    );
   });
 
   it('reads and saves the agent settings, and opens the agent with a saved prompt', async () => {

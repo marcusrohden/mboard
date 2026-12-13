@@ -1,0 +1,233 @@
+.view {
+  flex: 1;
+  padding: var(--space-3) var(--space-4);
+  overflow-y: auto;
+}
+
+.loading,
+.empty {
+  margin: var(--space-5) auto;
+  max-width: 480px;
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-medium);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.card[data-state='working'] {
+  border-color: var(--age-orange-edge);
+}
+
+.card[data-state='ended'] {
+  opacity: 0.6;
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--age-grey-edge);
+}
+
+.dot[data-state='working'],
+.dot[data-state='running'] {
+  background: var(--age-orange-edge);
+  animation: pulse 1.6s ease-out infinite;
+}
+
+.dot[data-state='idle'] {
+  background: var(--color-accent);
+}
+
+.dot[data-state='done'] {
+  background: var(--age-green-edge);
+}
+
+.dot[data-state='quiet'] {
+  background: var(--age-amber-edge);
+}
+
+@keyframes pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--age-orange-edge);
+  }
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot {
+    animation: none !important;
+  }
+}
+
+.title,
+.titleButton {
+  overflow: hidden;
+  font-size: var(--font-size-large);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.titleButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.titleButton:hover:not(:disabled),
+.titleButton:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.stateLabel {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.badge {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-small);
+}
+
+.path {
+  overflow: hidden;
+  max-width: 100%;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-radius: var(--radius-small);
+  background: var(--color-column);
+}
+
+.activityRow,
+.subagentNow {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.tool {
+  flex: none;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+.card[data-state='working'] .tool {
+  color: var(--age-orange-fg);
+}
+
+.summary,
+.prompt,
+.subagentDescription {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: var(--font-size-small);
+}
+
+.prompt {
+  color: var(--color-text-muted);
+}
+
+.prompt::before {
+  content: '› ';
+}
+
+.ago {
+  flex: none;
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+.subagents {
+  border-top: 1px solid var(--color-border);
+}
+
+.subagentsHead {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--space-2) 0 var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  text-transform: uppercase;
+}
+
+.subagentList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.subagent {
+  display: grid;
+  grid-template-columns: 8px auto 1fr auto;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  padding: var(--space-1) 0;
+}
+
+.subagentType {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+.subagentNow {
+  grid-column: 2 / 5;
+}

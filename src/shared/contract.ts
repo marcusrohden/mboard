@@ -3,6 +3,8 @@ import type {
   AgentPromptDraft,
   AgentPromptId,
   AgentPromptLibrary,
+  AgentSessionOpened,
+  AgentSessionsSnapshot,
   AgentSettings,
   LocalDate,
   LocalDateTime,
@@ -27,8 +29,16 @@ export type {
   AgentPromptId,
   AgentPromptLibrary,
   AgentPromptVersion,
+  AgentSession,
+  AgentSessionActivity,
+  AgentSessionOpened,
+  AgentSessionRecord,
+  AgentSessionState,
+  AgentSessionsSnapshot,
   AgentSettings,
   AgentTerminal,
+  Subagent,
+  SubagentState,
   HistoryEntry,
   HistoryLedger,
   LedgerChange,
@@ -220,6 +230,21 @@ export interface MboardInvokeApi {
   /** Makes a prompt the one the Open agent dialog starts on. */
   selectAgentPrompt(id: AgentPromptId): Promise<AgentPromptLibrary>;
 
+  /**
+   * Starts reading the agent sessions on this Mac, or keeps reading for another 30 seconds, and resolves with a
+   * fresh snapshot. The Agents view renews it while it shows; new snapshots arrive as pushes (ADR 0022).
+   */
+  watchAgentSessions(): Promise<AgentSessionsSnapshot>;
+  /** Stops reading the agent sessions, when the Agents view closes or hides. */
+  unwatchAgentSessions(): Promise<void>;
+  /**
+   * Stops the agent session with this key, which the view saw running as `pid`: SIGTERM, or SIGKILL with `force`.
+   * Main signals the pid it read itself, only after checking the process is still that session's.
+   */
+  stopAgentSession(key: string, pid: number, force: boolean): Promise<void>;
+  /** Opens the agent session with this key: in the Claude app, or in Herdr for a terminal session. */
+  openAgentSession(key: string): Promise<AgentSessionOpened>;
+
   getAppUpdateStatus(): Promise<AppUpdateStatus>;
   checkForAppUpdate(): Promise<AppUpdateStatus>;
   /** Downloads and installs the available new version, then restarts mboard. Progress arrives as status pushes. */
@@ -246,6 +271,7 @@ export interface MboardEventApi {
   onAgeThresholds(listener: (thresholds: AgeThresholds) => void): () => void;
   onAgentSettings(listener: (settings: AgentSettings) => void): () => void;
   onAppUpdateStatus(listener: (status: AppUpdateStatus) => void): () => void;
+  onAgentSessions(listener: (snapshot: AgentSessionsSnapshot) => void): () => void;
   /** Signals that the menu asked to open Settings; claim the request with `takeOpenSettingsRequest`. */
   onOpenSettings(listener: () => void): () => void;
 }
@@ -266,6 +292,7 @@ export interface MboardEventPayloads {
   ageThresholds: AgeThresholds;
   agentSettings: AgentSettings;
   appUpdateStatus: AppUpdateStatus;
+  agentSessions: AgentSessionsSnapshot;
   openSettings: void;
 }
 
@@ -282,6 +309,7 @@ export const EVENT_SUBSCRIBERS = {
   ageThresholds: 'onAgeThresholds',
   agentSettings: 'onAgentSettings',
   appUpdateStatus: 'onAppUpdateStatus',
+  agentSessions: 'onAgentSessions',
   openSettings: 'onOpenSettings',
 } as const satisfies Record<EventName, keyof MboardEventApi>;
 
@@ -330,6 +358,10 @@ export const IPC = {
     saveAgentPrompt: 'agent:saveAgentPrompt',
     deleteAgentPrompt: 'agent:deleteAgentPrompt',
     selectAgentPrompt: 'agent:selectAgentPrompt',
+    watchAgentSessions: 'sessions:watchAgentSessions',
+    unwatchAgentSessions: 'sessions:unwatchAgentSessions',
+    stopAgentSession: 'sessions:stopAgentSession',
+    openAgentSession: 'sessions:openAgentSession',
     getAppUpdateStatus: 'app:getAppUpdateStatus',
     checkForAppUpdate: 'app:checkForAppUpdate',
     installAppUpdate: 'app:installAppUpdate',
@@ -347,6 +379,7 @@ export const IPC = {
     ageThresholds: 'settings:ageThresholds',
     agentSettings: 'settings:agentSettings',
     appUpdateStatus: 'app:appUpdateStatus',
+    agentSessions: 'sessions:snapshot',
     openSettings: 'app:openSettings',
   },
 } as const satisfies {

@@ -1,5 +1,6 @@
 export * from './agent';
 export * from './agentPrompts';
+export * from './agentSessions';
 export * from './changes';
 export * from './comments';
 export * from './due';

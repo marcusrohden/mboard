@@ -9,6 +9,7 @@ import {
   type FilterCriteria,
 } from '../../domain';
 import { AgentPromptsDialog } from '../agent/AgentPromptsDialog';
+import { AgentsView } from '../agent-sessions/AgentsView';
 import { ArchivedView } from '../archived/ArchivedView';
 import { Board } from '../board/Board';
 import { useAddCommentPrompt } from '../comments/use-add-comment-prompt';
@@ -41,6 +42,9 @@ import type { ProjectRename } from '../../shared/contract';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import styles from './BoardScreen.module.css';
 
+/** What fills the screen under the header: the board, the archived tasks or the agent sessions. */
+type ScreenView = 'board' | 'archived' | 'agents';
+
 /** Why profiles can't be switched while a task is open: its unsaved edits belong to this board. */
 const PROFILE_SWITCH_BLOCKED_BY_TASK = 'Close the task to switch profile.';
 /** Why profiles can't be switched while the Open agent dialog is open: its unsaved prompt belongs to this profile. */
@@ -55,7 +59,7 @@ function renamedMessage(from: string, rename: ProjectRename): string {
 }
 
 /**
- * The board screen: header, notices, the board or the archived view, the task detail drawer and the New task,
+ * The board screen: header, notices, the board, the archived view or the Agents view, the task detail drawer and the New task,
  * comment, Edit project, Delete task, Archive all and Open agent dialogs, all sharing the board's project colours.
  * Search and filters live here, in memory, and reset on launch and on a switch of profile; renaming a project
  * carries it over in the filter. The board layout is remembered across both. Profiles can be switched only while
@@ -64,7 +68,8 @@ function renamedMessage(from: string, rename: ProjectRename): string {
 export function BoardScreen({ boardName }: { boardName: string }) {
   const { snapshot, banner, preferences, dismissBanner } = useBoardData();
   const [criteria, dispatch] = useReducer(filterReducer, EMPTY_FILTER);
-  const [isArchivedView, setIsArchivedView] = useState(false);
+  const [view, setView] = useState<ScreenView>('board');
+  const isArchivedView = view === 'archived';
   const [isNewTaskOpen, setIsNewTaskOpen] = useState(false);
   const [isConfirmingArchiveAll, setIsConfirmingArchiveAll] = useState(false);
   const [editingProject, setEditingProject] = useState<string | null>(null);
@@ -147,12 +152,14 @@ export function BoardScreen({ boardName }: { boardName: string }) {
           criteria={criteria}
           projects={projectOptions}
           isArchivedView={isArchivedView}
+          isAgentsView={view === 'agents'}
           isFilterActive={isFilterActive(activeCriteria)}
           boardLayout={boardLayout.layout}
           agentColumns={agentColumns}
           searchRef={searchRef}
           dispatch={dispatch}
-          onToggleArchived={() => setIsArchivedView((current) => !current)}
+          onToggleArchived={() => setView((current) => (current === 'archived' ? 'board' : 'archived'))}
+          onToggleAgents={() => setView((current) => (current === 'agents' ? 'board' : 'agents'))}
           onOpenAgent={() => setIsAgentDialogOpen(true)}
           onNewTask={() => setIsNewTaskOpen(true)}
           onToggleBoardLayout={boardLayout.toggleLayout}
@@ -177,7 +184,9 @@ export function BoardScreen({ boardName }: { boardName: string }) {
             />
           )}
           <main className={styles.main}>
-            {isArchivedView ? (
+            {view === 'agents' ? (
+              <AgentsView />
+            ) : isArchivedView ? (
               <ArchivedView tasks={shownArchived} hasArchivedTasks={archivedTasks.length > 0} onOpen={openTask} />
             ) : (
               <Board

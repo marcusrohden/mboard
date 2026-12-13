@@ -1,0 +1,205 @@
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { emptyAgentSessionActivity } from '../../domain';
+import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
+import { useDomEnvironment } from '../testing/dom-environment';
+import { renderBoard } from '../testing/render-board';
+import { FORCE_STOP_AFTER_MS } from './AgentsView';
+
+useDomEnvironment();
+
+const NOW = Date.parse('2026-12-12T09:00:00.000Z');
+
+function session(overrides: Partial<AgentSession> & { name: string; pid: number; entrypoint?: string }): AgentSession {
+  const { name, pid, entrypoint = 'cli', ...rest } = overrides;
+  return {
+    key: `/Users/me/.claude:${name}`,
+    state: 'working',
+    endedAt: null,
+    activity: {
+      ...emptyAgentSessionActivity(),
+      lastTool: 'Bash',
+      lastToolSummary: 'Run tests',
+      lastPrompt: 'fix the build',
+      model: 'claude-opus-5-5',
+      lastEventAt: NOW - 12_000,
+      toolCalls: 3,
+    },
+    subagents: [],
+    record: {
+      configDir: '/Users/me/.claude',
+      pid,
+      sessionId: '11111111-2222-3333-4444-555555555555',
+      name,
+      cwd: '/Users/me/Projects/api',
+      status: 'busy',
+      entrypoint,
+      procStart: 'Sat Dec 12 08:00:00 2026',
+      startedAt: NOW - 65 * 60_000,
+      statusUpdatedAt: NOW,
+      hostSessionId: entrypoint === 'claude-desktop' ? 'local_c0a9deb8-c369-4578-bcd0-b917e58a477a' : null,
+      spare: false,
+      alive: true,
+    },
+    ...rest,
+  };
+}
+
+const SESSIONS: AgentSessionsSnapshot = {
+  now: NOW,
+  sessions: [
+    session({
+      name: 'Deploy the API',
+      pid: 4242,
+      subagents: [
+        {
+          id: 'abc',
+          agentType: 'Explore',
+          description: 'Find callers',
+          model: null,
+          background: false,
+          state: 'running',
+          updatedAt: NOW - 3000,
+          activity: { ...emptyAgentSessionActivity(), lastTool: 'Grep', lastToolSummary: 'foo' },
+        },
+      ],
+    }),
+    session({ name: 'Plan the release', pid: 5151, entrypoint: 'claude-desktop', state: 'idle' }),
+    session({ name: 'Old chat', pid: 6161, state: 'ended' }),
+  ],
+};
+
+async function openAgentsView(snapshot: AgentSessionsSnapshot = SESSIONS) {
+  const rendered = await renderBoard({ agentSessions: snapshot });
+  await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
+  await screen.findByText(/Looking for agent sessions|No Claude Code sessions|Deploy the API/);
+  return rendered;
+}
+
+function card(name: string): HTMLElement {
+  return screen.getByRole('article', { name: new RegExp(`^${name},`) });
+}
+
+describe('the Agents view', () => {
+  it('replaces the board with a card for every session, its activity and its subagents, and hides search', async () => {
+    const { fake } = await openAgentsView();
+
+    expect(fake.api.watchAgentSessions).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /^Agents/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByRole('searchbox', { name: 'Search tasks' })).toBeNull();
+    const deploy = within(card('Deploy the API'));
+    expect(deploy.getByText('Working')).toBeTruthy();
+    expect(deploy.getByText('Terminal')).toBeTruthy();
+    expect(deploy.getByText('opus-5-5')).toBeTruthy();
+    expect(deploy.getByText('up 1h 5m')).toBeTruthy();
+    expect(deploy.getByText('pid 4242')).toBeTruthy();
+    expect(deploy.getByText('~/Projects/api')).toBeTruthy();
+    expect(deploy.getByText('12s ago')).toBeTruthy();
+    expect(deploy.getByText('fix the build')).toBeTruthy();
+    expect(within(deploy.getByRole('region', { name: 'Subagents' })).getByText('Find callers')).toBeTruthy();
+    expect(within(card('Old chat')).queryByRole('button', { name: /Stop/ })).toBeNull();
+  });
+
+  it('follows the sessions main pushes', async () => {
+    const { fake } = await openAgentsView();
+    act(() => fake.pushAgentSessions({ now: NOW, sessions: [session({ name: 'Brand new', pid: 7777 })] }));
+    expect(await screen.findByRole('article', { name: /^Brand new,/ })).toBeTruthy();
+    expect(screen.queryByRole('article', { name: /^Deploy the API,/ })).toBeNull();
+  });
+
+  it('says what it cannot show when nothing runs', async () => {
+    await openAgentsView({ now: NOW, sessions: [] });
+    expect(await screen.findByText(/No Claude Code sessions are running on this Mac/)).toBeTruthy();
+  });
+
+  it('is turned on and off with ⇧⌘K, and stops watching when it closes', async () => {
+    const { fake, user } = await renderBoard({ agentSessions: SESSIONS });
+    await user.keyboard('{Meta>}{Shift>}k{/Shift}{/Meta}');
+    expect(await screen.findByRole('article', { name: /^Deploy the API,/ })).toBeTruthy();
+    await user.keyboard('{Meta>}{Shift>}k{/Shift}{/Meta}');
+    await waitFor(() => expect(fake.api.unwatchAgentSessions).toHaveBeenCalled());
+    expect(screen.getByRole('searchbox', { name: 'Search tasks' })).toBeTruthy();
+  });
+
+  it('stops watching while the window is hidden, and watches again when it shows', async () => {
+    const { fake } = await openAgentsView();
+    const setVisibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    try {
+      const watchesBefore = fake.api.watchAgentSessions.mock.calls.length;
+      act(() => setVisibility('hidden'));
+      expect(fake.api.unwatchAgentSessions).toHaveBeenCalledOnce();
+      act(() => setVisibility('visible'));
+      expect(fake.api.watchAgentSessions.mock.calls.length).toBe(watchesBefore + 1);
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    }
+  });
+
+  it('opens a session from its name and says where', async () => {
+    const { fake, user } = await openAgentsView();
+    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Deploy the API' }));
+    expect(fake.api.openAgentSession).toHaveBeenCalledWith('/Users/me/.claude:Deploy the API');
+    expect(await screen.findByText('Brought forward in Herdr.')).toBeTruthy();
+  });
+
+  it("shows main's reason when a session can't be opened", async () => {
+    const { fake, user } = await openAgentsView();
+    fake.api.openAgentSession.mockRejectedValueOnce(new Error("Process 4242 isn't running in a Herdr pane."));
+    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Deploy the API' }));
+    expect(await screen.findByText("Process 4242 isn't running in a Herdr pane.")).toBeTruthy();
+  });
+
+  it('asks before stopping, then sends the pid it showed', async () => {
+    const { fake, user } = await openAgentsView();
+    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Stop Deploy the API' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Stop Deploy the API?' });
+    expect(dialog.textContent).toContain('Process 4242, in ~/Projects/api.');
+
+    await user.click(within(dialog).getByRole('button', { name: /^Stop/ }));
+    expect(fake.api.stopAgentSession).toHaveBeenCalledWith('/Users/me/.claude:Deploy the API', 4242, false);
+    expect(
+      (within(card('Deploy the API')).getByRole('button', { name: 'Stopping…' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it('warns that the Claude app may start its own sessions again', async () => {
+    const { user } = await openAgentsView();
+    await user.click(within(card('Plan the release')).getByRole('button', { name: 'Stop Plan the release' }));
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('The Claude app owns this process');
+  });
+
+  it('offers a force stop when the session is still running five seconds after SIGTERM', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { fake, user } = await openAgentsView();
+      await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Stop Deploy the API' }));
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /^Stop/ }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(FORCE_STOP_AFTER_MS);
+      });
+
+      await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Force stop Deploy the API' }));
+      const dialog = await screen.findByRole('alertdialog', { name: 'Force stop Deploy the API?' });
+      expect(dialog.textContent).toContain("Claude Code can't save or clean up");
+      await user.click(within(dialog).getByRole('button', { name: /^Force stop/ }));
+      expect(fake.api.stopAgentSession).toHaveBeenLastCalledWith('/Users/me/.claude:Deploy the API', 4242, true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows main's reason when a stop is refused, and offers Stop again", async () => {
+    const { fake, user } = await openAgentsView();
+    fake.api.stopAgentSession.mockRejectedValueOnce(new Error('That session has already ended.'));
+    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Stop Deploy the API' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /^Stop/ }));
+    expect(await screen.findByText('That session has already ended.')).toBeTruthy();
+    expect(
+      (within(card('Deploy the API')).getByRole('button', { name: 'Stop Deploy the API' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+});

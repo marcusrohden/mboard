@@ -1,0 +1,137 @@
+import type { AgentSession, AgentSessionActivity, Subagent } from '../../shared/contract';
+import { Button } from '../ui/Button';
+import {
+  SESSION_STATE_LABELS,
+  SUBAGENT_STATE_LABELS,
+  entrypointLabel,
+  formatAgo,
+  formatUptime,
+  openDescription,
+  sessionName,
+  shortModel,
+  shortenPath,
+} from './agent-session-text';
+import styles from './AgentsView.module.css';
+
+/** Where stopping a session has got to: not asked, SIGTERM sent, or SIGTERM ignored long enough to offer SIGKILL. */
+export type StopProgress = 'none' | 'stopping' | 'forceable';
+
+interface AgentSessionCardProps {
+  session: AgentSession;
+  now: number;
+  stopProgress: StopProgress;
+  isOpening: boolean;
+  onOpen: () => void;
+  onStop: (force: boolean) => void;
+}
+
+/**
+ * One agent session: its name, which opens it where it lives, its state and a Stop button while it runs, where it
+ * was started, its model, uptime, tool calls, pid and folder, its latest tool call and prompt, and its subagents.
+ */
+export function AgentSessionCard({ session, now, stopProgress, isOpening, onOpen, onStop }: AgentSessionCardProps) {
+  const { record, activity, state } = session;
+  const name = sessionName(session);
+  const openTitle = openDescription(session);
+  const model = shortModel(activity.model);
+
+  return (
+    <article className={styles.card} data-state={state} aria-label={`${name}, ${SESSION_STATE_LABELS[state]}`}>
+      <div className={styles.cardHead}>
+        <span className={styles.dot} data-state={state} aria-hidden="true" />
+        {openTitle === null ? (
+          <span className={styles.title}>{name}</span>
+        ) : (
+          <button type="button" className={styles.titleButton} title={openTitle} disabled={isOpening} onClick={onOpen}>
+            {name}
+          </button>
+        )}
+        <span className={styles.stateLabel}>{SESSION_STATE_LABELS[state]}</span>
+        {state !== 'ended' && <StopControl progress={stopProgress} name={name} onStop={onStop} />}
+      </div>
+      <div className={styles.meta}>
+        <span className={styles.badge}>{entrypointLabel(record.entrypoint)}</span>
+        {model !== null && <span>{model}</span>}
+        <span>{formatUptime(record.startedAt, now)}</span>
+        <span>{`${activity.toolCalls} tool ${activity.toolCalls === 1 ? 'call' : 'calls'}`}</span>
+        <span>{`pid ${record.pid}`}</span>
+        <span className={styles.path} title={record.cwd ?? ''}>
+          {shortenPath(record.cwd)}
+        </span>
+      </div>
+      <ActivityLine activity={activity} now={now} />
+      {session.subagents.length > 0 && <SubagentList subagents={session.subagents} now={now} />}
+    </article>
+  );
+}
+
+function StopControl({
+  progress,
+  name,
+  onStop,
+}: {
+  progress: StopProgress;
+  name: string;
+  onStop: (force: boolean) => void;
+}) {
+  if (progress === 'stopping') {
+    return (
+      <Button variant="quiet" disabled>
+        Stopping…
+      </Button>
+    );
+  }
+  const force = progress === 'forceable';
+  return (
+    <Button
+      variant={force ? 'danger' : 'default'}
+      aria-label={`${force ? 'Force stop' : 'Stop'} ${name}`}
+      onClick={() => onStop(force)}
+    >
+      {force ? 'Force stop' : 'Stop'}
+    </Button>
+  );
+}
+
+function ActivityLine({ activity, now }: { activity: AgentSessionActivity; now: number }) {
+  return (
+    <div className={styles.activity}>
+      <div className={styles.activityRow}>
+        <span className={styles.tool}>{activity.lastTool ?? '—'}</span>
+        <span className={styles.summary}>
+          {activity.lastToolSummary ?? (activity.lastTool === null ? 'No tool calls seen yet' : '')}
+        </span>
+        <span className={styles.ago}>{formatAgo(activity.lastEventAt, now)}</span>
+      </div>
+      {activity.lastPrompt !== null && <div className={styles.prompt}>{activity.lastPrompt}</div>}
+    </div>
+  );
+}
+
+function SubagentList({ subagents, now }: { subagents: readonly Subagent[]; now: number }) {
+  const running = subagents.filter((subagent) => subagent.state === 'running').length;
+  return (
+    <section className={styles.subagents} aria-label="Subagents">
+      <div className={styles.subagentsHead}>
+        <span>{`Subagents · ${subagents.length}`}</span>
+        {running > 0 && <span>{`${running} running`}</span>}
+      </div>
+      <ul className={styles.subagentList}>
+        {subagents.map((subagent) => (
+          <li key={subagent.id} className={styles.subagent} data-state={subagent.state}>
+            <span className={styles.dot} data-state={subagent.state} aria-hidden="true" />
+            <span className={styles.subagentType}>{subagent.agentType ?? 'agent'}</span>
+            <span className={styles.subagentDescription}>{subagent.description ?? ''}</span>
+            <span className={styles.ago}>
+              {`${SUBAGENT_STATE_LABELS[subagent.state]} · ${formatAgo(subagent.updatedAt, now)}`}
+            </span>
+            <span className={styles.subagentNow}>
+              <span className={styles.tool}>{subagent.activity.lastTool ?? '—'}</span>
+              <span className={styles.summary}>{subagent.activity.lastToolSummary ?? ''}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
