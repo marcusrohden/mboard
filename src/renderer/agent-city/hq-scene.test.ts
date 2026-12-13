@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CITY_STAGES } from '../../domain';
-import { HQ_HEIGHT, HQ_WIDTH, HqScene, hqObstacles, type HqRect } from './hq-scene';
-import type { Point, Waypoint } from './street-scene';
+import { HQ_HEIGHT, HQ_WIDTH, HqScene, hqObstacles, hqPill, type HqRect } from './hq-scene';
+import { CITY_HEIGHT, CITY_WIDTH } from './street-scene';
+import type { Point, Waypoint } from './city-scene';
 import { CYBERPUNK_THEME, PASTEL_NIGHT_THEME } from './themes';
 
 const SLOTS_PER_STATION = 12;
@@ -55,13 +56,21 @@ describe('HqScene', () => {
   });
 
   it('walks sessions between any two places, and in and out by the doors, without crossing furniture', () => {
-    const places = CITY_STAGES.flatMap((stage) => [0, 5, 11].map((index) => scene.slot(stage, index, 'session')));
+    const allPlaces = CITY_STAGES.flatMap((stage) =>
+      Array.from({ length: SLOTS_PER_STATION }, (_, index) => scene.slot(stage, index, 'session')),
+    );
+    const someOfEach = CITY_STAGES.flatMap((stage) => [0, 5, 11].map((index) => scene.slot(stage, index, 'session')));
+    const midWalk = [
+      { x: 380, y: 176 },
+      { x: 347, y: 150 },
+      { x: 200, y: 128 },
+    ];
     const entry = scene.entry('session');
-    for (const to of places) {
+    for (const to of allPlaces) {
       for (const pixel of pixelsAlong(entry, scene.route(entry, to, 'session'))) {
         expect(isOnFurniture(pixel), `in to ${JSON.stringify(to)} at ${JSON.stringify(pixel)}`).toBe(false);
       }
-      for (const from of places) {
+      for (const from of [...someOfEach, ...midWalk]) {
         for (const pixel of pixelsAlong(from, scene.route(from, to, 'session'))) {
           expect(isOnFurniture(pixel), `${JSON.stringify(from)} → ${JSON.stringify(to)}`).toBe(false);
         }
@@ -79,6 +88,41 @@ describe('HqScene', () => {
     expect(entry.x).toBeLessThan(-200);
     expect(exit.at(-1)?.x).toBeGreaterThan(680);
     expect(exit.at(-1)?.y).toBe(entry.y);
+  });
+
+  it('keeps every session’s gauge and name tag off the other stations’ pills', () => {
+    const spriteHeight = 18;
+    const tagHalfWidth = 40;
+    const pills = CITY_STAGES.map((stage) => ({ stage, box: hqPill(stage) }));
+    for (const stage of CITY_STAGES) {
+      for (let index = 0; index < SLOTS_PER_STATION; index++) {
+        const place = scene.slot(stage, index, 'session');
+        const labels: HqRect = {
+          left: place.x - tagHalfWidth,
+          right: place.x + tagHalfWidth,
+          top: place.y - spriteHeight - scene.labelSpace,
+          bottom: place.y - spriteHeight,
+        };
+        for (const { stage: other, box } of pills) {
+          if (other === stage) continue;
+          const overlaps =
+            labels.left < box.right && box.left < labels.right && labels.top < box.bottom && box.top < labels.bottom;
+          expect(overlaps, `${stage} #${index} over the ${other} pill`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it('never moves a rack when the room is resized', () => {
+    const narrow = sceneIn({ left: 0, right: HQ_WIDTH, top: 0, bottom: HQ_HEIGHT });
+    const wide = sceneIn({ left: -160, right: HQ_WIDTH + 160, top: 0, bottom: HQ_HEIGHT });
+    const inside = (x: number): boolean => x >= 10 && x + 18 <= HQ_WIDTH - 10;
+    expect(wide.rackPositions.filter(inside)).toEqual(narrow.rackPositions.filter(inside));
+    expect(wide.rackPositions.length).toBeGreaterThan(narrow.rackPositions.length);
+  });
+
+  it('is the street’s size, so switching scenes keeps the scale', () => {
+    expect({ width: HQ_WIDTH, height: HQ_HEIGHT }).toEqual({ width: CITY_WIDTH, height: CITY_HEIGHT });
   });
 
   it('flies drones straight to their station and up and away', () => {

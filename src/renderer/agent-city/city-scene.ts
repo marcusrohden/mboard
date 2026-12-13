@@ -1,5 +1,27 @@
-import type { StreetLayout } from './city-walkers';
+import type { CityStage } from '../../domain';
 import type { CityTheme } from './city-theme';
+
+/** A point in a scene's own pixels. */
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** A point on a walker's way, ridden faster when `express`. */
+export interface Waypoint extends Point {
+  express?: boolean;
+}
+
+/** A session walks; a subagent is a drone and flies. */
+export type WalkerKind = 'session' | 'subagent';
+
+/** Where walkers stand and how they get there. */
+export interface SceneLayout {
+  slot(stage: CityStage, index: number, kind: WalkerKind): Point;
+  entry(kind: WalkerKind): Point;
+  route(from: Point, to: Point, kind: WalkerKind): Waypoint[];
+  exit(from: Point, kind: WalkerKind): Waypoint[];
+}
 
 /** The scenes the agents city can show: the neon street, or the top-down HQ room (ADR 0028). */
 export type CitySceneKind = 'street' | 'hq';
@@ -24,10 +46,15 @@ export type SceneAnchor = 'bottom' | 'centre';
  * What never moves is painted once by `paintStatic`; `paintBehind` and `paintInFront` add the few moving pixels
  * each frame, around the agents. Everything that moves follows `seconds`, which stops under reduced motion.
  */
-export interface CityScene extends StreetLayout {
+export interface CityScene extends SceneLayout {
   readonly width: number;
   readonly height: number;
   readonly anchor: SceneAnchor;
+  /**
+   * How many pixels over an agent's head its context gauge and name tag may stack into before they would cover
+   * something of the scene's, or `Infinity` where there is open sky.
+   */
+  readonly labelSpace: number;
   /** Reaches out to `bounds` for the next paint. */
   resize(bounds: SceneBounds): void;
   /** Turns weather and other ambient motion on or off, as reduced motion asks. */
@@ -37,5 +64,5 @@ export interface CityScene extends StreetLayout {
   paintInFront(context: CanvasRenderingContext2D, seconds: number, step: number): void;
 }
 
-/** Makes a scene of `kind` in `theme`. */
+/** Makes a scene in `theme`. */
 export type CitySceneFactory = (theme: CityTheme) => CityScene;

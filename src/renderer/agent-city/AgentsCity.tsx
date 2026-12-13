@@ -6,7 +6,7 @@ import type { AgentSessionActions } from '../agent-sessions/use-agent-session-ac
 import { useLightDismiss } from '../ui/use-light-dismiss';
 import { CityAgentList, subagentLabel } from './CityAgentList';
 import type { CitySceneKind } from './city-scene';
-import type { Point } from './street-scene';
+import type { Point } from './city-scene';
 import { ACTIVE_CITY_THEME } from './themes';
 import { useCityEngine } from './use-city-engine';
 import { useFittedCity, type CityFit } from './use-fitted-city';
@@ -45,7 +45,7 @@ function findSelected(sessions: readonly AgentSession[], key: string | null): Se
 }
 
 /**
- * Where the popover goes: above the agent when there's room in the street, else below it, sliding left to stay
+ * Where the popover goes: above the agent when there's room in the scene, else below it, sliding left to stay
  * inside the city's width.
  */
 function popoverPlacement(anchor: Point | undefined, { scale, width, height }: CityFit): CSSProperties {
@@ -59,7 +59,8 @@ function popoverPlacement(anchor: Point | undefined, { scale, width, height }: C
 }
 
 /**
- * The Agents view as a street at night (ADR 0024): each session walks to the district for what it is doing, and
+ * The Agents view as a street at night (ADR 0024) or an HQ room (ADR 0028): each session walks to where its stage is
+ * done, and
  * its subagents fly there as drones. Clicking one, or choosing it in the agent list the keyboard and screen readers
  * use, shows its card, with Open and Stop for a session. The canvas is drawn by `CityEngine` outside React, so a
  * frame never re-renders.
@@ -174,6 +175,7 @@ export function AgentsCity({ scene, sessions, now, actions, onChat }: AgentsCity
         </div>
       </div>
       <CityAgentList
+        label={scene === 'hq' ? 'Agents in the HQ' : 'Agents in the city'}
         sessions={sessions}
         popoverId={POPOVER_ID}
         openKey={selectedKey}

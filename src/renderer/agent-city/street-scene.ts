@@ -1,5 +1,5 @@
 import { CITY_STAGES, type CityStage } from '../../domain';
-import type { CityScene, SceneBounds } from './city-scene';
+import type { CityScene, Point, SceneBounds, WalkerKind, Waypoint } from './city-scene';
 import type { CityTheme } from './city-theme';
 import { CITY_STAGE_WORDS } from './city-text';
 import { mix, seededRandom, toRgb } from './colour';
@@ -17,18 +17,7 @@ export function cityStageStatus(stage: CityStage): string {
   return `(${CITY_STAGE_WORDS[stage].toUpperCase()})`;
 }
 
-export interface Point {
-  x: number;
-  y: number;
-}
-
-/** A point on a walker's way, ridden faster when `express`. */
-export interface Waypoint extends Point {
-  express?: boolean;
-}
-
-/** A session walks; a subagent is a drone and flies. */
-export type WalkerKind = 'session' | 'subagent';
+export type { Point, Waypoint, WalkerKind } from './city-scene';
 
 const DISTRICT_WIDTH = 80;
 const PAVEMENT_Y = 234;
@@ -71,6 +60,7 @@ export class StreetScene implements CityScene {
   readonly width = CITY_WIDTH;
   readonly height = CITY_HEIGHT;
   readonly anchor = 'bottom';
+  readonly labelSpace = Infinity;
   readonly #theme: CityTheme;
   readonly #flyingCars: Car[] = [
     { x: 0, y: 58, speed: 46, width: 10, height: 3, trail: true },
@@ -523,4 +513,9 @@ export class StreetScene implements CityScene {
       }
     }
   }
+}
+
+/** Makes the street scene, for `CityEngine`'s `createScene`. */
+export function createStreetScene(theme: CityTheme): StreetScene {
+  return new StreetScene(theme);
 }

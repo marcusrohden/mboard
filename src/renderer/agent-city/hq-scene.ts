@@ -1,10 +1,9 @@
 import { CITY_STAGES, type CityStage } from '../../domain';
-import type { CityScene, SceneBounds } from './city-scene';
+import type { CityScene, Point, SceneBounds, WalkerKind, Waypoint } from './city-scene';
 import type { CityTheme } from './city-theme';
 import { CITY_STAGE_WORDS } from './city-text';
 import { mix, seededRandom } from './colour';
 import { drawNeonText, drawText, textWidth } from './pixel-font';
-import type { Point, WalkerKind, Waypoint } from './street-scene';
 
 /** The HQ's own size in pixels, the same as the street's, so switching scenes keeps the scale (ADR 0028). */
 export const HQ_WIDTH = 480;
@@ -19,6 +18,15 @@ const RACK_TOP = 10;
 const RACK_HEIGHT = 28;
 const RACK_PITCH = 22;
 const PILL_HEIGHT = 9;
+const SCREEN_RISE = 6;
+const LIGHTS_PER_RACK = 5;
+
+/** One light on a server rack: where on its shelf, its colour, and when in the blink it is on. */
+interface RackLight {
+  dx: number;
+  colour: string;
+  phase: number;
+}
 
 /** The server annex: a room of its own in the HQ's bottom right, entered by a door in its top wall. */
 const ANNEX = { left: 326, right: 470, top: 140, bottom: 258, doorX: 347, walkY: 176 } as const;
@@ -29,7 +37,7 @@ const CLOCK = { x: 302, y: 24, radius: 7 } as const;
 
 /** Stretches of the top wall kept free of server racks, for the AI core and the kitchen. */
 const RACK_GAPS: readonly (readonly [number, number])[] = [
-  [200, 300],
+  [200, 312],
   [344, 440],
 ];
 
@@ -51,8 +59,8 @@ const STATIONS: Readonly<Record<CityStage, Station>> = {
   execute: { centre: 90, deskTop: 58, deskBottom: 76, deskHalfWidth: 50, standY: 90, hoverY: 62, pillY: 102 },
   research: { centre: 240, deskTop: 58, deskBottom: 76, deskHalfWidth: 50, standY: 90, hoverY: 62, pillY: 102 },
   idle: { centre: 390, deskTop: 62, deskBottom: 76, deskHalfWidth: 26, standY: 90, hoverY: 64, pillY: 102 },
-  plan: { centre: 90, deskTop: 184, deskBottom: 202, deskHalfWidth: 50, standY: 175, hoverY: 190, pillY: 208 },
-  waiting: { centre: 240, deskTop: 184, deskBottom: 202, deskHalfWidth: 50, standY: 175, hoverY: 190, pillY: 208 },
+  plan: { centre: 90, deskTop: 184, deskBottom: 202, deskHalfWidth: 50, standY: 168, hoverY: 190, pillY: 208 },
+  waiting: { centre: 240, deskTop: 184, deskBottom: 202, deskHalfWidth: 50, standY: 168, hoverY: 190, pillY: 208 },
   delegate: { centre: HOLO.x, deskTop: 210, deskBottom: 238, deskHalfWidth: 14, standY: 198, hoverY: 216, pillY: 244 },
 };
 
@@ -98,9 +106,10 @@ export interface HqRect {
 export function hqObstacles(): readonly HqRect[] {
   const desks = CITY_STAGES.map((stage): HqRect => {
     const station = STATIONS[stage];
+    const hasScreens = stage === 'execute' || stage === 'research' || stage === 'waiting';
     return {
       left: station.centre - station.deskHalfWidth,
-      top: station.deskTop,
+      top: hasScreens ? station.deskTop - SCREEN_RISE : station.deskTop,
       right: station.centre + station.deskHalfWidth,
       bottom: station.deskBottom + 2,
     };
@@ -116,6 +125,14 @@ export function hqObstacles(): readonly HqRect[] {
     { left: ANNEX.right - 4, top: ANNEX.top, right: ANNEX.right, bottom: ANNEX.bottom },
     { left: ANNEX.left, top: ANNEX.bottom - 4, right: ANNEX.right, bottom: ANNEX.bottom },
   ];
+}
+
+/** Where a station's name pill is painted, for the width its words take. */
+export function hqPill(stage: CityStage, textWidthOf: (text: string) => number = textWidth): HqRect {
+  const station = STATIONS[stage];
+  const width = textWidthOf(hqPillText(stage)) + 8;
+  const left = station.centre - (width >> 1);
+  return { left, top: station.pillY, right: left + width, bottom: station.pillY + PILL_HEIGHT };
 }
 
 /** The words on a station's pill: what an agent there is doing. */
@@ -135,12 +152,25 @@ export class HqScene implements CityScene {
   readonly width = HQ_WIDTH;
   readonly height = HQ_HEIGHT;
   readonly anchor = 'centre';
+  /** Room over a bottom-row agent's head before its labels would reach the top row's pills. */
+  readonly labelSpace = 36;
   readonly #theme: CityTheme;
   #bounds: SceneBounds = { left: 0, right: HQ_WIDTH, top: 0, bottom: HQ_HEIGHT };
-  #racks: number[] = [];
+  #racks: { x: number; lights: RackLight[] }[] = [];
+  /** The lighter colours what moves is drawn in, worked out once rather than every frame. */
+  readonly #bright: Readonly<Record<CityStage, string>>;
 
   constructor(theme: CityTheme) {
     this.#theme = theme;
+    const bright = (stage: CityStage): string => mix(theme.districts[stage].neon, '#ffffff', 0.5);
+    this.#bright = {
+      research: bright('research'),
+      execute: bright('execute'),
+      delegate: bright('delegate'),
+      plan: bright('plan'),
+      waiting: bright('waiting'),
+      idle: bright('idle'),
+    };
   }
 
   resize(bounds: SceneBounds): void {
@@ -182,7 +212,7 @@ export class HqScene implements CityScene {
   paintStatic(context: CanvasRenderingContext2D): void {
     this.#paintFloor(context);
     this.#paintWalls(context);
-    for (const x of this.#racks) this.#paintRack(context, x);
+    for (const rack of this.#racks) this.#paintRack(context, rack.x);
     this.#paintAiCore(context);
     this.#paintClock(context);
     this.#paintKitchen(context);
@@ -213,15 +243,32 @@ export class HqScene implements CityScene {
     return undefined;
   }
 
-  #rackPositions(): number[] {
+  /**
+   * The racks along the top wall between its edges, at fixed multiples so a resize never moves one, each with its
+   * lights worked out once from its position.
+   */
+  #rackPositions(): { x: number; lights: RackLight[] }[] {
     const { left, right } = this.#bounds;
+    const lit = this.#theme.building.windowsLit;
     const first = Math.ceil((left + WALL + 2) / RACK_PITCH) * RACK_PITCH;
-    const racks: number[] = [];
+    const racks: { x: number; lights: RackLight[] }[] = [];
     for (let x = first; x + 18 <= right - WALL - 2; x += RACK_PITCH) {
       const isInGap = RACK_GAPS.some(([from, to]) => x + 18 > from && x < to);
-      if (!isInGap) racks.push(x);
+      if (isInGap) continue;
+      const random = seededRandom(x * 7 + 3);
+      const lights = Array.from({ length: LIGHTS_PER_RACK }, () => ({
+        dx: 3 + Math.floor(random() * 10),
+        colour: lit[Math.floor(random() * lit.length)] ?? '#ffffff',
+        phase: Math.floor(random() * 40),
+      }));
+      racks.push({ x, lights });
     }
     return racks;
+  }
+
+  /** Where the racks stand along the top wall, left to right. */
+  get rackPositions(): readonly number[] {
+    return this.#racks.map((rack) => rack.x);
   }
 
   #paintFloor(context: CanvasRenderingContext2D): void {
@@ -282,16 +329,12 @@ export class HqScene implements CityScene {
   }
 
   #paintServerLights(context: CanvasRenderingContext2D, frame: number): void {
-    const lit = this.#theme.building.windowsLit;
-    const y = RACK_TOP;
-    for (const x of this.#racks) {
-      const random = seededRandom(x * 7 + 3);
-      for (let shelf = 0; shelf < 5; shelf++) {
-        const blink = (frame + Math.floor(random() * 40)) % 23 < 15;
-        if (!blink) continue;
-        context.fillStyle = lit[Math.floor(random() * lit.length)] ?? '#ffffff';
-        context.fillRect(x + 3 + Math.floor(random() * 10), y + 4 + shelf * 5, 1, 1);
-      }
+    for (const rack of this.#racks) {
+      rack.lights.forEach((light, shelf) => {
+        if ((frame + light.phase) % 23 >= 15) return;
+        context.fillStyle = light.colour;
+        context.fillRect(rack.x + light.dx, RACK_TOP + 4 + shelf * 5, 1, 1);
+      });
     }
   }
 
@@ -325,7 +368,7 @@ export class HqScene implements CityScene {
     context.fillRect(left + 3, top + 3, right - left - 6, 2);
     context.globalAlpha = 1;
     const bubble = Math.floor(seconds * 8) % 18;
-    context.fillStyle = mix(this.#theme.districts.research.neon, '#ffffff', 0.5);
+    context.fillStyle = this.#bright.research;
     context.fillRect(right + 16 + (bubble % 3) * 2, top + 30 - (bubble % 16), 1, 1);
   }
 
@@ -444,7 +487,7 @@ export class HqScene implements CityScene {
     context.fillRect(left, station.deskBottom, width, 2);
     context.fillStyle = mix(hq.desk, '#000000', 0.2);
     context.fillRect(left + 4, station.deskBottom - 5, 12, 3);
-    const top = station.deskTop - 6;
+    const top = station.deskTop - SCREEN_RISE;
     if (stage === 'execute') {
       this.#paintScreen(context, station.centre - 20, top, 40, 14, neon);
       context.fillStyle = mix(neon, ink, 0.5);
@@ -502,15 +545,14 @@ export class HqScene implements CityScene {
   }
 
   #paintScreens(context: CanvasRenderingContext2D, frame: number, seconds: number): void {
-    const brighten = (stage: CityStage): string => mix(this.#theme.districts[stage].neon, '#ffffff', 0.55);
     const execute = STATIONS.execute;
     if (frame % 8 < 5) {
-      context.fillStyle = brighten('execute');
+      context.fillStyle = this.#bright.execute;
       context.fillRect(execute.centre - 16 + ((frame >> 3) % 6) * 4, execute.deskTop + 4, 2, 1);
     }
     const research = STATIONS.research;
     const researchLeft = research.centre - research.deskHalfWidth;
-    context.fillStyle = brighten('research');
+    context.fillStyle = this.#bright.research;
     for (let screen = 0; screen < 3; screen++) {
       context.fillRect(researchLeft + 11 + screen * 26 + ((frame + screen * 5) % 16), research.deskTop - 2, 1, 1);
     }
@@ -589,7 +631,6 @@ export class HqScene implements CityScene {
   #paintHoloNodes(context: CanvasRenderingContext2D, seconds: number): void {
     const neon = this.#theme.districts.delegate.neon;
     const spin = seconds * 0.9;
-    context.fillStyle = mix(neon, '#ffffff', 0.4);
     const points: Point[] = [];
     for (let node = 0; node < 5; node++) {
       const angle = spin + (node * Math.PI * 2) / 5;
@@ -603,19 +644,17 @@ export class HqScene implements CityScene {
     context.fillStyle = neon;
     for (const point of points) this.#paintLine(context, HOLO.x, HOLO.y, point.x, point.y);
     context.globalAlpha = 1;
-    context.fillStyle = mix(neon, '#ffffff', 0.4);
+    context.fillStyle = this.#bright.delegate;
     for (const point of points) context.fillRect(point.x, point.y, 1, 1);
     context.fillRect(HOLO.x, HOLO.y, 1, 1);
   }
 
   /** A station's name on a pill in its stage's colour, below its agents or its desk. */
   #paintPill(context: CanvasRenderingContext2D, stage: CityStage): void {
-    const station = STATIONS[stage];
     const neon = this.#theme.districts[stage].neon;
     const text = hqPillText(stage);
-    const width = textWidth(text) + 8;
-    const x = station.centre - (width >> 1);
-    const y = station.pillY;
+    const { left: x, top: y, right } = hqPill(stage);
+    const width = right - x;
     context.fillStyle = this.#theme.ink;
     context.fillRect(x + 1, y, width - 2, PILL_HEIGHT);
     context.fillRect(x, y + 1, width, PILL_HEIGHT - 2);

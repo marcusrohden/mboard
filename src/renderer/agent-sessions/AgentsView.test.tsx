@@ -131,9 +131,14 @@ describe('the Agents view', () => {
     expect(screen.getByRole('button', { name: 'HQ' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('region', { name: 'Agents HQ' })).toBeTruthy();
     expect(
-      within(screen.getByRole('list', { name: 'Agents in the city' })).getByRole('button', { name: /^Deploy the API/ }),
+      within(screen.getByRole('list', { name: 'Agents in the HQ' })).getByRole('button', { name: /^Deploy the API/ }),
     ).toBeTruthy();
     expect(window.localStorage.getItem(AGENTS_LAYOUT_STORAGE_KEY)).toBe('hq');
+
+    await user.click(screen.getByRole('button', { name: 'City' }));
+    expect(screen.getByRole('list', { name: 'Agents in the city' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'HQ' }));
+    expect(screen.getByRole('list', { name: 'Agents in the HQ' })).toBeTruthy();
   });
 
   it('shows how much context each session has used, flagged past 30%', async () => {

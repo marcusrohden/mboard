@@ -70,7 +70,7 @@ test('shows a running session, stops it after asking, and drops its card', async
     await page.getByRole('button', { name: 'HQ' }).click();
     await expect(page.getByRole('region', { name: 'Agents HQ' })).toBeVisible();
     await page
-      .getByRole('list', { name: 'Agents in the city' })
+      .getByRole('list', { name: 'Agents in the HQ' })
       .getByRole('button', { name: `${SESSION_LABEL}, executing` })
       .press('Enter');
     await expect(page.getByRole('dialog', { name: SESSION_LABEL })).toBeVisible();

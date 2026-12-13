@@ -3,15 +3,15 @@ import type { AgentSession } from '../../domain';
 import { cityAgentsOf } from './city-agents';
 import { CityEngine } from './city-engine';
 import type { CitySceneFactory, CitySceneKind } from './city-scene';
+import { createStreetScene } from './street-scene';
 import { createHqScene } from './hq-scene';
-import { StreetScene } from './street-scene';
 import type { CityTheme } from './city-theme';
-import type { Point } from './street-scene';
+import type { Point } from './city-scene';
 
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
 const SCENES: Readonly<Record<CitySceneKind, CitySceneFactory>> = {
-  street: (theme) => new StreetScene(theme),
+  street: createStreetScene,
   hq: createHqScene,
 };
 

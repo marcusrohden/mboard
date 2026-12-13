@@ -3,10 +3,10 @@ import { CityWalkers, isWalking, type CityAgent, type Walker } from './city-walk
 import { CONTEXT_GAUGE_HEIGHT, ContextGauges } from './context-gauge';
 import { drawText, drawableText, textWidth } from './pixel-font';
 import { SpriteBook, type CanvasFactory, type Pose } from './pixel-sprites';
-import type { CityScene, CitySceneFactory } from './city-scene';
-import { StreetScene, type Point } from './street-scene';
+import type { CityScene, CitySceneFactory, Point } from './city-scene';
+import { createStreetScene } from './street-scene';
 
-/** The canvas size and where the street sits in it: centred, and on its bottom edge. */
+/** The canvas size and where the scene sits in it: centred across, and on its bottom edge or in its middle. */
 interface Placement {
   width: number;
   height: number;
@@ -54,8 +54,6 @@ function placementFor(scene: CityScene, width: number, height: number, pixelScal
   };
 }
 
-const createStreet: CitySceneFactory = (theme) => new StreetScene(theme);
-
 /** `canvas` at `width`×`height`, or `null` when there is none. */
 function resized(canvas: HTMLCanvasElement | null, width: number, height: number): HTMLCanvasElement | null {
   if (canvas === null) return null;
@@ -86,8 +84,8 @@ const defaultCanvasFactory: CanvasFactory = (width, height) => {
 };
 
 /**
- * Draws the agents city on one canvas, 480×270 pixels or bigger to fill the view (ADR 0024). The street sits
- * centred on its bottom edge, and the scenery reaches out to the edges. What never moves is painted once, and on
+ * Draws the agents city on one canvas, its scene's size or bigger to fill the view (ADR 0024, ADR 0028). The scene
+ * sits centred across it, on its bottom edge or in its middle as it asks, and reaches out to the edges. What never moves is painted once, and on
  * each `resize`, into a layer of its own; each frame copies it and draws the few moving things on top. Frames come from a
  * `setTimeout` at 12 a second, 2 with reduced motion, never from every display refresh. Nothing runs until
  * `start`, and it stops on `stop`, while the document is hidden, on `dispose`, and for good if a frame throws.
@@ -124,7 +122,7 @@ export class CityEngine {
     this.#now = options.now ?? (() => performance.now());
     this.#isDocumentHidden = options.isDocumentHidden ?? (() => document.hidden);
     this.#onSelectedMoved = options.onSelectedMoved ?? (() => undefined);
-    this.#scene = (options.createScene ?? createStreet)(options.theme);
+    this.#scene = (options.createScene ?? createStreetScene)(options.theme);
     this.#placement = { width: this.#scene.width, height: this.#scene.height, offsetX: 0, offsetY: 0, pixelScale: 1 };
     this.#walkers = new CityWalkers(this.#scene);
     this.#sprites = new SpriteBook(this.#factory, options.theme);
@@ -136,7 +134,7 @@ export class CityEngine {
   }
 
   /**
-   * Sizes the city to `width`×`height` of its own pixels, at least the street's size, and repaints the scenery.
+   * Sizes the city to `width`×`height` of its own pixels, at least the scene's size, and repaints the scenery.
    * With a `pixelScale` above 1, each frame is drawn at that size and then copied up, pixel for pixel, onto a
    * canvas that many times bigger, so CSS only ever shrinks a sharp image.
    */
@@ -391,18 +389,19 @@ export class CityEngine {
 
   /**
    * Which row over the agent its gauge takes, and how tall a row is. Next to each other, places alternate between
-   * two rows; places in the line behind, in a crowd, take rows of their own. A row holds a gauge and, where tags
-   * show, a tag.
+   * two rows; places in the line behind, in a crowd, take rows of their own, as many as the scene has room for over
+   * an agent's head before they wrap. A row holds a gauge and, where tags show, a tag.
    */
   #gaugeRow(walker: Walker): { row: number; rowHeight: number } {
     const slot = Math.max(0, walker.slot);
     const isCrowded =
       walker.kind === 'subagent' ||
       (walker.district !== null && this.#walkers.crowdOf(walker.district, 'session') > UNCROWDED_DISTRICT);
-    return {
-      row: (slot % 2) + 2 * Math.floor(slot / PLACES_PER_LINE),
-      rowHeight: CONTEXT_GAUGE_HEIGHT + 1 + (isCrowded ? 0 : TAG_HEIGHT + 1),
-    };
+    const rowHeight = CONTEXT_GAUGE_HEIGHT + 1 + (isCrowded ? 0 : TAG_HEIGHT + 1);
+    const row = (slot % 2) + 2 * Math.floor(slot / PLACES_PER_LINE);
+    const fitting = Math.floor(this.#scene.labelSpace / rowHeight);
+    const rows = Math.max(2, fitting - (fitting % 2));
+    return { row: Number.isFinite(rows) ? row % rows : row, rowHeight };
   }
 
   /**
