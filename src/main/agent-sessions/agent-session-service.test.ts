@@ -11,6 +11,7 @@ function sessionWith(overrides: Partial<AgentSession> = {}): AgentSession {
   return {
     key: KEY,
     state: 'working',
+    endedAt: null,
     activity: emptyAgentSessionActivity(),
     subagents: [],
     record: {
@@ -54,7 +55,8 @@ describe('AgentSessionService', () => {
   });
 
   it.each([
-    ['a session that ended and left the view', undefined, 4242, SessionMessage.ended],
+    ['a session no longer in view', undefined, 4242, SessionMessage.gone],
+    ['an ended session', sessionWith({ state: 'ended' }), 4242, SessionMessage.ended],
     ['a session that now runs as another process', sessionWith(), 9999, SessionMessage.restarted],
   ])('refuses to stop %s', async (_case, session, pid, message) => {
     const { service, stopper } = createService(session);
@@ -67,6 +69,6 @@ describe('AgentSessionService', () => {
     const { service, opener } = createService(session);
     await expect(service.open(KEY)).resolves.toBe('focusedInHerdr');
     expect(opener.open).toHaveBeenCalledWith(session);
-    await expect(createService(undefined).service.open(KEY)).rejects.toThrow(SessionMessage.ended);
+    await expect(createService(undefined).service.open(KEY)).rejects.toThrow(SessionMessage.gone);
   });
 });

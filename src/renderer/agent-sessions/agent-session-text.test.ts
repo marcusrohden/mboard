@@ -38,8 +38,13 @@ describe('agent session text', () => {
 
   it('says what opening a session does, or that it cannot be opened', () => {
     const record = { entrypoint: 'cli', hostSessionId: null };
-    expect(openDescription({ record } as never)).toBe('Bring forward in Herdr');
-    expect(openDescription({ record: { entrypoint: 'claude-desktop', hostSessionId: null } } as never)).toBeNull();
-    expect(openDescription({ record: { entrypoint: 'vscode', hostSessionId: null } } as never)).toBeNull();
+    expect(openDescription({ state: 'idle', record } as never)).toBe('Bring forward in Herdr');
+    expect(openDescription({ state: 'ended', record } as never)).toBe('Resume in a new Herdr tab');
+    expect(
+      openDescription({ state: 'idle', record: { entrypoint: 'claude-desktop', hostSessionId: null } } as never),
+    ).toBeNull();
+    expect(
+      openDescription({ state: 'idle', record: { entrypoint: 'vscode', hostSessionId: null } } as never),
+    ).toBeNull();
   });
 });

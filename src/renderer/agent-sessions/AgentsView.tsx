@@ -45,7 +45,9 @@ export function AgentsView() {
   const sessions = snapshot?.sessions;
   useEffect(() => {
     if (sessions === undefined) return;
-    const running = new Map(sessions.map((session) => [session.key, session.record.pid]));
+    const running = new Map(
+      sessions.filter((session) => session.state !== 'ended').map((session) => [session.key, session.record.pid]),
+    );
     setStops((current) => {
       const kept = [...current].filter(([key, stop]) => running.get(key) === stop.pid);
       return kept.length === current.size ? current : new Map(kept);

@@ -5,6 +5,7 @@ import type { AgentSessionOpener } from './agent-session-opener';
 import type { AgentSessionStopper } from './agent-session-stopper';
 
 export const SessionMessage = {
+  gone: "That session isn't in view any more.",
   ended: 'That session has already ended.',
   restarted: 'That session now runs as another process. Look at it again before stopping it.',
 };
@@ -43,6 +44,7 @@ export class AgentSessionService implements AgentSessions {
 
   async stop(key: string, pid: number, force: boolean): Promise<void> {
     const session = this.#find(key);
+    if (session.state === 'ended' || !session.record.alive) throw new Error(SessionMessage.ended);
     if (session.record.pid !== pid) throw new Error(SessionMessage.restarted);
     await this.#stopper.stop(session.record, force);
     this.#monitor.poll().catch((error: unknown) => console.error('mboard could not read the agent sessions:', error));
@@ -58,7 +60,7 @@ export class AgentSessionService implements AgentSessions {
 
   #find(key: string): AgentSession {
     const session = this.#monitor.session(key);
-    if (session === undefined) throw new Error(SessionMessage.ended);
+    if (session === undefined) throw new Error(SessionMessage.gone);
     return session;
   }
 }

@@ -15,6 +15,7 @@ const SET_ASIDE_RECHECK_MS = 30_000;
 /** When a subagent counts as quiet, and how long finished and abandoned ones stay in view. */
 export interface SubagentTimings {
   now: number;
+  parentAlive: boolean;
   /** After this long without writes, a running subagent is quiet. */
   staleMs: number;
   /** How long a finished subagent stays in view. */
@@ -121,7 +122,7 @@ export class SubagentScanner {
       description: text(meta.description),
       model: text(meta.model) ?? activity.model,
       background: meta.requestShape === 'background',
-      state: subagentState({ finished, idleMs, staleMs: timings.staleMs }),
+      state: subagentState({ finished, parentAlive: timings.parentAlive, idleMs, staleMs: timings.staleMs }),
       updatedAt,
       activity,
     };

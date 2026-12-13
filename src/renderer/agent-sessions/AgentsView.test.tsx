@@ -15,6 +15,7 @@ function session(overrides: Partial<AgentSession> & { name: string; pid: number;
   return {
     key: `/Users/me/.claude:${name}`,
     state: 'working',
+    endedAt: null,
     activity: {
       ...emptyAgentSessionActivity(),
       lastTool: 'Bash',
@@ -64,6 +65,7 @@ const SESSIONS: AgentSessionsSnapshot = {
       ],
     }),
     session({ name: 'Plan the release', pid: 5151, entrypoint: 'claude-desktop', state: 'idle' }),
+    session({ name: 'Old chat', pid: 6161, state: 'ended' }),
   ],
 };
 
@@ -95,6 +97,7 @@ describe('the Agents view', () => {
     expect(deploy.getByText('12s ago')).toBeTruthy();
     expect(deploy.getByText('fix the build')).toBeTruthy();
     expect(within(deploy.getByRole('region', { name: 'Subagents' })).getByText('Find callers')).toBeTruthy();
+    expect(within(card('Old chat')).queryByRole('button', { name: /Stop/ })).toBeNull();
   });
 
   it('follows the sessions main pushes', async () => {

@@ -24,14 +24,9 @@ beforeEach(async () => {
 afterEach(() => config.remove());
 
 function createMonitor(alive: readonly number[] = [4242]) {
-  return createMonitorOver(Object.fromEntries(alive.map((pid) => [pid, { startTime: START }])));
-}
-
-/** A monitor over processes the test can end by deleting them. */
-function createMonitorOver(processes: Record<number, { startTime: string }>) {
   return new AgentSessionMonitor({
     configDirs: async () => [config.root],
-    inspector: fakeProcesses(processes),
+    inspector: fakeProcesses(Object.fromEntries(alive.map((pid) => [pid, { startTime: START }]))),
     now: () => clock.now,
     elapsed: () => clock.elapsed,
   });
@@ -100,12 +95,13 @@ describe('AgentSessionMonitor', () => {
     expect(listener).toHaveBeenCalledWith(expect.objectContaining({ now: clock.now }));
   });
 
-  it('never shows a session whose process is gone, nor reads its transcript', async () => {
+  it('shows a dead process as ended, with its subagents stopped', async () => {
     await seedBusySession();
     const monitor = createMonitor([]);
     await monitor.poll();
-    expect(monitor.snapshot().sessions).toEqual([]);
-    expect(monitor.stats()).toEqual({ sessions: 0, followedFiles: 0 });
+    const [session] = monitor.snapshot().sessions;
+    expect(session?.state).toBe('ended');
+    expect(session?.subagents[0]?.state).toBe('stopped');
   });
 
   it('keeps one session from a stale and a live record of the same id, read once', async () => {
@@ -125,30 +121,31 @@ describe('AgentSessionMonitor', () => {
     expect(sessions[0]?.activity.toolCalls).toBe(1);
   });
 
-  it('drops a session on the first poll after its process ends, with everything kept for it, though its record stays', async () => {
+  it('lets an ended session go after a minute, with everything kept for it, and never brings it back', async () => {
     await seedBusySession();
-    const processes: Record<number, { startTime: string }> = { 4242: { startTime: START } };
-    const monitor = createMonitorOver(processes);
+    const monitor = createMonitor([]);
     await monitor.poll();
     expect(monitor.stats().followedFiles).toBeGreaterThan(0);
 
-    delete processes[4242];
+    clock.now += 61_000;
+    clock.elapsed += 61_000;
     await monitor.poll();
     expect(monitor.snapshot().sessions).toEqual([]);
     expect(monitor.stats()).toEqual({ sessions: 0, followedFiles: 0 });
 
+    clock.now += 5_000;
+    clock.elapsed += 5_000;
     await monitor.poll();
     expect(monitor.snapshot().sessions, 'its leftover record must not bring the card back').toEqual([]);
   });
 
-  it('drops a session on the first poll after its record disappears', async () => {
+  it('shows a session whose record disappears as ended', async () => {
     await seedBusySession();
     const monitor = createMonitor();
     await monitor.poll();
     await rm(path.join(config.root, 'sessions', '4242.json'));
     await monitor.poll();
-    expect(monitor.snapshot().sessions).toEqual([]);
-    expect(monitor.stats()).toEqual({ sessions: 0, followedFiles: 0 });
+    expect(monitor.snapshot().sessions[0]?.state).toBe('ended');
   });
 
   it('shows a session that has not written a transcript yet, with no activity', async () => {
@@ -168,9 +165,6 @@ describe('AgentSessionMonitor', () => {
     await config.addSubagent(SESSION_ID, 'done-old', { agentType: 'Plan', finished: true }, [toolUse('Read', {})], {
       modifiedAt: old,
     });
-    await config.addSubagent(SESSION_ID, 'done-new', { agentType: 'Plan', finished: true }, [toolUse('Read', {})], {
-      modifiedAt: Date.now() - 60_000,
-    });
     await config.addSubagent(SESSION_ID, 'stuck', { agentType: 'Plan' }, [toolUse('Read', {})], { modifiedAt: old });
     await config.addSubagent(SESSION_ID, 'gone', { agentType: 'Plan' }, [toolUse('Read', {})], {
       modifiedAt: Date.now() - 2 * 3_600_000,
@@ -180,7 +174,7 @@ describe('AgentSessionMonitor', () => {
     const states = Object.fromEntries(
       monitor.snapshot().sessions[0]?.subagents.map((subagent) => [subagent.id, subagent.state]) ?? [],
     );
-    expect(states).toEqual({ abc: 'running', 'done-new': 'done', stuck: 'quiet' });
+    expect(states).toEqual({ abc: 'running', stuck: 'quiet' });
   });
 
   describe('spare processes the Claude app started ahead of time', () => {

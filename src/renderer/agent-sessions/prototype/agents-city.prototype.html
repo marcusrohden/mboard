@@ -1,0 +1,742 @@
+<!doctype html>
+<!--
+  PROTOTYPE — throwaway, never shipped. Lives on branch prototype/agents-city only.
+  Question: what should a pixel-art "agents city" in the Agents view look like, and can it stay cheap?
+  Three structurally different variants (?variant=A|B|C), two themes (?theme=cyberpunk|solarpunk), fake agents.
+  Engine choices under test: one low-res canvas (480×270) scaled up by CSS, a static layer drawn once per
+  theme/variant, sprites pre-rendered once, 12 fps cap, paused while the tab is hidden, DOM touched 4×/s at most.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>PROTOTYPE · Agents city</title>
+<style>
+  :root { color-scheme: dark; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; }
+  body { margin: 0; background: #0b0b10; color: #e6e6ee; display: grid; grid-template-rows: auto auto 1fr; min-height: 100vh; }
+  .banner { background: repeating-linear-gradient(45deg, #ffd400 0 12px, #111 12px 24px); color: #111; font-weight: 700; padding: 4px 12px; }
+  .banner span { background: #ffd400; padding: 0 6px; }
+  .appbar { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid #222230; background: #121219; }
+  .appbar b { font-size: 15px; }
+  .seg { display: inline-flex; border: 1px solid #33334a; border-radius: 7px; overflow: hidden; }
+  .seg button { background: none; border: 0; color: #aab; padding: 4px 12px; cursor: pointer; font: inherit; }
+  .seg button[aria-pressed="true"] { background: #2b2b44; color: #fff; }
+  .layout { display: grid; grid-template-columns: 1fr 300px; gap: 12px; padding: 12px 16px 80px; min-height: 0; }
+  .stage { position: relative; align-self: start; border-radius: 10px; overflow: hidden; background: #000;
+           box-shadow: 0 0 0 1px #2a2a40, 0 10px 40px rgba(0,0,0,.6); }
+  canvas#city { display: block; width: 100%; image-rendering: pixelated; cursor: pointer; }
+  .stage.crt::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(to bottom, rgba(0,0,0,.18) 0 1px, transparent 1px 3px),
+                radial-gradient(ellipse at center, transparent 60%, rgba(0,0,0,.45) 100%); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  .cards article { border: 1px solid #2a2a40; border-radius: 8px; padding: 8px; background: #15151f; }
+  .popover { position: absolute; z-index: 2; width: 230px; padding: 10px; border-radius: 8px; font-size: 12px;
+             background: rgba(10, 6, 24, .94); border: 1px solid var(--accent, #0ff); box-shadow: 0 0 18px var(--accent, #0ff);
+             backdrop-filter: blur(4px); }
+  .popover h3 { margin: 0 0 4px; font-size: 13px; color: var(--accent, #0ff); }
+  .popover dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 6px 0; }
+  .popover dt { color: #8a8aa8; } .popover dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .popover .actions { display: flex; gap: 6px; margin-top: 6px; }
+  .popover button, .controls button, .controls select { background: #1d1d2c; color: #ddd; border: 1px solid #3a3a55; border-radius: 6px; padding: 3px 9px; font: inherit; cursor: pointer; }
+  aside { font: 11px/1.45 ui-monospace, Menlo, monospace; background: #101018; border: 1px solid #222230; border-radius: 10px; padding: 10px; overflow: auto; max-height: calc(100vh - 170px); }
+  aside h4 { margin: 8px 0 4px; font: 600 11px -apple-system, sans-serif; color: #9a9ab8; text-transform: uppercase; letter-spacing: .05em; }
+  aside table { border-collapse: collapse; width: 100%; } aside td { padding: 1px 4px 1px 0; vertical-align: top; }
+  .controls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .switcher { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 10; display: flex; align-items: center; gap: 10px;
+              background: #fff; color: #111; border-radius: 999px; padding: 6px 8px; box-shadow: 0 6px 24px rgba(0,0,0,.5); font-weight: 600; }
+  .switcher button { border: 0; background: #111; color: #fff; border-radius: 999px; width: 28px; height: 28px; cursor: pointer; font-size: 14px; }
+  .switcher .label { min-width: 230px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="banner"><span>PROTOTYPE — throwaway. Fake agents. ← → switch variant · T switch theme · click an agent</span></div>
+<div class="appbar">
+  <b>mboard</b><span style="color:#778">Agents</span>
+  <span class="seg" role="group" aria-label="Agents layout">
+    <button id="show-city" aria-pressed="true">City</button><button id="show-cards" aria-pressed="false">Cards</button>
+  </span>
+</div>
+<div class="layout">
+  <div>
+    <div class="stage crt" id="stage">
+      <canvas id="city" width="480" height="270" aria-label="Agents city"></canvas>
+      <div class="popover" id="popover" hidden></div>
+    </div>
+    <div class="cards" id="cards" hidden></div>
+    <div class="controls">
+      <button id="add">+ session</button><button id="remove">− session</button>
+      <button id="spawn">+ subagent on selected</button>
+      <select id="force"><option value="">force stage of selected…</option></select>
+      <button id="pause">pause sim</button><button id="speed">sim speed 1×</button>
+      <button id="motion">motion: full</button><button id="theme">theme</button>
+    </div>
+  </div>
+  <aside id="state"></aside>
+</div>
+<div class="switcher" role="group" aria-label="Prototype variant">
+  <button id="prev" aria-label="Previous variant">←</button><span class="label" id="variant-label"></span><button id="next" aria-label="Next variant">→</button>
+</div>
+
+<script>
+'use strict';
+const W = 480, H = 270;
+const params = new URLSearchParams(location.search);
+
+/* ───────────────────────── Theme: every colour and word the city paints comes from here ───────────────────────── */
+const THEMES = {
+  cyberpunk: {
+    label: 'Cyberpunk', crt: true, rain: 80, nightWindows: 0.38,
+    sky: ['#04010c', '#0f0326', '#2a0a4a', '#5a0f5e'], orb: '#ff2e88', orbHalo: '#6a1250',
+    far: '#160c30', mid: '#1f1142', near: '#120a28', nearEdge: '#2e1a5c',
+    windows: ['#00f0ff', '#ff2e88', '#ffe600', '#8a5cff'], windowDark: '#0e0820',
+    sidewalk: '#150d2a', road: '#07040f', roadLine: '#ff2e88', puddle: '#00f0ff', rainColor: '#5d7bff',
+    ground: '#08051a', grid: '#140a30', interiorDark: '#05020c', text: '#e8f6ff',
+    skin: '#f2c6a0', agentHues: ['#00f0ff', '#ff2e88', '#ffe600', '#b6ff00', '#ff7a00', '#c08bff', '#4dffd2'], coatBase: '#1a1033',
+    car: '#2b1d52', carLights: ['#ff2e88', '#00f0ff'], billboard: 'CLAUDE//CITY',
+    districts: {
+      research: { label: 'DATA ARCHIVE', short: 'NET', color: '#00f0ff' },
+      execute:  { label: 'EXEC FORGE',   short: 'RUN', color: '#ff2e88' },
+      delegate: { label: 'DRONE PORT',   short: 'SWRM', color: '#a066ff' },
+      plan:     { label: 'THINK TANK',   short: 'IDEA', color: '#5dff9a' },
+      waiting:  { label: 'NEEDS YOU',    short: 'WAIT', color: '#ffe600' },
+      idle:     { label: 'KAFE 24/7',    short: 'CAFE', color: '#ff8a3d' },
+    },
+  },
+  solarpunk: {
+    label: 'Solarpunk (to prove swapping)', crt: false, rain: 0, nightWindows: 0.12,
+    sky: ['#7cc8f5', '#a6dcf8', '#d2eefa', '#fff4d6'], orb: '#ffd34d', orbHalo: '#ffe9a6',
+    far: '#a9cdb3', mid: '#86b597', near: '#3d6b5a', nearEdge: '#5b8f78',
+    windows: ['#fff3b0', '#ffffff', '#c6f7d6'], windowDark: '#2c5246',
+    sidewalk: '#c9b991', road: '#5b5b52', roadLine: '#fff3b0', puddle: '#7cc8f5', rainColor: '#ffffff',
+    ground: '#8fbf7a', grid: '#82b26e', interiorDark: '#1f3a31', text: '#14281f',
+    skin: '#e8b48c', agentHues: ['#ff7a59', '#3fa7d6', '#f6c90e', '#59cd90', '#c86fc9', '#fb8b24', '#4b5d67'], coatBase: '#f2efe4',
+    car: '#e9e3cf', carLights: ['#ffffff', '#ffd34d'], billboard: 'GROW TOGETHER',
+    districts: {
+      research: { label: 'LIBRARY',     short: 'READ', color: '#3fa7d6' },
+      execute:  { label: 'WORKSHOP',    short: 'MAKE', color: '#fb8b24' },
+      delegate: { label: 'BEEHIVE',     short: 'HIVE', color: '#f6c90e' },
+      plan:     { label: 'GREENHOUSE',  short: 'GROW', color: '#59cd90' },
+      waiting:  { label: 'FRONT DESK',  short: 'ASK', color: '#c86fc9' },
+      idle:     { label: 'TEA GARDEN',  short: 'TEA', color: '#ff7a59' },
+    },
+  },
+};
+const STAGES = ['research', 'execute', 'delegate', 'plan', 'waiting', 'idle'];
+
+/* ───────────────────────── The mapping under test: what a session is doing → which district ───────────────────────── */
+const TOOL_STAGE = {
+  Read: 'research', Grep: 'research', Glob: 'research', WebSearch: 'research', WebFetch: 'research', LSP: 'research', ToolSearch: 'research',
+  Bash: 'execute', Edit: 'execute', Write: 'execute', NotebookEdit: 'execute',
+  Agent: 'delegate', Task: 'delegate', SendMessage: 'delegate',
+  TodoWrite: 'plan', EnterPlanMode: 'plan', ExitPlanMode: 'plan', Skill: 'plan',
+  AskUserQuestion: 'waiting',
+};
+function stageOf(agent) {
+  if (agent.kind === 'session') {
+    if (agent.status === 'waiting' || agent.lastTool === 'AskUserQuestion') return 'waiting';
+    if (agent.state === 'idle') return 'idle';
+    return TOOL_STAGE[agent.lastTool] ?? 'plan';
+  }
+  if (agent.state === 'quiet') return 'idle';
+  return TOOL_STAGE[agent.lastTool] ?? 'research';
+}
+
+/* ───────────────────────── Tiny helpers: colour, rng, bitmap font ───────────────────────── */
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const hex = (c) => '#' + c.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+const mix = (a, b, t) => { const x = rgb(a), y = rgb(b); return hex(x.map((v, i) => v + (y[i] - v) * t)); };
+function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+const FONT = {
+  A:'010101111101101',B:'110101110101110',C:'011100100100011',D:'110101101101110',E:'111100110100111',F:'111100110100100',
+  G:'011100101101011',H:'101101111101101',I:'111010010010111',J:'001001001101010',K:'101101110101101',L:'100100100100111',
+  M:'101111111101101',N:'110101101101101',O:'010101101101010',P:'110101110100100',Q:'010101101110011',R:'110101110101101',
+  S:'011100010001110',T:'111010010010010',U:'101101101101111',V:'101101101101010',W:'101101111111101',X:'101101010101101',
+  Y:'101101010010010',Z:'111001010100111','0':'111101101101111','1':'010110010010111','2':'110001010100111','3':'110001010001110',
+  '4':'101101111001001','5':'111100110001110','6':'011100111101111','7':'111001010010010','8':'111101111101111','9':'111101111001110',
+  '-':'000000111000000','/':'001001010100100','.':'000000000000010',':':'000010000010000','!':'010010010000010','?':'110001010000010',
+  '+':'000010111010000','>':'100010001010100','_':'000000000000111','%':'101001010100101','#':'101111101111101',
+};
+const textWidth = (s) => s.length * 4 - 1;
+function drawText(ctx, s, x, y, color) {
+  ctx.fillStyle = color;
+  for (let i = 0; i < s.length; i++) {
+    const g = FONT[s[i].toUpperCase()];
+    if (!g) continue;
+    for (let p = 0; p < 15; p++) if (g[p] === '1') ctx.fillRect(x + i * 4 + (p % 3), y + ((p / 3) | 0), 1, 1);
+  }
+}
+function neonText(ctx, s, x, y, color) {
+  ctx.globalAlpha = 0.3;
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) drawText(ctx, s, x + dx, y + dy, color);
+  ctx.globalAlpha = 1;
+  drawText(ctx, s, x, y, mix(color, '#ffffff', 0.45));
+}
+function glowRect(ctx, x, y, w, h, color) {
+  ctx.globalAlpha = 0.25; ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  ctx.globalAlpha = 1; ctx.lineWidth = 1; ctx.strokeStyle = mix(color, '#ffffff', 0.25); ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+}
+function pixelCircle(ctx, cx, cy, r, color, fill) {
+  ctx.fillStyle = color;
+  for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+    const d = x * x + y * y;
+    if (fill ? d <= r * r : d <= r * r && d > (r - 1) * (r - 1)) ctx.fillRect(cx + x, cy + y, 1, 1);
+  }
+}
+
+/* ───────────────────────── Sprites: palette-indexed pixel maps, rendered once per colour and theme ───────────────────────── */
+const BODY = ['...hhh...', '..hhhhh..', '..hvvvh..', '..hsssh..', '...sss...', '..ccccc..', '.ccdcdcc.', '.cccdccc.'];
+const PERSON = {
+  stand: [...BODY, '.s.ccc.s.', '...ccc...', '...l.l...', '...l.l...', '..bb.bb..'],
+  walk:  [...BODY, '.s.ccc.s.', '...ccc...', '..l...l..', '.l.....l.', 'bb.....bb'],
+  type1: [...BODY, 's..ccc..s', '...ccc...', '...l.l...', '...l.l...', '..bb.bb..'],
+  type2: [...BODY.slice(0, 7), '.cccdcccs', '.s.ccc...', '...ccc...', '...l.l...', '...l.l...', '..bb.bb..'],
+  read:  [...BODY.slice(0, 7), '.cccdccsg', '.s.ccc.sg', '...ccc...', '...l.l...', '...l.l...', '..bb.bb..'],
+  sip1:  [...BODY.slice(0, 4), '...sssw..', '..cccccs.', ...BODY.slice(6), '.s.ccc...', '...ccc...', '...l.l...', '...l.l...', '..bb.bb..'],
+  sip2:  [...BODY, '.s.ccc.sw', '...ccc...', '...l.l...', '...l.l...', '..bb.bb..'],
+  wait1: [...BODY, '..sssss..', '...ccc...', '...l.l...', '...l.l...', '..bb.bb..'],
+  wait2: [...BODY, '..sssss..', '...ccc...', '...l.l...', '...l..l..', '..bb..bb.'],
+};
+const DRONE = { a: ['..ddd..', '.dvvvd.', 'ddddddd', '.p...p.'], b: ['..ddd..', '.dvvvd.', 'ddddddd', 'p.....p'] };
+const ICONS = {
+  research: ['01110', '10001', '10001', '01110', '00011'],
+  execute:  ['10000', '01000', '00100', '01000', '10111'],
+  delegate: ['10001', '01110', '11111', '01110', '10001'],
+  plan:     ['01110', '11111', '11111', '01110', '00100'],
+  waiting:  ['00100', '00100', '00100', '00000', '00100'],
+  idle:     ['01010', '00000', '11110', '11101', '01110'],
+};
+
+function renderMap(rows, colors, outline) {
+  const w = rows[0].length + 2, h = rows.length + 2, c = canvas(w, h), ctx = c.getContext('2d');
+  const filled = (x, y) => rows[y]?.[x] && rows[y][x] !== '.';
+  for (let y = 0; y < rows.length; y++) for (let x = 0; x < rows[y].length; x++) {
+    if (!filled(x, y)) continue;
+    ctx.fillStyle = colors[rows[y][x]]; ctx.fillRect(x + 1, y + 1, 1, 1);
+  }
+  ctx.fillStyle = outline;
+  for (let y = -1; y <= rows.length; y++) for (let x = -1; x <= rows[0].length; x++) {
+    if (filled(x, y)) continue;
+    if (filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1)) ctx.fillRect(x + 1, y + 1, 1, 1);
+  }
+  return c;
+}
+function flip(src) { const c = canvas(src.width, src.height), ctx = c.getContext('2d'); ctx.scale(-1, 1); ctx.drawImage(src, -src.width, 0); return c; }
+
+/** One sprite set per agent hue: right- and left-facing frames, built once and reused every frame. */
+const spriteCache = new Map();
+function spritesFor(hue, theme) {
+  const key = theme.label + hue;
+  if (spriteCache.has(key)) return spriteCache.get(key);
+  const coat = mix(hue, theme.coatBase, 0.55);
+  const colors = { h: mix(hue, '#ffffff', 0.1), v: mix(hue, '#ffffff', 0.6), s: theme.skin, c: coat, d: mix(coat, '#000000', 0.35),
+                   l: '#1b1b2a', b: '#0c0c14', w: '#ffffff', g: hue, p: hue };
+  const outline = '#05020a', set = { right: {}, left: {} };
+  for (const [name, rows] of Object.entries(PERSON)) { const r = renderMap(rows, colors, outline); set.right[name] = r; set.left[name] = flip(r); }
+  for (const [name, rows] of Object.entries(DRONE)) { const r = renderMap(rows, { ...colors, d: coat }, outline); set.right['drone_' + name] = r; set.left['drone_' + name] = r; }
+  spriteCache.set(key, set);
+  return set;
+}
+const iconCache = new Map();
+function iconFor(stage, theme) {
+  const key = theme.label + stage;
+  if (iconCache.has(key)) return iconCache.get(key);
+  const color = theme.districts[stage].color, c = canvas(9, 9), ctx = c.getContext('2d');
+  ctx.fillStyle = '#05020a'; ctx.fillRect(0, 0, 9, 9);
+  ctx.fillStyle = color; ctx.fillRect(0, 0, 9, 1); ctx.fillRect(0, 8, 9, 1); ctx.fillRect(0, 0, 1, 9); ctx.fillRect(8, 0, 1, 9);
+  ICONS[stage].forEach((row, y) => [...row].forEach((bit, x) => { if (bit === '1') { ctx.fillStyle = mix(color, '#ffffff', 0.4); ctx.fillRect(2 + x, 2 + y, 1, 1); } }));
+  iconCache.set(key, c);
+  return c;
+}
+const tagCache = new Map();
+function tagFor(name, hue) {
+  const key = name + hue;
+  if (tagCache.has(key)) return tagCache.get(key);
+  const label = name.toUpperCase().replace(/[^A-Z0-9 .\-/_]/g, '').slice(0, 12), c = canvas(textWidth(label) + 4, 9), ctx = c.getContext('2d');
+  ctx.fillStyle = 'rgba(5,2,10,.75)'; ctx.fillRect(0, 0, c.width, 9);
+  drawText(ctx, label, 2, 2, hue);
+  tagCache.set(key, c);
+  return c;
+}
+
+/* ───────────────────────── Shared scenery painters ───────────────────────── */
+function paintSky(ctx, theme, height) {
+  const img = ctx.createImageData(W, height), bands = theme.sky.map(rgb), bayer = [0, 2, 3, 1];
+  for (let y = 0; y < height; y++) {
+    const pos = (y / height) * (bands.length - 1), i = Math.min(bands.length - 2, Math.floor(pos)), f = pos - i;
+    for (let x = 0; x < W; x++) {
+      const c = f * 4 > bayer[(x & 1) + (y & 1) * 2] + 0.5 ? bands[i + 1] : bands[i], o = (y * W + x) * 4;
+      img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const r = rng(7);
+  if (theme.crt) for (let i = 0; i < 60; i++) { ctx.fillStyle = r() > 0.8 ? '#ffffff' : '#8a7ab8'; ctx.fillRect((r() * W) | 0, (r() * height * 0.6) | 0, 1, 1); }
+  pixelCircle(ctx, 410, 38, 18, theme.orbHalo, true);
+  pixelCircle(ctx, 410, 38, 13, theme.orb, true);
+  pixelCircle(ctx, 405, 34, 4, mix(theme.orb, '#ffffff', 0.3), true);
+}
+function paintSkyline(ctx, theme, seed, baseY, color, minH, maxH, windowChance) {
+  const r = rng(seed);
+  for (let x = -5; x < W; ) {
+    const w = 10 + ((r() * 24) | 0), h = minH + ((r() * (maxH - minH)) | 0);
+    ctx.fillStyle = color; ctx.fillRect(x, baseY - h, w, h);
+    if (r() > 0.6) ctx.fillRect(x + (w >> 1), baseY - h - 6, 1, 6);
+    for (let wy = baseY - h + 3; wy < baseY - 2; wy += 4) for (let wx = x + 2; wx < x + w - 2; wx += 3)
+      if (r() < windowChance) { ctx.fillStyle = theme.windows[(r() * theme.windows.length) | 0]; ctx.globalAlpha = 0.55; ctx.fillRect(wx, wy, 1, 1); ctx.globalAlpha = 1; }
+    x += w + ((r() * 3) | 0);
+  }
+}
+function paintBillboard(ctx, theme, x, y) {
+  const w = textWidth(theme.billboard) + 8;
+  ctx.fillStyle = '#05020a'; ctx.fillRect(x, y, w, 11);
+  glowRect(ctx, x, y, w, 11, theme.orb);
+  neonText(ctx, theme.billboard, x + 4, y + 3, theme.orb);
+}
+/** Side-view furniture for one district, inside the room x,y,w,h. */
+function paintSideProps(ctx, stage, x, y, w, h, theme) {
+  const c = theme.districts[stage].color, dim = mix(c, '#000000', 0.55), floor = y + h;
+  ctx.fillStyle = mix(c, theme.interiorDark, 0.85); ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = mix(c, theme.interiorDark, 0.7); ctx.fillRect(x, floor - 3, w, 3);
+  const right = x + w;
+  if (stage === 'research') {
+    for (let i = 0; i < 3; i++) { const sx = right - 52 + i * 17; glowRect(ctx, sx, y + 4, 14, 10, c);
+      for (let l = 0; l < 3; l++) { ctx.fillStyle = dim; ctx.fillRect(sx + 2, y + 6 + l * 3, 6 + ((i + l) % 3) * 2, 1); } }
+    ctx.fillStyle = dim; ctx.fillRect(right - 52, floor - 12, 48, 2); ctx.fillRect(right - 52, floor - 7, 48, 2);
+  } else if (stage === 'execute') {
+    for (let i = 0; i < 2; i++) { ctx.fillStyle = '#0a0a12'; ctx.fillRect(right - 30 + i * 13, y + 3, 10, h - 6); glowRect(ctx, right - 30 + i * 13, y + 3, 10, h - 6, dim); }
+    ctx.fillStyle = dim; ctx.fillRect(right - 58, floor - 10, 22, 2); glowRect(ctx, right - 56, floor - 20, 16, 9, c);
+  } else if (stage === 'delegate') {
+    for (let i = 0; i < 2; i++) { ctx.fillStyle = dim; ctx.fillRect(right - 56 + i * 26, floor - 5, 22, 2); ctx.fillStyle = c; ctx.fillRect(right - 46 + i * 26, floor - 6, 2, 1); }
+    neonText(ctx, 'H', right - 46, y + 5, c); neonText(ctx, 'H', right - 20, y + 5, c);
+  } else if (stage === 'plan') {
+    ctx.fillStyle = '#d8e0e8'; ctx.fillRect(right - 50, y + 4, 34, 15); ctx.fillStyle = dim;
+    ctx.fillRect(right - 46, y + 8, 8, 1); ctx.fillRect(right - 38, y + 8, 1, 6); ctx.fillRect(right - 38, y + 13, 10, 1); ctx.fillRect(right - 30, y + 7, 6, 4);
+  } else if (stage === 'waiting') {
+    ctx.fillStyle = dim; ctx.fillRect(right - 54, floor - 9, 30, 2); ctx.fillRect(right - 52, floor - 7, 1, 4); ctx.fillRect(right - 27, floor - 7, 1, 4);
+    pixelCircle(ctx, right - 12, y + 9, 5, c, false); ctx.fillStyle = c; ctx.fillRect(right - 12, y + 6, 1, 4); ctx.fillRect(right - 12, y + 9, 3, 1);
+  } else if (stage === 'idle') {
+    ctx.fillStyle = dim; ctx.fillRect(right - 58, floor - 12, 40, 3); ctx.fillRect(right - 58, floor - 9, 2, 6);
+    ctx.fillStyle = '#1a1a26'; ctx.fillRect(right - 14, floor - 22, 10, 19); ctx.fillStyle = c; ctx.fillRect(right - 12, floor - 18, 6, 2);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(right - 40, floor - 14, 2, 2); ctx.fillRect(right - 30, floor - 14, 2, 2);
+  }
+}
+/** Small looping effects (sparks, steam, data, blinking) around a district anchor. Few pixels, every frame. */
+function paintFx(ctx, stage, x, y, t, theme) {
+  const c = theme.districts[stage].color, f = Math.floor(t * 12);
+  if (stage === 'research') { ctx.fillStyle = mix(c, '#ffffff', 0.5); for (let i = 0; i < 3; i++) ctx.fillRect(x + i * 17 + 2 + ((f + i * 3) % 10), y, 1, 1); }
+  else if (stage === 'execute') {
+    for (let i = 0; i < 6; i++) { ctx.fillStyle = (f * 7 + i * 13) % 5 === 0 ? '#ffffff' : (f + i) % 3 ? c : '#3a0a20'; ctx.fillRect(x + (i % 2) * 13, y + 2 + ((i / 2) | 0) * 5, 2, 1); }
+    if (f % 6 < 2) { ctx.fillStyle = '#ffd27a'; ctx.fillRect(x - 20 + (f % 3), y + 10 - (f % 2), 1, 1); ctx.fillRect(x - 18, y + 9 + (f % 3), 1, 1); }
+  } else if (stage === 'delegate') { ctx.globalAlpha = 0.4 + 0.4 * Math.abs(Math.sin(t * 3)); ctx.fillStyle = c; ctx.fillRect(x, y, 22, 1); ctx.fillRect(x + 26, y, 22, 1); ctx.globalAlpha = 1; }
+  else if (stage === 'plan') { if (f % 8 < 6) { ctx.fillStyle = mix(c, '#ffffff', 0.5); ctx.fillRect(x + (f % 30), y, 2, 1); } }
+  else if (stage === 'waiting') { if (f % 12 < 7) neonText(ctx, '!', x, y, c); }
+  else if (stage === 'idle') { ctx.fillStyle = 'rgba(255,255,255,.55)'; for (let i = 0; i < 3; i++) { const p = (f + i * 4) % 12; ctx.fillRect(x + ((p >> 2) % 2), y - p, 1, 1); } }
+}
+
+/* ───────────────────────── Weather and traffic, shared by every variant ───────────────────────── */
+function makeRain(n) { const r = rng(3); return Array.from({ length: n }, () => ({ x: r() * W, y: r() * H, v: 160 + r() * 80 })); }
+function paintRain(ctx, rain, theme, dt, floorY) {
+  if (!rain.length) return;
+  ctx.fillStyle = theme.rainColor; ctx.globalAlpha = 0.45;
+  for (const d of rain) { d.y += d.v * dt; d.x -= d.v * dt * 0.15; if (d.y > floorY) { d.y = -4; d.x = Math.random() * (W + 40); } ctx.fillRect(d.x | 0, d.y | 0, 1, 3); }
+  ctx.globalAlpha = 1;
+}
+function makeCars(lanes) { return lanes.map((lane, i) => ({ ...lane, x: (i * 157) % W })); }
+function paintCars(ctx, cars, theme, dt) {
+  for (const car of cars) {
+    car.x += car.v * dt; if (car.v > 0 && car.x > W + 20) car.x = -20; if (car.v < 0 && car.x < -20) car.x = W + 20;
+    const x = car.x | 0, y = car.y, front = car.v > 0 ? x + car.w : x - 1, back = car.v > 0 ? x - 1 : x + car.w;
+    ctx.fillStyle = theme.car; ctx.fillRect(x, y, car.w, car.h);
+    ctx.fillStyle = theme.carLights[1]; ctx.fillRect(front, y + 1, 1, 1);
+    ctx.fillStyle = theme.carLights[0]; ctx.fillRect(back, y + 1, 1, 1);
+    if (car.trail) { ctx.globalAlpha = 0.25; ctx.fillRect(car.v > 0 ? x - 8 : x + car.w, y + 1, 8, 1); ctx.globalAlpha = 1; }
+  }
+}
+
+/* ───────────────────────── Variants: each decides the layout, the slots and the routes ───────────────────────── */
+const VARIANTS = {
+  A: {
+    name: 'Neon Street (side-scroller)', floorY: 240,
+    build(ctx, theme) {
+      paintSky(ctx, theme, 230);
+      paintSkyline(ctx, theme, 11, 225, theme.far, 60, 150, theme.nightWindows * 0.5);
+      paintBillboard(ctx, theme, 300, 70);
+      paintSkyline(ctx, theme, 29, 225, theme.mid, 40, 110, theme.nightWindows);
+      this.signs = [];
+      STAGES.forEach((stage, i) => {
+        const d = theme.districts[stage], x0 = i * 80, h = [150, 172, 138, 184, 128, 160][i], top = 224 - h, r = rng(100 + i);
+        ctx.fillStyle = theme.near; ctx.fillRect(x0 + 4, top, 72, h);
+        ctx.fillStyle = theme.nearEdge; ctx.fillRect(x0 + 4, top, 1, h); ctx.fillRect(x0 + 4, top, 72, 1);
+        for (let wy = top + 6; wy < 170; wy += 7) for (let wx = x0 + 9; wx < x0 + 58; wx += 6) {
+          ctx.fillStyle = r() < theme.nightWindows ? theme.windows[(r() * theme.windows.length) | 0] : theme.windowDark;
+          ctx.globalAlpha = 0.8; ctx.fillRect(wx, wy, 3, 3); ctx.globalAlpha = 1;
+        }
+        ctx.fillStyle = '#05020a'; ctx.fillRect(x0 + 62, top + 14, 9, d.short.length * 6 + 4);
+        d.short.split('').forEach((ch, k) => neonText(ctx, ch, x0 + 65, top + 17 + k * 6, d.color));
+        this.signs.push({ x: x0 + 62, y: top + 14, w: 9, h: d.short.length * 6 + 4 });
+        paintSideProps(ctx, stage, x0 + 8, 188, 64, 36, theme);
+        glowRect(ctx, x0 + 7, 187, 66, 38, d.color);
+        ctx.fillStyle = '#05020a'; ctx.fillRect(x0 + 8, 176, 64, 10);
+        neonText(ctx, d.label, x0 + 40 - (textWidth(d.label) >> 1), 178, d.color);
+      });
+      ctx.fillStyle = theme.sidewalk; ctx.fillRect(0, 224, W, 16);
+      ctx.fillStyle = mix(theme.sidewalk, '#000000', 0.3); for (let x = 0; x < W; x += 12) ctx.fillRect(x, 224, 1, 16);
+      ctx.fillStyle = theme.road; ctx.fillRect(0, 240, W, 30);
+      ctx.fillStyle = theme.roadLine; for (let x = 0; x < W; x += 16) ctx.fillRect(x, 255, 8, 1);
+      const r = rng(5); ctx.globalAlpha = 0.25;
+      for (let i = 0; i < 9; i++) { ctx.fillStyle = r() > 0.5 ? theme.puddle : theme.roadLine; ctx.fillRect((r() * W) | 0, 244 + ((r() * 22) | 0), 10 + ((r() * 14) | 0), 1); }
+      ctx.globalAlpha = 1;
+      this.cars = makeCars([{ y: 58, v: 46, w: 10, h: 3, trail: true }, { y: 92, v: -30, w: 8, h: 3, trail: true }, { y: 248, v: 60, w: 16, h: 5 }, { y: 261, v: -48, w: 16, h: 5 }]);
+    },
+    slot(stage, i, kind) {
+      const cx = STAGES.indexOf(stage) * 80 + 40;
+      if (kind === 'sub') return { x: cx - 22 + (i % 5) * 11, y: 200 + (i % 2) * 4 };
+      const col = i % 4, row = Math.floor(i / 4);
+      return { x: cx - 21 + col * 14 + row * 5, y: 233 + (col % 2) * 2 + row * 3 };
+    },
+    entry(kind) { return kind === 'sub' ? { x: -10, y: 150 } : { x: -12, y: 234 }; },
+    route(a, to) { return a.kind === 'sub' ? [to] : [{ x: a.x, y: 234 }, { x: to.x, y: 234 }, to]; },
+    exit(a) { return [{ x: a.x, y: 234 }, { x: W + 14, y: 234 }]; },
+    dynamic(ctx, theme, t, dt) {
+      paintCars(ctx, this.cars.slice(0, 2), theme, dt);
+      STAGES.forEach((stage, i) => paintFx(ctx, stage, i * 80 + 20, 194, t, theme));
+      const f = Math.floor(t * 12);
+      this.signs.forEach((s, i) => { if ((f + i * 17) % 97 < 3) { ctx.fillStyle = '#05020a'; ctx.fillRect(s.x, s.y, s.w, s.h); } });
+    },
+    front(ctx, theme, t, dt) { paintCars(ctx, this.cars.slice(2), theme, dt); },
+  },
+
+  B: {
+    name: 'Grid District (top-down map)', floorY: H,
+    blocks: { research: [8, 8], execute: [172, 8], delegate: [332, 8], plan: [8, 150], waiting: [172, 150], idle: [332, 150] },
+    build(ctx, theme) {
+      ctx.fillStyle = theme.ground; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = theme.grid; for (let x = 0; x < W; x += 8) ctx.fillRect(x, 0, 1, H); for (let y = 0; y < H; y += 8) ctx.fillRect(0, y, W, 1);
+      ctx.fillStyle = theme.road; ctx.fillRect(0, 124, W, 22); ctx.fillRect(152, 0, 16, H); ctx.fillRect(312, 0, 16, H);
+      for (const [stage, [bx, by]] of Object.entries(this.blocks)) {
+        const d = theme.districts[stage], w = stage === 'research' || stage === 'plan' ? 140 : 136, h = 112;
+        ctx.fillStyle = theme.near; ctx.fillRect(bx, by, w, h);
+        ctx.fillStyle = mix(d.color, theme.near, 0.88); ctx.fillRect(bx + 4, by + 4, w - 8, h - 8);
+        glowRect(ctx, bx + 2, by + 2, w - 4, h - 4, d.color);
+        const labelY = by < 100 ? by + 7 : by + h - 12;
+        ctx.fillStyle = '#05020a'; ctx.fillRect(bx + 6, labelY - 2, textWidth(d.label) + 4, 9);
+        neonText(ctx, d.label, bx + 8, labelY, d.color);
+        this.topProps(ctx, stage, bx + 8, by < 100 ? by + 18 : by + 60, w - 16, 40, theme);
+      }
+      this.cars = makeCars([{ y: 128, v: 52, w: 9, h: 5 }, { y: 138, v: -44, w: 9, h: 5 }, { y: 131, v: 70, w: 9, h: 5 }]);
+    },
+    topProps(ctx, stage, x, y, w, h, theme) {
+      const c = theme.districts[stage].color, dim = mix(c, '#000000', 0.5);
+      if (stage === 'research') for (let gy = 0; gy < 4; gy++) for (let gx = 0; gx < 10; gx++) { ctx.fillStyle = dim; ctx.fillRect(x + gx * 12, y + gy * 9, 9, 6); ctx.fillStyle = c; ctx.fillRect(x + gx * 12 + 1, y + gy * 9 + 1, 1, 1); }
+      else if (stage === 'execute') for (let gy = 0; gy < 3; gy++) for (let gx = 0; gx < 6; gx++) { ctx.fillStyle = '#0a0a12'; ctx.fillRect(x + gx * 20, y + gy * 13, 14, 8); ctx.fillStyle = c; ctx.fillRect(x + gx * 20 + 2, y + gy * 13 + 2, 10, 3); }
+      else if (stage === 'delegate') for (let i = 0; i < 3; i++) { pixelCircle(ctx, x + 18 + i * 42, y + 18, 13, dim, true); pixelCircle(ctx, x + 18 + i * 42, y + 18, 13, c, false); neonText(ctx, 'H', x + 17 + i * 42, y + 16, c); }
+      else if (stage === 'plan') { pixelCircle(ctx, x + w / 2, y + 18, 17, dim, true); pixelCircle(ctx, x + w / 2, y + 18, 17, c, false); pixelCircle(ctx, x + w / 2, y + 18, 9, c, false); }
+      else if (stage === 'waiting') { for (let i = 0; i < 4; i++) { ctx.fillStyle = dim; ctx.fillRect(x + 4, y + 4 + i * 9, 50, 4); } neonText(ctx, '!', x + w - 30, y + 14, c); glowRect(ctx, x + w - 36, y + 8, 14, 18, c); }
+      else if (stage === 'idle') for (let i = 0; i < 6; i++) { const cx = x + 12 + (i % 3) * 40, cy = y + 10 + ((i / 3) | 0) * 20; pixelCircle(ctx, cx, cy, 6, dim, true); ctx.fillStyle = '#ffffff'; ctx.fillRect(cx - 1, cy - 1, 2, 2); }
+    },
+    slot(stage, i, kind) {
+      const [bx, by] = this.blocks[stage], top = by < 100;
+      if (kind === 'sub') return { x: bx + 20 + (i % 6) * 18, y: top ? by + 30 : by + 76 };
+      return { x: bx + 16 + (i % 7) * 17, y: top ? by + 104 - Math.floor(i / 7) * 14 : by + 28 + Math.floor(i / 7) * 14 };
+    },
+    entry(kind) { return { x: -12, y: 136 }; },
+    route(a, to) { if (a.kind === 'sub') return [to]; const lane = 133 + (a.id % 3) * 3; return [{ x: a.x, y: lane }, { x: to.x, y: lane }, to]; },
+    exit(a) { const lane = 133 + (a.id % 3) * 3; return [{ x: a.x, y: lane }, { x: W + 14, y: lane }]; },
+    dynamic(ctx, theme, t, dt) {
+      ctx.fillStyle = theme.roadLine; const off = Math.floor(t * 20) % 16;
+      for (let x = -16 + off; x < W; x += 16) ctx.fillRect(x, 135, 8, 1);
+      paintCars(ctx, this.cars, theme, dt);
+      for (const [stage, [bx, by]] of Object.entries(this.blocks)) paintFx(ctx, stage, bx + 12, by < 100 ? by + 14 : by + 56, t, theme);
+    },
+    front() {},
+  },
+
+  C: {
+    name: 'Arcology Tower (floors + tube)', floorY: 252,
+    order: ['plan', 'research', 'execute', 'delegate', 'waiting', 'idle'],
+    floorTop(stage) { return 42 + this.order.indexOf(stage) * 35; },
+    feet(stage) { return this.floorTop(stage) + 32; },
+    build(ctx, theme) {
+      paintSky(ctx, theme, 252);
+      paintSkyline(ctx, theme, 41, 252, theme.far, 50, 170, theme.nightWindows * 0.5);
+      paintSkyline(ctx, theme, 43, 252, theme.mid, 30, 100, theme.nightWindows);
+      ctx.fillStyle = theme.near; ctx.fillRect(66, 30, 348, 224);
+      ctx.fillStyle = theme.nearEdge; ctx.fillRect(66, 30, 348, 2);
+      ctx.fillStyle = theme.near; ctx.fillRect(230, 10, 4, 20); paintBillboard(ctx, theme, 186, 16);
+      for (const stage of this.order) {
+        const d = theme.districts[stage], top = this.floorTop(stage);
+        paintSideProps(ctx, stage, 94, top, 314, 33, theme);
+        ctx.fillStyle = theme.nearEdge; ctx.fillRect(66, top + 33, 348, 2);
+        ctx.fillStyle = '#05020a'; ctx.fillRect(97, top + 3, textWidth(d.label) + 4, 9);
+        neonText(ctx, d.label, 99, top + 5, d.color);
+        ctx.globalAlpha = 0.35; ctx.fillStyle = d.color; ctx.fillRect(408, top + 2, 4, 30); ctx.globalAlpha = 1;
+      }
+      ctx.fillStyle = '#05020a'; ctx.fillRect(70, 34, 22, 218);
+      glowRect(ctx, 70, 34, 22, 218, theme.windows[0]);
+      ctx.fillStyle = theme.sidewalk; ctx.fillRect(0, 252, W, 18);
+      this.cars = makeCars([{ y: 60, v: 40, w: 10, h: 3, trail: true }, { y: 120, v: -34, w: 8, h: 3, trail: true }, { y: 200, v: 28, w: 9, h: 3, trail: true }]);
+    },
+    slot(stage, i, kind) {
+      if (kind === 'sub') return { x: 186 + (i % 8) * 16, y: this.floorTop(stage) + 14 };
+      return { x: 176 + (i % 9) * 17, y: this.feet(stage) };
+    },
+    entry(kind) { return kind === 'sub' ? { x: -10, y: 80 } : { x: -12, y: 266 }; },
+    route(a, to) {
+      if (a.kind === 'sub') return [to];
+      const fromStage = a.atStage;
+      if (a.y > 255) return [{ x: 81, y: 266 }, { x: 81, y: to.y, ride: true }, to];
+      if (fromStage && this.feet(fromStage) === to.y) return [to];
+      return [{ x: 81, y: a.y }, { x: 81, y: to.y, ride: true }, to];
+    },
+    exit(a) { return [{ x: 81, y: a.y }, { x: 81, y: 266, ride: true }, { x: W + 14, y: 266 }]; },
+    dynamic(ctx, theme, t, dt) {
+      paintCars(ctx, this.cars, theme, dt);
+      for (const stage of this.order) paintFx(ctx, stage, 356, this.floorTop(stage) + 6, t, theme);
+      ctx.fillStyle = theme.orb; if (Math.floor(t * 2) % 2) ctx.fillRect(231, 8, 2, 2);
+    },
+    front() {},
+  },
+};
+
+/* ───────────────────────── Fake data: sessions that change what they do, and subagents they start ───────────────────────── */
+const TOOLS = {
+  research: [['Read', 'src/main/index.ts'], ['Grep', 'endedRetentionMs'], ['WebSearch', 'electron canvas perf'], ['Glob', '**/*.test.ts']],
+  execute: [['Bash', 'pnpm vitest run'], ['Edit', 'AgentsView.tsx'], ['Write', 'city-renderer.ts']],
+  delegate: [['Agent', 'Review the diff']], plan: [['TodoWrite', '4 todos'], [null, 'thinking…']],
+  waiting: [['AskUserQuestion', 'Which layout?']], idle: [[null, null]],
+};
+const NAMES = ['mboard', '3D_Models', 'api-gateway', 'release-notes', 'infra', 'docs-site', 'ml-train', 'pokeswap'];
+const MODELS = ['opus-5-5', 'sonnet-5-5', 'fable-5-2'];
+const SUB_TYPES = ['Explore', 'code-reviewer', 'general-purpose', 'Plan', 'debugger'];
+let nextId = 1, simSpeed = 1, simPaused = false;
+const agents = [];
+
+function setActivity(a, stage) {
+  const [tool, summary] = TOOLS[stage][(Math.random() * TOOLS[stage].length) | 0];
+  a.lastTool = tool; a.lastToolSummary = summary;
+  a.state = stage === 'idle' ? 'idle' : 'working';
+  a.status = stage === 'waiting' ? 'waiting' : stage === 'idle' ? 'idle' : 'busy';
+  a.nextChange = 4 + Math.random() * 10;
+  if (tool) a.toolCalls = (a.toolCalls ?? 0) + 1;
+}
+function addSession() {
+  const id = nextId++, hue = theme().agentHues[id % theme().agentHues.length];
+  const a = { id, kind: 'session', name: NAMES[(id - 1) % NAMES.length], hue, model: MODELS[id % 3], pid: 30000 + id * 37,
+              startedAt: Date.now() - Math.random() * 7e6, lastPrompt: 'make the agents view fun', toolCalls: 0, ...placeAt(VARIANT.entry('session')) };
+  setActivity(a, STAGES[(Math.random() * STAGES.length) | 0]);
+  agents.push(a);
+  return a;
+}
+function addSubagent(parent) {
+  const a = { id: nextId++, kind: 'sub', parentId: parent.id, name: SUB_TYPES[(Math.random() * SUB_TYPES.length) | 0], hue: parent.hue,
+              description: 'Find callers of poll()', life: 12 + Math.random() * 18, ...placeAt({ x: parent.x, y: parent.y - 14 }) };
+  setActivity(a, Math.random() > 0.5 ? 'research' : 'execute');
+  agents.push(a);
+}
+function placeAt(p) { return { x: p.x, y: p.y, path: [], facing: 1, atStage: null, slot: -1, moving: false, phase: Math.random() * 10 }; }
+
+function simulate(dt) {
+  for (const a of [...agents]) {
+    if (a.leaving) continue;
+    a.nextChange -= dt;
+    if (a.kind === 'sub') {
+      a.life -= dt;
+      if (a.life <= 0) { leave(a); continue; }
+      if (a.nextChange <= 0) setActivity(a, Math.random() > 0.3 ? (Math.random() > 0.5 ? 'research' : 'execute') : 'plan');
+      continue;
+    }
+    if (a.nextChange <= 0) {
+      const next = STAGES[(Math.random() * STAGES.length) | 0];
+      setActivity(a, next);
+      if (next === 'delegate') for (let i = 0; i < 1 + ((Math.random() * 2) | 0); i++) addSubagent(a);
+    }
+  }
+}
+function leave(a) {
+  a.leaving = true; release(a);
+  a.path = reducedMotion ? [] : a.kind === 'sub' ? [{ x: a.x, y: -12 }] : VARIANT.exit(a);
+}
+
+/* ───────────────────────── Slots: each district hands out places so agents never stand on each other ───────────────────────── */
+const occupancy = new Map();
+function release(a) { if (a.atStage) occupancy.get(a.atStage + a.kind)?.delete(a.slot); a.atStage = null; a.slot = -1; }
+function claim(a, stage) {
+  const key = stage + a.kind; if (!occupancy.has(key)) occupancy.set(key, new Set());
+  const taken = occupancy.get(key); let i = 0; while (taken.has(i)) i++;
+  taken.add(i); return i;
+}
+function retarget(a) {
+  if (a.leaving) return;
+  const stage = stageOf(a);
+  if (a.atStage === stage) return;
+  const from = a.atStage; release(a); a.atStage = from;
+  const slot = claim(a, stage), to = VARIANT.slot(stage, slot, a.kind);
+  a.path = reducedMotion ? [] : VARIANT.route(a, to);
+  if (reducedMotion) { a.x = to.x; a.y = to.y; }
+  a.atStage = stage; a.slot = slot;
+}
+
+/* ───────────────────────── Engine: fixed 12 fps, static layer blitted, agents drawn on top ───────────────────────── */
+const cv = document.getElementById('city'), ctx = cv.getContext('2d', { alpha: false });
+ctx.imageSmoothingEnabled = false;
+const staticLayer = canvas(W, H), staticCtx = staticLayer.getContext('2d');
+let VARIANT, themeKey = params.get('theme') in THEMES ? params.get('theme') : 'cyberpunk', rain = [];
+let reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const theme = () => THEMES[themeKey];
+const perf = { frames: 0, fps: 0, drawMs: 0, simMs: 0, lastSecond: performance.now() };
+
+function rebuild() {
+  const t0 = performance.now();
+  staticCtx.clearRect(0, 0, W, H);
+  VARIANT.build(staticCtx, theme());
+  rain = makeRain(reducedMotion ? 0 : theme().rain);
+  document.getElementById('stage').classList.toggle('crt', theme().crt);
+  for (const a of agents) { a.hue = theme().agentHues[(a.kind === 'sub' ? a.parentId : a.id) % theme().agentHues.length]; }
+  perf.buildMs = performance.now() - t0;
+}
+function setVariant(key) {
+  VARIANT = VARIANTS[key];
+  occupancy.clear();
+  for (const a of agents) { a.atStage = null; a.slot = -1; const p = VARIANT.entry(a.kind); a.x = p.x + (a.id % 5) * 3; a.y = p.y; a.path = []; }
+  rebuild();
+  document.getElementById('variant-label').textContent = `${key} · ${VARIANT.name}`;
+  const url = new URL(location); url.searchParams.set('variant', key); url.searchParams.set('theme', themeKey); history.replaceState(null, '', url);
+}
+
+function poseOf(a, t) {
+  if (a.kind === 'sub') return Math.floor(t * 8 + a.phase) % 2 ? 'drone_a' : 'drone_b';
+  if (a.moving) return Math.floor(t * 8 + a.phase) % 2 ? 'walk' : 'stand';
+  const beat = Math.floor(t * 4 + a.phase) % 2, stage = a.atStage;
+  if (stage === 'execute' || stage === 'delegate') return beat ? 'type1' : 'type2';
+  if (stage === 'research') return 'read';
+  if (stage === 'idle') return Math.floor(t * 0.7 + a.phase) % 3 === 0 ? 'sip1' : 'sip2';
+  if (stage === 'waiting') return beat ? 'wait1' : 'wait2';
+  return 'stand';
+}
+function drawAgent(a, t) {
+  const sprite = spritesFor(a.hue, theme())[a.facing < 0 ? 'left' : 'right'][poseOf(a, t)];
+  const bob = a.kind === 'sub' ? Math.round(Math.sin(t * 5 + a.phase)) : a.moving && Math.floor(t * 8 + a.phase) % 2 === 0 ? -1 : 0;
+  const x = Math.round(a.x - sprite.width / 2), y = Math.round(a.y - sprite.height + bob);
+  if (a.riding) { ctx.globalAlpha = 0.5; ctx.fillStyle = theme().windows[0]; ctx.fillRect(x - 2, y - 2, sprite.width + 4, sprite.height + 4); ctx.globalAlpha = 1; }
+  ctx.drawImage(sprite, x, y);
+  if (a === selected) { ctx.strokeStyle = '#ffffff'; ctx.strokeRect(x - 1.5, y - 1.5, sprite.width + 3, sprite.height + 3); }
+  if (a.kind === 'session' && !a.moving && a.atStage) {
+    const tag = tagFor(a.name, a.hue), icon = iconFor(a.atStage, theme());
+    const tagX = Math.round(a.x - (tag.width + icon.width + 1) / 2), tagY = y - 10 - (a.slot % 2) * 10;
+    ctx.drawImage(tag, tagX, tagY);
+    if (!(a.atStage === 'waiting' && Math.floor(t * 3) % 2)) ctx.drawImage(icon, tagX + tag.width + 1, tagY);
+  }
+}
+function step(a, dt) {
+  if (!a.path.length) { a.moving = false; a.riding = false; return; }
+  const target = a.path[0], dx = target.x - a.x, dy = target.y - a.y, dist = Math.hypot(dx, dy);
+  const speed = (a.kind === 'sub' ? 46 : 30) * (target.ride ? 2.2 : 1), move = speed * dt;
+  a.riding = !!target.ride; a.moving = true;
+  if (Math.abs(dx) > 0.5) a.facing = dx < 0 ? -1 : 1;
+  if (dist <= move) { a.x = target.x; a.y = target.y; a.path.shift(); } else { a.x += (dx / dist) * move; a.y += (dy / dist) * move; }
+}
+
+let last = performance.now(), elapsed = 0, raf = 0;
+function frame(now) {
+  raf = requestAnimationFrame(frame);
+  const fps = reducedMotion ? 2 : 12, interval = 1000 / fps;
+  if (now - last < interval - 1) return;
+  const dt = Math.min(0.25, (now - last) / 1000); last = now; elapsed += dt;
+  const s0 = performance.now();
+  if (!simPaused) simulate(dt * simSpeed);
+  for (const a of agents) { retarget(a); step(a, dt); }
+  for (let i = agents.length - 1; i >= 0; i--) if (agents[i].leaving && !agents[i].path.length) { if (agents[i] === selected) closePopover(); agents.splice(i, 1); }
+  const d0 = performance.now();
+  ctx.drawImage(staticLayer, 0, 0);
+  VARIANT.dynamic(ctx, theme(), elapsed, dt);
+  const sorted = [...agents].sort((a, b) => a.y - b.y);
+  for (const a of sorted) drawAgent(a, elapsed);
+  VARIANT.front(ctx, theme(), elapsed, dt);
+  paintRain(ctx, rain, theme(), dt, VARIANT.floorY);
+  const d1 = performance.now();
+  perf.drawMs = perf.drawMs * 0.9 + (d1 - d0) * 0.1; perf.simMs = perf.simMs * 0.9 + (d0 - s0) * 0.1; perf.frames++;
+  if (now - perf.lastSecond >= 1000) { perf.fps = perf.frames; perf.frames = 0; perf.lastSecond = now; }
+  if (selected) positionPopover();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
+});
+
+/* ───────────────────────── Interaction: click an agent for its card, with Open and Stop (stubs) ───────────────────────── */
+let selected = null;
+const popover = document.getElementById('popover');
+cv.addEventListener('click', (event) => {
+  const r = cv.getBoundingClientRect(), x = ((event.clientX - r.left) / r.width) * W, y = ((event.clientY - r.top) / r.height) * H;
+  const hit = [...agents].sort((a, b) => b.y - a.y).find((a) => !a.leaving && x >= a.x - 7 && x <= a.x + 7 && y >= a.y - (a.kind === 'sub' ? 9 : 18) && y <= a.y + 3);
+  hit ? openPopover(hit) : closePopover();
+});
+function openPopover(a) {
+  selected = a;
+  const d = theme().districts[stageOf(a)], parent = agents.find((p) => p.id === a.parentId);
+  popover.style.setProperty('--accent', a.hue);
+  popover.innerHTML = a.kind === 'session'
+    ? `<h3>${a.name}</h3><div>${d.label.toLowerCase()} · ${a.state}</div><dl><dt>Model</dt><dd>${a.model}</dd><dt>Tool</dt><dd>${a.lastTool ?? '—'} ${a.lastToolSummary ?? ''}</dd><dt>Prompt</dt><dd>${a.lastPrompt}</dd><dt>pid</dt><dd>${a.pid} · ${a.toolCalls} tool calls</dd></dl><div class="actions"><button data-act="open">Open</button><button data-act="stop">Stop</button></div>`
+    : `<h3>${a.name}</h3><div>subagent of ${parent?.name ?? '?'} · ${d.label.toLowerCase()}</div><dl><dt>Task</dt><dd>${a.description}</dd><dt>Tool</dt><dd>${a.lastTool ?? '—'} ${a.lastToolSummary ?? ''}</dd></dl>`;
+  popover.hidden = false; positionPopover();
+}
+function positionPopover() {
+  const r = cv.getBoundingClientRect(), sx = r.width / W;
+  const left = Math.min(r.width - 240, Math.max(4, selected.x * sx + 14)), top = Math.max(4, selected.y * sx - 150);
+  popover.style.left = left + 'px'; popover.style.top = top + 'px';
+}
+function closePopover() { selected = null; popover.hidden = true; }
+popover.addEventListener('click', (event) => {
+  const act = event.target.dataset.act; if (!act || !selected) return;
+  if (act === 'stop') { leave(selected); agents.filter((s) => s.parentId === selected.id).forEach(leave); closePopover(); }
+  if (act === 'open') { event.target.textContent = 'Opened (stub)'; }
+});
+
+/* ───────────────────────── Prototype chrome: variant switcher, controls, state dump ───────────────────────── */
+const KEYS = Object.keys(VARIANTS);
+const currentKey = () => KEYS.find((k) => VARIANTS[k] === VARIANT);
+const cycle = (dir) => setVariant(KEYS[(KEYS.indexOf(currentKey()) + dir + KEYS.length) % KEYS.length]);
+document.getElementById('prev').onclick = () => cycle(-1);
+document.getElementById('next').onclick = () => cycle(1);
+addEventListener('keydown', (e) => {
+  if (e.target.closest('input, textarea, select, [contenteditable]')) return;
+  if (e.key === 'ArrowLeft') cycle(-1); if (e.key === 'ArrowRight') cycle(1); if (e.key.toLowerCase() === 't') switchTheme(); if (e.key === 'Escape') closePopover();
+});
+function switchTheme() { themeKey = themeKey === 'cyberpunk' ? 'solarpunk' : 'cyberpunk'; setVariant(currentKey()); }
+document.getElementById('theme').onclick = switchTheme;
+document.getElementById('add').onclick = () => addSession();
+document.getElementById('remove').onclick = () => { const s = agents.filter((a) => a.kind === 'session' && !a.leaving).pop(); if (s) { leave(s); agents.filter((x) => x.parentId === s.id).forEach(leave); } };
+document.getElementById('spawn').onclick = () => { if (selected?.kind === 'session') addSubagent(selected); };
+const force = document.getElementById('force');
+STAGES.forEach((s) => force.add(new Option(s, s)));
+force.onchange = () => { if (selected) { setActivity(selected, force.value); selected.nextChange = 30; } force.value = ''; };
+document.getElementById('pause').onclick = (e) => { simPaused = !simPaused; e.target.textContent = simPaused ? 'resume sim' : 'pause sim'; };
+document.getElementById('speed').onclick = (e) => { simSpeed = simSpeed === 1 ? 4 : 1; e.target.textContent = `sim speed ${simSpeed}×`; };
+document.getElementById('motion').onclick = (e) => { reducedMotion = !reducedMotion; e.target.textContent = `motion: ${reducedMotion ? 'reduced (2 fps, no walking)' : 'full'}`; rebuild(); };
+document.getElementById('show-city').onclick = () => toggleCards(false);
+document.getElementById('show-cards').onclick = () => toggleCards(true);
+function toggleCards(cards) {
+  document.getElementById('stage').hidden = cards; document.getElementById('cards').hidden = !cards;
+  document.getElementById('show-city').setAttribute('aria-pressed', String(!cards)); document.getElementById('show-cards').setAttribute('aria-pressed', String(cards));
+  if (cards) { cancelAnimationFrame(raf); raf = 0; } else if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
+}
+
+const stateBox = document.getElementById('state'), cardsBox = document.getElementById('cards');
+setInterval(() => {
+  const mem = performance.memory ? `${(performance.memory.usedJSHeapSize / 1048576).toFixed(1)} MB heap` : 'heap n/a';
+  const rows = agents.map((a) => `<tr><td style="color:${a.hue}">${a.kind === 'sub' ? '↳ ' : ''}${a.name}</td><td>${stageOf(a)}</td><td>${a.lastTool ?? '—'}</td><td>${a.leaving ? 'leaving' : a.moving ? (a.riding ? 'riding' : 'walking') : 'at work'}</td></tr>`).join('');
+  stateBox.innerHTML = `<h4>Performance</h4>${raf ? perf.fps : 0} fps (cap ${reducedMotion ? 2 : 12}) · draw ${perf.drawMs.toFixed(2)} ms · sim ${perf.simMs.toFixed(2)} ms<br>static layer built in ${perf.buildMs?.toFixed(1)} ms · ${spriteCache.size} sprite sets cached<br>canvas ${W}×${H} logical · ${mem}<br>${raf ? 'running' : 'paused (hidden or Cards)'}
+    <h4>Variant / theme</h4>${currentKey()} · ${VARIANT.name}<br>${theme().label}
+    <h4>Agents (${agents.length})</h4><table>${rows}</table>
+    <h4>Stage mapping</h4>${Object.entries(theme().districts).map(([k, d]) => `<span style="color:${d.color}">${k}</span> → ${d.label}`).join('<br>')}
+    <br>tools: ${Object.entries(TOOL_STAGE).map(([t, s]) => `${t}→${s}`).join(', ')}<br>status "waiting" → waiting · state idle → idle · no tool → plan`;
+  if (!cardsBox.hidden) cardsBox.innerHTML = agents.filter((a) => a.kind === 'session').map((a) => `<article><b>${a.name}</b><br>${a.state} · ${a.lastTool ?? '—'}</article>`).join('');
+}, 250);
+
+setVariant(params.get('variant') in VARIANTS ? params.get('variant') : 'A');
+for (let i = 0; i < 5; i++) addSession();
+addSubagent(agents[0]);
+raf = requestAnimationFrame(frame);
+</script>
+</body>
+</html>
