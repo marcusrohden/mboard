@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.23.0](https://github.com/marcusrohden/mboard/compare/v0.22.0...v0.23.0) (2026-12-13)
+
+### Features
+
+* show agents' context use and background work, named by folder ([#56](https://github.com/marcusrohden/mboard/pull/56)) ([e8e8ea0](https://github.com/marcusrohden/mboard/commit/e8e8ea06fbf0c4e45e6b826444a19c8533d4fe72))
+
 ## [0.22.0](https://github.com/marcusrohden/mboard/compare/v0.21.0...v0.22.0) (2026-12-13)
 
 ### Features
