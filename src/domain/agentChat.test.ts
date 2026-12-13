@@ -242,6 +242,31 @@ describe('readHandoffNote', () => {
     expect(handoffNoteOf(reading)).toBe('## The note');
   });
 
+  it('abandons a note the person follows with a message of their own', () => {
+    const reading = readHandoffNote(
+      NO_HANDOFF_NOTE,
+      [
+        asked,
+        ended('a1', [{ type: 'text', text: 'NOTE' }]),
+        typed('u2', 'also cover X'),
+        ended('a2', [{ type: 'text', text: 'ok' }]),
+      ],
+      ASK,
+    );
+    expect(reading.state).toBe('abandoned');
+    expect(handoffNoteOf(reading)).toBeNull();
+  });
+
+  it('tells the blocks of one message apart by request when they carry no message id', () => {
+    const block = (uuid: string, content: unknown[]) => ({ ...ended(uuid, content), requestId: 'req_1' });
+    const reading = readHandoffNote(
+      NO_HANDOFF_NOTE,
+      [asked, block('b1', [{ type: 'thinking', thinking: '' }]), block('b2', [{ type: 'text', text: 'The note.' }])],
+      ASK,
+    );
+    expect(handoffNoteOf(reading)).toBe('The note.');
+  });
+
   it('drops a preamble before a server tool call too', () => {
     const reading = readHandoffNote(
       NO_HANDOFF_NOTE,

@@ -34,6 +34,8 @@ const MAX_UNSENT_NOTES = 16;
 export const HandoffMessage = {
   running: 'A handoff is under way. Wait for it to finish.',
   noNote: "Claude didn't write its handoff note in time, so nothing was cleared.",
+  emptyTurn: 'Claude ended its turn without writing a handoff note, so nothing was cleared.',
+  busyAfterNote: 'The session stayed busy after Claude wrote its handoff note, so nothing was cleared.',
   movedOn: 'The session moved on before Claude wrote its handoff note, so nothing was cleared.',
   stopped: 'The handoff was stopped, and nothing was cleared.',
   failedTurn: "Claude's turn ended in an error before its handoff note, so nothing was cleared.",
@@ -76,6 +78,8 @@ interface Job extends HandoffTarget {
   tail: TranscriptTail;
   reading: HandoffNoteReading;
   note: string | null;
+  /** When Claude's turn ended with the note, from which the session has as long again to be ready for `/clear`. */
+  noteSeenAt: number | null;
   /** The session the pane runs after `/clear`, once one other than the original is seen. */
   freshSessionId: string | null;
 }
@@ -119,6 +123,7 @@ export class Handoffs {
       tail: new TranscriptTail(),
       reading: NO_HANDOFF_NOTE,
       note: null,
+      noteSeenAt: null,
       freshSessionId: null,
     };
     this.#jobs.set(target.paneId, job);
@@ -129,6 +134,7 @@ export class Handoffs {
       if (this.#isCurrent(job)) this.#jobs.delete(target.paneId);
       throw error;
     }
+    if (!this.#isCurrent(job)) return;
     job.isAsking = false;
     this.#startTimer();
     this.#options.onChange(target.paneId);
@@ -225,6 +231,8 @@ export class Handoffs {
       return this.#fail(job, HandoffMessage.movedOn);
     }
     const note = handoffNoteOf(job.reading);
+    if (note === null && job.reading.state === 'final') return this.#fail(job, HandoffMessage.emptyTurn);
+    if (note !== null) job.noteSeenAt ??= now;
     const runsTheSession = agent !== undefined && agent.sessionId === job.sessionId;
     if (note !== null && runsTheSession && isReady(agent)) {
       if (continuationPrompt(note).length > MAX_CHAT_MESSAGE_LENGTH) return this.#fail(job, HandoffMessage.tooLong);
@@ -233,7 +241,11 @@ export class Handoffs {
       await this.#typeClear(job);
       return;
     }
-    if (now - job.startedAt > this.#options.writeTimeoutMs) this.#fail(job, HandoffMessage.noNote);
+    if (job.noteSeenAt === null && now - job.startedAt > this.#options.writeTimeoutMs) {
+      this.#fail(job, HandoffMessage.noNote);
+    } else if (job.noteSeenAt !== null && now - job.noteSeenAt > this.#options.writeTimeoutMs) {
+      this.#fail(job, HandoffMessage.busyAfterNote);
+    }
   }
 
   async #stepClearing(job: Job): Promise<void> {

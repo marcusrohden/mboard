@@ -266,6 +266,18 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
+  it('lets an answer through when only a timer or spinner on the screen has moved, but never against a blank one', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = '✻ Waiting… (12s · 3.4k tokens)\nAllow Bash?\n❯ 1. Yes';
+    const chat = createService(fake);
+    const shown = (await chat.watch(KEY())).screen ?? '';
+    fake.terminal.screen = '✶ Waiting… (13s · 3.5k tokens)\nAllow Bash?\n❯ 1. Yes';
+    await chat.answer(KEY(), ['1'], shown);
+    await expect(chat.answer(KEY(), ['1'], '  ')).rejects.toThrow(ChatMessage.screenChanged);
+    expect(fake.pressed).toEqual([['1']]);
+    chat.close();
+  });
+
   it('presses an answer key only while the terminal shows what the person saw, but Esc always', async () => {
     const fake = fakeHerdr('blocked');
     const chat = createService(fake);
@@ -387,6 +399,52 @@ describe('AgentChatService handoff', () => {
     await chat.stepHandoffs();
     expect(fake.typed).toEqual([HANDOFF_PROMPT]);
     expect(notices).toEqual([name === 'an API error' ? HandoffMessage.failedTurn : HandoffMessage.stopped]);
+    chat.close();
+  });
+
+  it('stops, clearing nothing, when the person sends a message after the note', async () => {
+    const fake = fakeHerdr();
+    const chat = createService(fake);
+    await chat.command(KEY(), 'handoff');
+    fake.pane.status = 'working';
+    await chat.stepHandoffs();
+    await appendFile(transcript, line(reply('NOTE')) + line(prompt('also cover X')) + line(reply('ok')));
+    fake.pane.status = 'idle';
+    await chat.stepHandoffs();
+    expect(fake.typed).toEqual([HANDOFF_PROMPT]);
+    expect(notices).toEqual([HandoffMessage.stopped]);
+    chat.close();
+  });
+
+  it('gives up at once when Claude ends its turn without a note', async () => {
+    const fake = fakeHerdr();
+    const chat = createService(fake);
+    await chat.command(KEY(), 'handoff');
+    const thinking = {
+      ...reply('x'),
+      message: { id: 'm1', stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' }] },
+    };
+    const next = { ...reply('y', 'tool_use'), message: { id: 'm2', stop_reason: 'tool_use', content: [] } };
+    await appendFile(
+      transcript,
+      line(thinking) + line({ ...prompt('<task-notification>t</task-notification>') }) + line(next),
+    );
+    await chat.stepHandoffs();
+    expect(notices).toEqual([HandoffMessage.emptyTurn]);
+    chat.close();
+  });
+
+  it('says the session stayed busy when the note was written but Claude never went idle', async () => {
+    const fake = fakeHerdr();
+    const chat = createService(fake);
+    await chat.command(KEY(), 'handoff');
+    fake.pane.status = 'working';
+    await appendFile(transcript, line(reply('the note')));
+    await chat.stepHandoffs();
+    elapsed += 1001;
+    await chat.stepHandoffs();
+    expect(notices).toEqual([HandoffMessage.busyAfterNote]);
+    expect(fake.typed).not.toContain('/clear');
     chat.close();
   });
 

@@ -75,15 +75,20 @@ interface Continuation {
   paneId: string;
 }
 
-/** Whether two reads of a terminal show the same thing, ignoring trailing spaces and blank lines. */
+const SPINNER_GLYPHS = /[·✢✳✶✻✽*⏺◐◓◑◒⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/g;
+
+/**
+ * Whether two reads of a terminal show the same prompt. What ticks while Claude waits, such as an elapsed time, a
+ * token count or a spinner, is left out, as are trailing spaces and blank lines.
+ */
 function sameScreen(one: string, other: string): boolean {
-  const lines = (screen: string): string =>
+  const steady = (screen: string): string =>
     screen
       .split('\n')
-      .map((line) => line.trimEnd())
+      .map((line) => line.replace(SPINNER_GLYPHS, '').replace(/\d+/g, '#').trimEnd())
       .join('\n')
       .trimEnd();
-  return lines(one) === lines(other);
+  return steady(one) === steady(other);
 }
 
 function configDirOf(key: string): string {
@@ -212,7 +217,8 @@ export class AgentChatService {
         this.#handoffs.cancel(agent.paneId);
       } else {
         const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
-        if (screen === null || sameScreen(screen, shown) === false) throw new Error(ChatMessage.screenChanged);
+        const isSeen = screen !== null && shown.trim() !== '' && sameScreen(screen, shown);
+        if (!isSeen) throw new Error(ChatMessage.screenChanged);
       }
       await this.#sendKeys(agent, keys);
     });
@@ -355,7 +361,8 @@ export class AgentChatService {
       if (agent !== null) this.#noteContinuation(watched, agent);
       watched.agent = agent;
       watched.isHerdrAnswering = true;
-      watched.screen = agent?.status === 'blocked' ? await herdr.screen(agent.paneId).catch(() => null) : null;
+      const screen = agent?.status === 'blocked' ? await herdr.screen(agent.paneId).catch(() => null) : null;
+      watched.screen = screen?.trim() ? screen : null;
     } catch (error) {
       watched.agent = null;
       watched.screen = null;

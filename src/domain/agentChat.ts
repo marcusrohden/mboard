@@ -176,9 +176,11 @@ function isSyntheticReply(entry: Entry): boolean {
   return entry['isApiErrorMessage'] === true || (isRecord(message) && message['model'] === SYNTHETIC_MODEL);
 }
 
+/** The message an assistant entry is a block of: its message id, else the API request it came from. */
 function messageIdOf(entry: Entry): string | null {
   const message = entry['message'];
-  return isRecord(message) && typeof message['id'] === 'string' ? message['id'] : null;
+  if (isRecord(message) && typeof message['id'] === 'string') return message['id'];
+  return typeof entry['requestId'] === 'string' ? entry['requestId'] : null;
 }
 
 /** Whether an entry hands Claude something new to work on: anything from the person or the harness but a tool result. */
@@ -203,11 +205,17 @@ function readReply(reading: HandoffNoteReading, entry: Entry): HandoffNoteReadin
   return { state: 'written', parts, endedBy: reading.endedBy ?? messageIdOf(entry) };
 }
 
-/** Reads one entry once the turn has ended: blocks of the same last message still count, anything else ends it. */
+/**
+ * Reads one entry once the turn has ended: blocks of the same last message still count, and keep the note written;
+ * anything else Claude or the harness adds ends it.
+ */
 function readAfterTurn(reading: HandoffNoteReading, entry: Entry): HandoffNoteReading {
   const isSameMessage =
     entry['type'] === 'assistant' && reading.endedBy !== null && messageIdOf(entry) === reading.endedBy;
-  if (isSameMessage) return readReply(reading, entry);
+  if (isSameMessage) {
+    const next = readReply(reading, entry);
+    return next.state === 'failed' ? next : { ...next, state: 'written', endedBy: reading.endedBy };
+  }
   if (entry['type'] === 'assistant' || isNewInput(entry)) return { ...reading, state: 'final' };
   return reading;
 }
@@ -216,9 +224,9 @@ function readAfterTurn(reading: HandoffNoteReading, entry: Entry): HandoffNoteRe
  * Reads newly appended transcript entries, oldest first, for Claude's handoff note: what Claude says after the
  * person's message that is exactly `ask`, from its last tool call to the end of its turn, so a preamble before it
  * looked around is left out. Claude Code writes a message one block per entry, so the blocks of the message that
- * ended the turn all count; whatever follows them, such as a turn a background task's notice starts, doesn't. An
- * interrupt or any other message from the person while Claude writes abandons the note, and a reply Claude Code
- * wrote itself fails it. A later sight of the ask starts it again. Pure: returns a new reading.
+ * ended the turn all count; whatever Claude or the harness adds after them, such as a turn a background task's
+ * notice starts, doesn't. An interrupt or any other message from the person, before or after the note, abandons it,
+ * since `/clear` would wipe what they started; a reply Claude Code wrote itself fails it. A later sight of the ask starts it again. Pure: returns a new reading.
  */
 export function readHandoffNote(
   reading: HandoffNoteReading,
@@ -230,19 +238,27 @@ export function readHandoffNote(
   for (const entry of entries) {
     if (!isRecord(entry) || entry['isSidechain'] === true) continue;
     const sent = sentMessageOf(entry);
+    const isPersonsInput = sent !== null || isInterruptNote(entry);
     if (sent !== null && normalised(sent) === target) {
       next = { state: 'writing', parts: [], endedBy: null };
+    } else if (next.state === 'waiting' || next.state === 'abandoned' || next.state === 'failed') {
+      continue;
+    } else if (isPersonsInput) {
+      next = { state: 'abandoned', parts: [], endedBy: null };
+    } else if (next.state === 'final') {
+      continue;
     } else if (next.state === 'written') {
       next = readAfterTurn(next, entry);
-    } else if (next.state !== 'writing') {
-      continue;
-    } else if (sent !== null || isInterruptNote(entry)) {
-      next = { state: 'abandoned', parts: [], endedBy: null };
     } else if (entry['type'] === 'assistant') {
       next = readReply(next, entry);
     }
   }
   return next;
+}
+
+/** Whether Claude's turn has ended, with or without a note in it. */
+export function hasTurnEnded(reading: HandoffNoteReading): boolean {
+  return reading.state === 'written' || reading.state === 'final';
 }
 
 /** The note, once Claude's turn has ended with one written, else `null`. */

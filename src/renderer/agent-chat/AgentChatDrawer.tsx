@@ -213,7 +213,7 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue, takesFo
       <p role="status" className={styles.notice} hidden={!isHandingOff}>
         {chat?.handoff ? HANDOFF_LABELS[chat.handoff] : ''}
       </p>
-      {chat?.unsentNote != null && (
+      {chat?.unsentNote != null && status !== null && (
         <section className={styles.unsent} aria-label="Handoff note not sent">
           <p className={styles.unsentText}>The handoff note didn&apos;t reach the fresh session.</p>
           <Button variant="quiet" onClick={() => setDraft(chat.unsentNote ?? '')}>
