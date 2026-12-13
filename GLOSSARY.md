@@ -71,7 +71,9 @@ Terms used across mboard's code, specs and tickets. Use these words; avoid the l
 - **Agent prompt**: what the agent starts with: the latest version of the chosen saved prompt, its prompt tags as words, and what they mean. Then every live task in the **agent's columns** and in the columns its tags name, grouped by project, each with its column, its age and its dates. _Avoid_: context file.
 - **Agent's columns**: the columns, chosen in Settings, whose tasks go into the agent prompt. Done unless changed. A prompt's column tags add their columns for that prompt.
 - **Agents view**: the view that replaces the board with every **agent session** on this Mac, as the **agents city** or as cards, turned on and off by the header's **Agents** (⇧⌘K). It is the same on every profile (ADR 0022). _Avoid_: fleet view, dashboard, sessions view.
-- **Agents city**: the Agents view drawn as a pixel-art neon street, where each agent session walks to the **district** for its **stage** (ADR 0024). _Avoid_: game, animation, map.
+- **Agents city**: the Agents view drawn as a pixel-art scene, where each agent session walks to where its **stage** is done: the neon street (ADR 0024) or the **HQ** (ADR 0028). _Avoid_: game, animation, map.
+- **HQ**: the agents city as a top-down room, with a **station** for each stage (ADR 0028). _Avoid_: office view, map.
+- **Station**: the desk, corner or annex in the HQ for one stage, named on a pill such as RESEARCHING. _Avoid_: workstation, district (that's the street's).
 - **Context use**: how full an agent's context window is, from the tokens at its latest reply and the window its model has. Past 30% it is flagged with a warning sign (ADR 0026). _Avoid_: memory, token count.
 - **Background work**: tasks an agent started with `run_in_background` that haven't reported back. An idle agent with background work isn't on a break: it stays where it worked (ADR 0026). _Avoid_: job, process.
 - **Chat drawer**: the panel beside the Agents view that shows one agent session's conversation and, for one in Herdr, replies to it (ADR 0027). _Avoid_: chat window, console, terminal.
