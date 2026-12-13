@@ -4,6 +4,7 @@ import type {
   AgeThresholdsSetting,
   AgentLauncher,
   AgentPromptStore,
+  AgentSessions,
   AppUpdates,
   BoardService,
   BoardSetupService,
@@ -16,6 +17,7 @@ import {
   readAgeThresholds,
   readAgentPromptDraft,
   readAgentPromptId,
+  readAgentSessionKey,
   readAgentSettings,
   readBoolean,
   readFolderPath,
@@ -27,6 +29,7 @@ import {
   readProfileId,
   readProfileName,
   readProjectColour,
+  readProcessId,
   readProjectName,
   readRevertExpectation,
   readStatus,
@@ -45,6 +48,7 @@ export interface InvokeHandlerDependencies {
   ageThresholds: Pick<AgeThresholdsSetting, 'get' | 'set'>;
   agent: AgentLauncher;
   agentPrompts: AgentPromptStore;
+  agentSessions: AgentSessions;
   appUpdates: AppUpdates;
   /** Claims a pending request from the menu to open Settings. */
   settingsRequests: { take(): boolean };
@@ -200,6 +204,19 @@ function agentHandlers({ agent, agentPrompts }: InvokeHandlerDependencies) {
   };
 }
 
+function agentSessionHandlers({ agentSessions }: InvokeHandlerDependencies) {
+  return {
+    watchAgentSessions: withoutArguments(() => agentSessions.watch()),
+    unwatchAgentSessions: withoutArguments(() => agentSessions.unwatch()),
+    stopAgentSession: async (...args: unknown[]) => {
+      const [key, pid, force] = expectArguments(args, 3);
+      await agentSessions.stop(readAgentSessionKey(key), readProcessId(pid), readBoolean(force, 'force'));
+    },
+    openAgentSession: async (...args: unknown[]) =>
+      agentSessions.open(readAgentSessionKey(expectArguments(args, 1)[0])),
+  };
+}
+
 function appHandlers({ appUpdates, settingsRequests, openExternal }: InvokeHandlerDependencies) {
   return {
     openLink: async (...args: unknown[]) => openExternal(readOpenableLink(expectArguments(args, 1)[0])),
@@ -224,6 +241,7 @@ export function createInvokeHandlers(dependencies: InvokeHandlerDependencies): I
     ...platformHandlers(dependencies),
     ...settingsHandlers(dependencies),
     ...agentHandlers(dependencies),
+    ...agentSessionHandlers(dependencies),
     ...appHandlers(dependencies),
   };
   return allPresentable(handlers);

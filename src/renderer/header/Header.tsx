@@ -16,6 +16,7 @@ interface HeaderProps {
   criteria: FilterCriteria;
   projects: readonly string[];
   isArchivedView: boolean;
+  isAgentsView: boolean;
   isFilterActive: boolean;
   boardLayout: BoardLayout;
   /** The agent's columns as a phrase, such as `In progress and Done`, or `null` while they load. */
@@ -23,6 +24,7 @@ interface HeaderProps {
   searchRef: Ref<HTMLInputElement>;
   dispatch: (action: FilterAction) => void;
   onToggleArchived: () => void;
+  onToggleAgents: () => void;
   onOpenAgent: () => void;
   onNewTask: () => void;
   onToggleBoardLayout: () => void;
@@ -37,22 +39,24 @@ const LAYOUT_TOGGLE = {
 
 /**
  * The board header: the active profile's name, which opens the list of profiles, search, filters, Clear, the
- * Archived toggle, Open agent, New task, the board layout toggle and the Settings gear, each showing its Command
- * shortcut. Open agent opens the dialog where a saved prompt is chosen, edited and started, so it works even while
- * the agent's columns are empty. The layout toggle shows the layout it switches to, and is off in the archived
- * view, which has no columns.
+ * Archived and Agents toggles, Open agent, New task, the board layout toggle and the Settings gear, each showing its
+ * Command shortcut. Open agent opens the dialog where a saved prompt is chosen, edited and started, so it works even
+ * while the agent's columns are empty. The layout toggle shows the layout it switches to, and is off in the archived
+ * and Agents views, which have no columns. The Agents view shows sessions, not tasks, so search and filters hide there.
  */
 export function Header({
   boardName,
   criteria,
   projects,
   isArchivedView,
+  isAgentsView,
   isFilterActive,
   boardLayout,
   agentColumns,
   searchRef,
   dispatch,
   onToggleArchived,
+  onToggleAgents,
   onOpenAgent,
   onNewTask,
   onToggleBoardLayout,
@@ -65,37 +69,49 @@ export function Header({
       <h1 className={styles.name}>
         <ProfileMenu fallbackName={boardName} />
       </h1>
-      <span className={styles.searchBox}>
-        <input
-          ref={searchRef}
-          type="search"
-          aria-label="Search tasks"
-          placeholder="Search tasks"
-          className={styles.search}
-          value={criteria.query}
-          {...shortcutAttributes('focusSearch')}
-          onChange={(event) => dispatch({ type: 'setQuery', query: event.target.value })}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') event.currentTarget.blur();
-          }}
-        />
-        <ShortcutHint id="focusSearch" className={styles.searchHint} />
-      </span>
-      <FilterControls
-        criteria={criteria}
-        projects={projects}
-        showBoardOnlyFilters={!isArchivedView}
-        dispatch={dispatch}
-        onEditProject={onEditProject}
-      />
-      {isFilterActive && (
-        <Button variant="quiet" shortcut="clearFilters" onClick={() => dispatch({ type: 'clear' })}>
-          Clear
-        </Button>
+      {!isAgentsView && (
+        <>
+          <span className={styles.searchBox}>
+            <input
+              ref={searchRef}
+              type="search"
+              aria-label="Search tasks"
+              placeholder="Search tasks"
+              className={styles.search}
+              value={criteria.query}
+              {...shortcutAttributes('focusSearch')}
+              onChange={(event) => dispatch({ type: 'setQuery', query: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') event.currentTarget.blur();
+              }}
+            />
+            <ShortcutHint id="focusSearch" className={styles.searchHint} />
+          </span>
+          <FilterControls
+            criteria={criteria}
+            projects={projects}
+            showBoardOnlyFilters={!isArchivedView}
+            dispatch={dispatch}
+            onEditProject={onEditProject}
+          />
+          {isFilterActive && (
+            <Button variant="quiet" shortcut="clearFilters" onClick={() => dispatch({ type: 'clear' })}>
+              Clear
+            </Button>
+          )}
+        </>
       )}
       <div className={styles.actions}>
         <Button aria-pressed={isArchivedView} shortcut="toggleArchived" onClick={onToggleArchived}>
           Archived
+        </Button>
+        <Button
+          aria-pressed={isAgentsView}
+          title="Show the Claude Code sessions running on this Mac"
+          shortcut="toggleAgents"
+          onClick={onToggleAgents}
+        >
+          Agents
         </Button>
         <Button
           title={`Choose a prompt and open your agent with the tasks in ${agentColumns ?? 'its columns'}`}
@@ -113,7 +129,7 @@ export function Header({
           aria-label={layoutToggle.label}
           title={`${layoutToggle.label} (${formatShortcut('toggleBoardLayout')})`}
           shortcut="toggleBoardLayout"
-          disabled={isArchivedView}
+          disabled={isArchivedView || isAgentsView}
           onClick={onToggleBoardLayout}
         >
           {layoutToggle.icon}

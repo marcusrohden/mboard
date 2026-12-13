@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_AGENT_SETTINGS } from '../../domain';
 import type {
   AgeThresholds,
+  AgentSessionsSnapshot,
   AgentSettings,
   AppState,
   AppUpdateStatus,
@@ -39,6 +40,7 @@ describe('bridgeRendererEvents', () => {
     const ageThresholds = listenerSlot<AgeThresholds>();
     const agent = listenerSlot<AgentSettings>();
     const appUpdates = listenerSlot<AppUpdateStatus>();
+    const agentSessions = listenerSlot<AgentSessionsSnapshot>();
     let minute = 0;
     const snapshotAt = (): BoardSnapshot => ({
       tasks: [],
@@ -55,6 +57,7 @@ describe('bridgeRendererEvents', () => {
       ageThresholds: { onChange: ageThresholds.subscribe },
       agent: { onSettingsChange: agent.subscribe },
       appUpdates: { onChange: appUpdates.subscribe },
+      agentSessions: { onChange: agentSessions.subscribe },
     };
     const send = vi.fn();
     const stop = bridgeRendererEvents(sources, send);
@@ -67,6 +70,7 @@ describe('bridgeRendererEvents', () => {
     ageThresholds.emit({ nudgeFrom: 3, stallingFrom: 5, staleFrom: 8 });
     agent.emit({ ...DEFAULT_AGENT_SETTINGS, columns: ['In progress', 'Done'] });
     appUpdates.emit({ currentVersion: '0.1.0', stage: { kind: 'checking' } });
+    agentSessions.emit({ sessions: [], now: 5 });
     minute = 1;
     vi.advanceTimersByTime(SNAPSHOT_REFRESH_INTERVAL_MS);
 
@@ -79,13 +83,14 @@ describe('bridgeRendererEvents', () => {
       ['ageThresholds', { nudgeFrom: 3, stallingFrom: 5, staleFrom: 8 }],
       ['agentSettings', { ...DEFAULT_AGENT_SETTINGS, columns: ['In progress', 'Done'] }],
       ['appUpdateStatus', { currentVersion: '0.1.0', stage: { kind: 'checking' } }],
+      ['agentSessions', { sessions: [], now: 5 }],
       ['snapshot', expect.objectContaining({ now: 'minute 1' })],
     ]);
 
     stop();
     vi.advanceTimersByTime(SNAPSHOT_REFRESH_INTERVAL_MS * 3);
-    expect(send).toHaveBeenCalledTimes(9);
-    const slots = [board, appState, profiles, banner, preferences, ageThresholds, agent, appUpdates];
-    expect(slots.map((slot) => slot.count)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(send).toHaveBeenCalledTimes(10);
+    const slots = [board, appState, profiles, banner, preferences, ageThresholds, agent, appUpdates, agentSessions];
+    expect(slots.map((slot) => slot.count)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 });
