@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.22.0](https://github.com/marcusrohden/mboard/compare/v0.21.0...v0.22.0) (2026-12-13)
+
+### Features
+
+* make the agents city fill the Agents view ([#55](https://github.com/marcusrohden/mboard/pull/55)) ([b483f97](https://github.com/marcusrohden/mboard/commit/b483f970e060fab4eef8207a1e477fe7f7ac0a93))
+
 ## [0.21.0](https://github.com/marcusrohden/mboard/compare/v0.20.1...v0.21.0) (2026-12-13)
 
 ### Features
