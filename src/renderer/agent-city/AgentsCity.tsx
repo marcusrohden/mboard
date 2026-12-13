@@ -21,6 +21,7 @@ interface AgentsCityProps {
   sessions: readonly AgentSession[];
   now: number;
   actions: AgentSessionActions;
+  onChat: (key: string) => void;
 }
 
 type Selected =
@@ -60,7 +61,7 @@ function popoverPlacement(anchor: Point | undefined, { scale, width, height }: C
  * use, shows its card, with Open and Stop for a session. The canvas is drawn by `CityEngine` outside React, so a
  * frame never re-renders.
  */
-export function AgentsCity({ sessions, now, actions }: AgentsCityProps) {
+export function AgentsCity({ sessions, now, actions, onChat }: AgentsCityProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -156,6 +157,10 @@ export function AgentsCity({ sessions, now, actions }: AgentsCityProps) {
                   isOpening={actions.isOpening(selected.session.key)}
                   onOpen={() => actions.open(selected.session.key)}
                   onStop={(force) => actions.requestStop(selected.session, force)}
+                  onChat={() => {
+                    setSelectedKey(null);
+                    onChat(selected.session.key);
+                  }}
                 />
               ) : (
                 <SubagentDetails subagent={selected.subagent} parent={selected.session} />

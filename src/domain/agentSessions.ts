@@ -245,6 +245,11 @@ function typedPrompt(entry: TranscriptEntry): string | null {
   return text === '' ? null : cleanPrompt(text);
 }
 
+/** `text` without the blocks the harness adds to a turn, such as system reminders, trimmed. */
+export function withoutHarnessBlocks(text: string): string {
+  return text.replace(INJECTED_BLOCK, '').trim();
+}
+
 function cleanPrompt(text: string): string | null {
   const withoutInjected = text.replace(INJECTED_BLOCK, '').trim();
   return withoutInjected === '' ? null : truncate(withoutInjected);

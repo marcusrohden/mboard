@@ -21,8 +21,11 @@ import type {
   TaskId,
 } from '../shared/contract';
 import type {
+  AgentChatSnapshot,
   AgentSessionOpened,
   AgentSessionsSnapshot,
+  ChatCommand,
+  ChatKey,
   BoardSettings,
   ProfileId,
   ProfileLibrary,
@@ -366,5 +369,23 @@ export interface AgentSessions {
    */
   open(key: string): Promise<AgentSessionOpened>;
   /** Stops reading for good, when mboard quits. */
+  close(): void;
+}
+
+/**
+ * The conversation of one agent session at a time, for the chat drawer (ADR 0027): read from its transcript while
+ * watched, and replied to through Herdr.
+ */
+export interface AgentChat {
+  /** Tells `listener` each change to the conversation followed. Returns a function that stops listening. */
+  onChange(listener: (snapshot: AgentChatSnapshot) => void): () => void;
+  /** Starts following `key`, or keeps following it for another watch period. */
+  watch(key: string): Promise<AgentChatSnapshot>;
+  unwatch(): void;
+  /** @throws Error with a user-presentable message when the message can't be sent. */
+  send(key: string, text: string): Promise<void>;
+  interrupt(key: string): Promise<void>;
+  answer(key: string, keys: readonly ChatKey[]): Promise<void>;
+  command(key: string, command: ChatCommand): Promise<void>;
   close(): void;
 }

@@ -1,3 +1,5 @@
+import { useCallback, useState } from 'react';
+import { AgentChatDrawer } from '../agent-chat/AgentChatDrawer';
 import { AgentsCity } from '../agent-city/AgentsCity';
 import { AgentSessionCard } from './AgentSessionCard';
 import { useAgentSessionActions } from './use-agent-session-actions';
@@ -19,6 +21,8 @@ export function AgentsView() {
   const snapshot = useAgentSessions();
   const { layout, setLayout } = useAgentsLayout();
   const actions = useAgentSessionActions(snapshot?.sessions);
+  const [chatKey, setChatKey] = useState<string | null>(null);
+  const closeChat = useCallback(() => setChatKey(null), []);
 
   if (snapshot === null) {
     return (
@@ -29,48 +33,59 @@ export function AgentsView() {
   }
 
   return (
-    <div className={styles.view} data-scroll-container>
-      <div className={styles.toolbar}>
-        <div className={styles.layouts} role="group" aria-label="Show agents as">
-          {LAYOUTS.map((option) => (
-            <button
-              key={option.layout}
-              type="button"
-              className={styles.layoutButton}
-              aria-pressed={layout === option.layout}
-              onClick={() => setLayout(option.layout)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      </div>
-      {snapshot.sessions.length === 0 && (
-        <p className={styles.empty}>
-          No Claude Code sessions are running on this Mac. Sessions in the cloud, on the web or on your phone don&apos;t
-          show here.
-        </p>
-      )}
-      {layout === 'city' ? (
-        <AgentsCity sessions={snapshot.sessions} now={snapshot.now} actions={actions} />
-      ) : (
-        snapshot.sessions.length > 0 && (
-          <div className={styles.grid}>
-            {snapshot.sessions.map((session) => (
-              <AgentSessionCard
-                key={session.key}
-                session={session}
-                now={snapshot.now}
-                stopProgress={actions.stopProgressOf(session)}
-                isOpening={actions.isOpening(session.key)}
-                onOpen={() => actions.open(session.key)}
-                onStop={(force) => actions.requestStop(session, force)}
-              />
+    <div className={styles.layout}>
+      <div className={styles.view} data-scroll-container>
+        <div className={styles.toolbar}>
+          <div className={styles.layouts} role="group" aria-label="Show agents as">
+            {LAYOUTS.map((option) => (
+              <button
+                key={option.layout}
+                type="button"
+                className={styles.layoutButton}
+                aria-pressed={layout === option.layout}
+                onClick={() => setLayout(option.layout)}
+              >
+                {option.label}
+              </button>
             ))}
           </div>
-        )
+        </div>
+        {snapshot.sessions.length === 0 && (
+          <p className={styles.empty}>
+            No Claude Code sessions are running on this Mac. Sessions in the cloud, on the web or on your phone
+            don&apos;t show here.
+          </p>
+        )}
+        {layout === 'city' ? (
+          <AgentsCity sessions={snapshot.sessions} now={snapshot.now} actions={actions} onChat={setChatKey} />
+        ) : (
+          snapshot.sessions.length > 0 && (
+            <div className={styles.grid}>
+              {snapshot.sessions.map((session) => (
+                <AgentSessionCard
+                  key={session.key}
+                  session={session}
+                  now={snapshot.now}
+                  stopProgress={actions.stopProgressOf(session)}
+                  isOpening={actions.isOpening(session.key)}
+                  onOpen={() => actions.open(session.key)}
+                  onStop={(force) => actions.requestStop(session, force)}
+                  onChat={() => setChatKey(session.key)}
+                />
+              ))}
+            </div>
+          )
+        )}
+        {actions.confirmation}
+      </div>
+      {chatKey !== null && (
+        <AgentChatDrawer
+          chatKey={chatKey}
+          session={snapshot.sessions.find((session) => session.key === chatKey)}
+          onClose={closeChat}
+          onContinue={setChatKey}
+        />
       )}
-      {actions.confirmation}
     </div>
   );
 }

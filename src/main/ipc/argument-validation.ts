@@ -1,5 +1,8 @@
 import {
   AGENT_PROMPT_MAX_LENGTH,
+  CHAT_COMMANDS,
+  CHAT_KEYS,
+  MAX_CHAT_MESSAGE_LENGTH,
   AGENT_PROMPT_NAME_MAX_LENGTH,
   AGENT_TERMINALS,
   COLUMNS,
@@ -19,6 +22,8 @@ import type {
   AgentPromptDraft,
   AgentPromptId,
   AgentSettings,
+  ChatCommand,
+  ChatKey,
   LocalDate,
   NewTaskInput,
   ProfileId,
@@ -310,4 +315,28 @@ export function readProfileId(value: unknown): ProfileId {
  */
 export function readProfileName(value: unknown): string {
   return readBoundedString(value, "the profile's name", PROFILE_NAME_MAX_LENGTH);
+}
+
+/** A chat message: text, up to the chat's limit. Whether it is empty once trimmed is the service's to say. */
+export function readChatText(value: unknown): string {
+  const text = readString(value, 'the message');
+  if (text.length > MAX_CHAT_MESSAGE_LENGTH) throw invalidRequest('the message is too long');
+  return text;
+}
+
+/** Keys to press in a session: one to eight of the few the chat allows. */
+export function readChatKeys(value: unknown): ChatKey[] {
+  const isAllowed = (key: unknown): key is ChatKey => CHAT_KEYS.includes(key as ChatKey);
+  if (!Array.isArray(value) || value.length === 0 || value.length > 8 || !value.every(isAllowed)) {
+    throw invalidRequest(`the keys must be one to eight of ${CHAT_KEYS.join(', ')}`);
+  }
+  return value;
+}
+
+/** A chat command: compact, clear or handoff. */
+export function readChatCommand(value: unknown): ChatCommand {
+  if (!CHAT_COMMANDS.includes(value as ChatCommand)) {
+    throw invalidRequest(`the command must be one of ${CHAT_COMMANDS.join(', ')}`);
+  }
+  return value as ChatCommand;
 }

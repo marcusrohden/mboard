@@ -2,6 +2,7 @@ import type { AppState, EventName, MboardEventPayloads } from '../../shared/cont
 import type {
   AgeThresholdsSetting,
   AgentLauncher,
+  AgentChat,
   AgentSessions,
   AppUpdates,
   BoardService,
@@ -22,6 +23,7 @@ export interface RendererEventSources {
   agent: Pick<AgentLauncher, 'onSettingsChange'>;
   appUpdates: Pick<AppUpdates, 'onChange'>;
   agentSessions: Pick<AgentSessions, 'onChange'>;
+  agentChat: Pick<AgentChat, 'onChange'>;
 }
 
 /** How often a fresh snapshot is pushed even when nothing changed, so `now` and `today` roll over. */
@@ -51,6 +53,7 @@ export function bridgeRendererEvents(
     sources.agent.onSettingsChange((settings) => send('agentSettings', settings)),
     sources.appUpdates.onChange((status) => send('appUpdateStatus', status)),
     sources.agentSessions.onChange((snapshot) => send('agentSessions', snapshot)),
+    sources.agentChat.onChange((snapshot) => send('agentChat', snapshot)),
   ];
   const refreshTimer = setInterval(() => send('snapshot', sources.board.snapshot()), refreshIntervalMs);
   return () => {

@@ -7,8 +7,42 @@ const execFileAsync = promisify(execFile);
 const HERDR_TIMEOUT_MS = 5000;
 const SHELL_LOOKUP_TIMEOUT_MS = 5000;
 
-/** Runs one Herdr CLI command and resolves with its JSON reply, or `null` when it printed nothing. */
+/**
+ * Runs one Herdr CLI command and resolves with its JSON reply, its text when it isn't JSON (as `agent read`
+ * prints), or `null` when it printed nothing.
+ */
 export type RunHerdr = (args: readonly string[]) => Promise<unknown>;
+
+/** Herdr refused a command, with the code it gave, such as `agent_blocked` or `agent_not_found`. */
+export class HerdrCommandError extends Error {
+  readonly code: string | null;
+
+  constructor(code: string | null) {
+    super("Herdr didn't do what mboard asked. Check that Herdr is running.");
+    this.name = 'HerdrCommandError';
+    this.code = code;
+  }
+}
+
+function parseReply(stdout: string): unknown {
+  if (stdout.trim() === '') return null;
+  try {
+    return JSON.parse(stdout) as unknown;
+  } catch {
+    return stdout;
+  }
+}
+
+/** The code in Herdr's JSON error on stderr, such as `agent_blocked`, or `null`. */
+function errorCodeOf(stderr: unknown): string | null {
+  if (typeof stderr !== 'string') return null;
+  try {
+    const code = (JSON.parse(stderr) as { error?: { code?: unknown } }).error?.code;
+    return typeof code === 'string' ? code : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Herdr isn't installed, or mboard couldn't find it. */
 export class HerdrNotFoundError extends Error {
@@ -36,11 +70,11 @@ export function createHerdrRunner(options: { override: string | undefined; home:
     const bin = await locate();
     try {
       const { stdout } = await execFileAsync(bin, [...args], { timeout: HERDR_TIMEOUT_MS });
-      return stdout.trim() === '' ? null : (JSON.parse(stdout) as unknown);
+      return parseReply(stdout);
     } catch (error) {
       const detail = (error as { stderr?: unknown }).stderr;
-      console.error(`mboard: herdr ${args.join(' ')} failed:`, detail ?? error);
-      throw new Error("Herdr didn't do what mboard asked. Check that Herdr is running.");
+      console.error(`mboard: herdr ${args[0] ?? ''} ${args[1] ?? ''} failed:`, detail ?? error);
+      throw new HerdrCommandError(errorCodeOf(detail));
     }
   };
 }
