@@ -1,0 +1,179 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { subagentCityKey, subagentCityStage, type AgentSession, type Subagent } from '../../domain';
+import { AgentSessionCard } from '../agent-sessions/AgentSessionCard';
+import { SUBAGENT_STATE_LABELS, sessionName } from '../agent-sessions/agent-session-text';
+import type { AgentSessionActions } from '../agent-sessions/use-agent-session-actions';
+import { useLightDismiss } from '../ui/use-light-dismiss';
+import { CityAgentList, subagentLabel } from './CityAgentList';
+import { CITY_HEIGHT, CITY_WIDTH, type Point } from './street-scene';
+import { ACTIVE_CITY_THEME } from './themes';
+import { useCityEngine } from './use-city-engine';
+import { useFittedScale } from './use-fitted-scale';
+import styles from './AgentsCity.module.css';
+
+const POPOVER_ID = 'agents-city-popover';
+const POPOVER_WIDTH = 380;
+const POPOVER_GAP = 12;
+const POPOVER_MIN_ROOM_ABOVE = 300;
+const POPOVER_LEFT_OF_AGENT = 40;
+
+interface AgentsCityProps {
+  sessions: readonly AgentSession[];
+  now: number;
+  actions: AgentSessionActions;
+}
+
+type Selected =
+  | { kind: 'session'; session: AgentSession }
+  | { kind: 'subagent'; session: AgentSession; subagent: Subagent };
+
+/** The session or still-running subagent with this key: a done subagent has left the city. */
+function findSelected(sessions: readonly AgentSession[], key: string | null): Selected | null {
+  if (key === null) return null;
+  for (const session of sessions) {
+    if (session.key === key) return { kind: 'session', session };
+    const subagent = session.subagents.find(
+      (candidate) => subagentCityKey(session.key, candidate.id) === key && subagentCityStage(candidate) !== null,
+    );
+    if (subagent !== undefined) return { kind: 'subagent', session, subagent };
+  }
+  return null;
+}
+
+/**
+ * Where the popover goes: above the agent when there's room in the street, else below it, sliding left to stay
+ * inside the city's width.
+ */
+function popoverPlacement(anchor: Point | undefined, scale: number, width: number): CSSProperties {
+  const point = anchor ?? { x: CITY_WIDTH / 2, y: CITY_HEIGHT };
+  const left = Math.max(0, Math.min(point.x * scale - POPOVER_LEFT_OF_AGENT, width - POPOVER_WIDTH));
+  const roomAbove = point.y * scale - POPOVER_GAP * scale;
+  if (roomAbove >= POPOVER_MIN_ROOM_ABOVE) {
+    return { left, bottom: CITY_HEIGHT * scale - roomAbove, maxHeight: roomAbove };
+  }
+  return { left, top: point.y * scale + POPOVER_GAP };
+}
+
+/**
+ * The Agents view as a street at night (ADR 0024): each session walks to the district for what it is doing, and
+ * its subagents fly there as drones. Clicking one, or choosing it in the agent list the keyboard and screen readers
+ * use, shows its card, with Open and Stop for a session. The canvas is drawn by `CityEngine` outside React, so a
+ * frame never re-renders.
+ */
+export function AgentsCity({ sessions, now, actions }: AgentsCityProps) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const entryRefs = useRef(new Map<string, HTMLButtonElement>());
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const [openedFromList, setOpenedFromList] = useState<string | null>(null);
+  const scale = useFittedScale(boxRef);
+  const { engineRef, selectedAnchor } = useCityEngine(canvasRef, {
+    sessions,
+    theme: ACTIVE_CITY_THEME,
+    selectedKey: selectedKey ?? focusedKey,
+  });
+
+  const selected = useMemo(() => findSelected(sessions, selectedKey), [sessions, selectedKey]);
+  const isOpen = selected !== null;
+  const close = (): void => {
+    setSelectedKey(null);
+    if (openedFromList !== null) entryRefs.current.get(openedFromList)?.focus();
+    setOpenedFromList(null);
+  };
+  useEffect(() => {
+    if (selectedKey !== null && !isOpen) setSelectedKey(null);
+  }, [isOpen, selectedKey]);
+  useEffect(() => {
+    if (isOpen) popoverRef.current?.focus();
+  }, [isOpen, selectedKey]);
+  useLightDismiss(popoverRef, close);
+
+  function pick(event: MouseEvent<HTMLCanvasElement>): void {
+    const box = event.currentTarget.getBoundingClientRect();
+    const point: Point = {
+      x: ((event.clientX - box.left) / box.width) * CITY_WIDTH,
+      y: ((event.clientY - box.top) / box.height) * CITY_HEIGHT,
+    };
+    setOpenedFromList(null);
+    setSelectedKey(engineRef.current?.agentAt(point) ?? null);
+  }
+
+  function openFromList(key: string): void {
+    setOpenedFromList(key);
+    setSelectedKey(key);
+  }
+
+  const width = CITY_WIDTH * scale;
+  const theme = ACTIVE_CITY_THEME;
+  return (
+    <section className={styles.city} aria-label="Agents city">
+      <div ref={boxRef} className={styles.box}>
+        <div className={styles.stage} style={{ width, height: CITY_HEIGHT * scale }}>
+          <div
+            className={styles.frame}
+            data-scanlines={theme.frame.scanlines}
+            style={{
+              background: theme.ink,
+              boxShadow: `0 0 0 1px ${theme.frame.border}, 0 0 24px ${theme.frame.glow}`,
+            }}
+          >
+            <canvas ref={canvasRef} className={styles.canvas} aria-hidden="true" onClick={pick} />
+          </div>
+          {selected !== null && (
+            <div
+              ref={popoverRef}
+              id={POPOVER_ID}
+              className={styles.popover}
+              role="dialog"
+              tabIndex={-1}
+              aria-label={
+                selected.kind === 'session'
+                  ? sessionName(selected.session)
+                  : subagentLabel(selected.subagent, selected.session)
+              }
+              style={{ ...popoverPlacement(selectedAnchor, scale, width), width: POPOVER_WIDTH }}
+            >
+              {selected.kind === 'session' ? (
+                <AgentSessionCard
+                  session={selected.session}
+                  now={now}
+                  stopProgress={actions.stopProgressOf(selected.session)}
+                  isOpening={actions.isOpening(selected.session.key)}
+                  onOpen={() => actions.open(selected.session.key)}
+                  onStop={(force) => actions.requestStop(selected.session, force)}
+                />
+              ) : (
+                <SubagentDetails subagent={selected.subagent} parent={selected.session} />
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+      <CityAgentList
+        sessions={sessions}
+        popoverId={POPOVER_ID}
+        openKey={selectedKey}
+        entryRefs={entryRefs.current}
+        onOpen={openFromList}
+        onFocusChange={setFocusedKey}
+      />
+    </section>
+  );
+}
+
+function SubagentDetails({ subagent, parent }: { subagent: Subagent; parent: AgentSession }) {
+  return (
+    <article className={styles.subagent}>
+      <h3 className={styles.subagentTitle}>{subagent.agentType ?? 'Subagent'}</h3>
+      <p className={styles.subagentMeta}>{`${SUBAGENT_STATE_LABELS[subagent.state]} · for ${sessionName(parent)}`}</p>
+      {subagent.description !== null && <p>{subagent.description}</p>}
+      <p className={styles.subagentMeta}>
+        {subagent.activity.lastTool === null
+          ? 'No tool calls seen yet'
+          : `${subagent.activity.lastTool} ${subagent.activity.lastToolSummary ?? ''}`.trim()}
+      </p>
+    </article>
+  );
+}

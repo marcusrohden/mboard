@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CITY_STAGE_DWELL_MS,
+  cityHueIndex,
+  sessionCityStage,
+  settleCityStage,
+  subagentCityKey,
+  subagentCityStage,
+  type SettledStage,
+} from './agentCity';
+import { emptyAgentSessionActivity } from './agentSessions';
+
+const T0 = 1_000_000;
+
+function session(lastTool: string | null, { state = 'working', status = 'busy' } = {}) {
+  return {
+    state: state as 'working' | 'idle',
+    record: { status } as never,
+    activity: { ...emptyAgentSessionActivity(), lastTool },
+  };
+}
+
+const settled = (stage: SettledStage['stage']): SettledStage => ({ stage, pending: null, pendingSince: null });
+
+describe('sessionCityStage', () => {
+  it.each([
+    ['Read', 'research'],
+    ['WebSearch', 'research'],
+    ['Bash', 'execute'],
+    ['Edit', 'execute'],
+    ['Agent', 'delegate'],
+    ['TodoWrite', 'plan'],
+    ['SomeNewTool', 'plan'],
+    [null, 'plan'],
+    ['AskUserQuestion', 'waiting'],
+  ])('puts a working session whose latest tool is %s in %s', (tool, stage) => {
+    expect(sessionCityStage(session(tool))).toBe(stage);
+  });
+
+  it('sends a session Claude Code says is waiting to the person, whatever its tool', () => {
+    expect(sessionCityStage(session('Bash', { status: 'waiting' }))).toBe('waiting');
+  });
+
+  it('sends an idle session on a break', () => {
+    expect(sessionCityStage(session('Bash', { state: 'idle', status: 'idle' }))).toBe('idle');
+  });
+});
+
+describe('subagentCityStage', () => {
+  const activity = (lastTool: string | null) => ({ ...emptyAgentSessionActivity(), lastTool });
+
+  it('follows a running subagent by its tool, researching when it has none', () => {
+    expect(subagentCityStage({ state: 'running', activity: activity('Edit') })).toBe('execute');
+    expect(subagentCityStage({ state: 'running', activity: activity(null) })).toBe('research');
+  });
+
+  it('sends a quiet subagent on a break and lets a done one leave', () => {
+    expect(subagentCityStage({ state: 'quiet', activity: activity('Edit') })).toBe('idle');
+    expect(subagentCityStage({ state: 'done', activity: activity('Edit') })).toBeNull();
+  });
+});
+
+describe('settleCityStage', () => {
+  it('waits for a new stage to hold before moving', () => {
+    const first = settleCityStage(settled('research'), 'execute', T0);
+    expect(first).toEqual({ stage: 'research', pending: 'execute', pendingSince: T0 });
+    expect(settleCityStage(first, 'execute', T0 + CITY_STAGE_DWELL_MS - 1).stage).toBe('research');
+    expect(settleCityStage(first, 'execute', T0 + CITY_STAGE_DWELL_MS)).toEqual(settled('execute'));
+  });
+
+  it('keeps counting while the agent flits between other stages, then goes to the latest', () => {
+    const first = settleCityStage(settled('plan'), 'research', T0);
+    const second = settleCityStage(first, 'execute', T0 + 1500);
+    expect(second).toEqual({ stage: 'plan', pending: 'execute', pendingSince: T0 });
+    const third = settleCityStage(second, 'research', T0 + 3000);
+    expect(settleCityStage(third, 'execute', T0 + CITY_STAGE_DWELL_MS)).toEqual(settled('execute'));
+  });
+
+  it('cancels the move when the agent comes back to its stage', () => {
+    const first = settleCityStage(settled('research'), 'execute', T0);
+    expect(settleCityStage(first, 'research', T0 + 3500)).toEqual(settled('research'));
+  });
+
+  it('goes to and leaves waiting and idle at once', () => {
+    expect(settleCityStage(settled('execute'), 'waiting', T0)).toEqual(settled('waiting'));
+    expect(settleCityStage(settled('execute'), 'idle', T0)).toEqual(settled('idle'));
+    expect(settleCityStage(settled('waiting'), 'execute', T0)).toEqual(settled('execute'));
+    expect(settleCityStage(settled('idle'), 'research', T0)).toEqual(settled('research'));
+  });
+});
+
+describe('keys and colours', () => {
+  it('names a subagent under its session', () => {
+    expect(subagentCityKey('/u/.claude:abc', 'a1')).toBe('/u/.claude:abc/a1');
+  });
+
+  it('picks the same colour for a key every time, within range', () => {
+    const keys = ['a', 'b', '/Users/me/.claude:11111111', 'x/y'];
+    for (const key of keys) {
+      expect(cityHueIndex(key, 7)).toBe(cityHueIndex(key, 7));
+      expect(cityHueIndex(key, 7)).toBeGreaterThanOrEqual(0);
+      expect(cityHueIndex(key, 7)).toBeLessThan(7);
+    }
+  });
+});
