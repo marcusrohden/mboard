@@ -93,9 +93,10 @@ export function AgentsCity({ sessions, now, actions }: AgentsCityProps) {
 
   function pick(event: MouseEvent<HTMLCanvasElement>): void {
     const box = event.currentTarget.getBoundingClientRect();
+    const size = engineRef.current?.size ?? fit;
     const point: Point = {
-      x: ((event.clientX - box.left) / box.width) * fit.width,
-      y: ((event.clientY - box.top) / box.height) * fit.height,
+      x: ((event.clientX - box.left) / box.width) * size.width,
+      y: ((event.clientY - box.top) / box.height) * size.height,
     };
     setOpenedFromList(null);
     setSelectedKey(engineRef.current?.agentAt(point) ?? null);
@@ -119,7 +120,13 @@ export function AgentsCity({ sessions, now, actions }: AgentsCityProps) {
               boxShadow: `0 0 0 1px ${theme.frame.border}, 0 0 24px ${theme.frame.glow}`,
             }}
           >
-            <canvas ref={canvasRef} className={styles.canvas} aria-hidden="true" onClick={pick} />
+            <canvas
+              ref={canvasRef}
+              className={styles.canvas}
+              data-upscaled={fit.isUpscaled}
+              aria-hidden="true"
+              onClick={pick}
+            />
           </div>
           {selected !== null && (
             <div

@@ -3,6 +3,7 @@ import { CITY_HEIGHT, CITY_WIDTH } from './street-scene';
 
 const BOTTOM_MARGIN = 16;
 const MAX_PIXEL_SCALE = 6;
+const EPSILON = 1e-6;
 
 /**
  * How the city fills its space: the city's size in its own pixels, how much CSS scales it up, and the whole number
@@ -14,6 +15,8 @@ export interface CityFit {
   pixelScale: number;
   width: number;
   height: number;
+  /** Whether CSS must enlarge the drawn image, past the largest `pixelScale`, and so keep its pixels hard-edged. */
+  isUpscaled: boolean;
 }
 
 /**
@@ -22,18 +25,21 @@ export interface CityFit {
  * grows to cover the rest, so it fills the space. Narrower than the street, it shrinks to the width instead.
  */
 export function fitCity(availableWidth: number, availableHeight: number, devicePixelRatio = 1): CityFit {
-  const pixelScaleFor = (scale: number): number =>
-    Math.min(MAX_PIXEL_SCALE, Math.max(1, Math.ceil(scale * devicePixelRatio - 0.001)));
+  const sharpness = (scale: number): Pick<CityFit, 'pixelScale' | 'isUpscaled'> => {
+    const needed = scale * devicePixelRatio;
+    const pixelScale = Math.min(MAX_PIXEL_SCALE, Math.max(1, Math.ceil(needed - EPSILON)));
+    return { pixelScale, isUpscaled: needed > pixelScale + EPSILON };
+  };
   if (availableWidth < CITY_WIDTH) {
     const scale = Math.max(availableWidth, 0) / CITY_WIDTH;
-    return { scale, pixelScale: pixelScaleFor(scale), width: CITY_WIDTH, height: CITY_HEIGHT };
+    return { scale, ...sharpness(scale), width: CITY_WIDTH, height: CITY_HEIGHT };
   }
   const scale = Math.max(1, Math.min(availableWidth / CITY_WIDTH, availableHeight / CITY_HEIGHT));
   return {
     scale,
-    pixelScale: pixelScaleFor(scale),
-    width: Math.floor(availableWidth / scale),
-    height: Math.max(CITY_HEIGHT, Math.floor(availableHeight / scale)),
+    ...sharpness(scale),
+    width: Math.max(CITY_WIDTH, Math.floor(availableWidth / scale + EPSILON)),
+    height: Math.max(CITY_HEIGHT, Math.floor(availableHeight / scale + EPSILON)),
   };
 }
 
@@ -44,12 +50,40 @@ function measure(box: HTMLElement): CityFit {
 }
 
 function isSameFit(a: CityFit, b: CityFit): boolean {
-  return a.scale === b.scale && a.pixelScale === b.pixelScale && a.width === b.width && a.height === b.height;
+  return (
+    a.scale === b.scale &&
+    a.pixelScale === b.pixelScale &&
+    a.width === b.width &&
+    a.height === b.height &&
+    a.isUpscaled === b.isUpscaled
+  );
 }
 
-/** Follows `fitCity` for `boxRef` as the window, or the space beside the city, changes size. */
+/** Calls `onChange` whenever the screen's pixel density changes, as when the window moves to another display. */
+function watchPixelDensity(onChange: () => void): () => void {
+  let query: MediaQueryList | null = null;
+  const listen = (): void => {
+    query?.removeEventListener('change', relisten);
+    query = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    query.addEventListener('change', relisten);
+  };
+  const relisten = (): void => {
+    listen();
+    onChange();
+  };
+  listen();
+  return () => query?.removeEventListener('change', relisten);
+}
+
+/** Follows `fitCity` for `boxRef` as the window, the space beside the city or the screen's pixel density changes. */
 export function useFittedCity(boxRef: RefObject<HTMLElement | null>): CityFit {
-  const [fit, setFit] = useState<CityFit>({ scale: 1, pixelScale: 1, width: CITY_WIDTH, height: CITY_HEIGHT });
+  const [fit, setFit] = useState<CityFit>({
+    scale: 1,
+    pixelScale: 1,
+    width: CITY_WIDTH,
+    height: CITY_HEIGHT,
+    isUpscaled: false,
+  });
 
   useEffect(() => {
     const box = boxRef.current;
@@ -61,10 +95,12 @@ export function useFittedCity(boxRef: RefObject<HTMLElement | null>): CityFit {
     const observer = new ResizeObserver(update);
     observer.observe(box);
     window.addEventListener('resize', update);
+    const stopWatchingDensity = watchPixelDensity(update);
     update();
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', update);
+      stopWatchingDensity();
     };
   }, [boxRef]);
 

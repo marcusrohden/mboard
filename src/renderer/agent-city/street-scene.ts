@@ -5,8 +5,8 @@ import { mix, seededRandom, toRgb } from './colour';
 import { drawNeonText, drawText, textWidth } from './pixel-font';
 
 /**
- * The street's own size in pixels: the six shops, the pavement and the road. The canvas is at least this big, and
- * grows to fill the view, the shops kept centred and on the ground; CSS scales it up by a whole number.
+ * The street's own size in pixels: the six shops, the pavement and the road. The city is at least this big, and
+ * grows to fill the view, the street kept centred and on the ground (ADR 0025).
  */
 export const CITY_WIDTH = 480;
 export const CITY_HEIGHT = 270;
@@ -37,6 +37,8 @@ const SIGN_TOP = 167;
 const STREET_TOP = 224;
 const ROAD_TOP = 240;
 const SKY_BOTTOM = 230;
+const RAIN_DRIFT = 0.15;
+const PUDDLES_PER_STREET = 9;
 const BUILDING_HEIGHTS = [150, 172, 138, 184, 128, 160] as const;
 
 interface Car {
@@ -93,7 +95,7 @@ export class StreetScene {
   /** Reaches out to `bounds` for the next paint. */
   resize(bounds: SceneBounds): void {
     this.#bounds = bounds;
-    this.setRain(this.#isRaining);
+    this.#matchRainToArea();
   }
 
   /** Where an agent of `kind` stands, or hovers, as the `index`th in `stage`'s district. */
@@ -129,15 +131,22 @@ export class StreetScene {
   /** Sets how many raindrops fall: none when motion is reduced. */
   setRain(isFalling: boolean): void {
     this.#isRaining = isFalling;
-    const random = seededRandom(3);
+    this.#matchRainToArea();
+  }
+
+  /** Keeps as many drops as the sky's area calls for: those already falling stay, new ones are added at random. */
+  #matchRainToArea(): void {
     const { left, right, top } = this.#bounds;
-    const share = (right - left) / CITY_WIDTH;
-    const drops = isFalling ? Math.round(this.#theme.rain.drops * share) : 0;
-    this.#rain = Array.from({ length: drops }, () => ({
-      x: left + random() * (right - left),
-      y: top + random() * (ROAD_TOP - top),
-      speed: 160 + random() * 80,
-    }));
+    const share = ((right - left) * (ROAD_TOP - top)) / (CITY_WIDTH * ROAD_TOP);
+    const wanted = this.#isRaining ? Math.round(this.#theme.rain.drops * share) : 0;
+    if (this.#rain.length > wanted) this.#rain.length = wanted;
+    while (this.#rain.length < wanted) {
+      this.#rain.push({
+        x: left + Math.random() * (right - left),
+        y: top + Math.random() * (ROAD_TOP - top),
+        speed: 160 + Math.random() * 80,
+      });
+    }
   }
 
   /** Paints everything that never moves. */
@@ -171,10 +180,11 @@ export class StreetScene {
     context.globalAlpha = 0.45;
     for (const drop of this.#rain) {
       drop.y += drop.speed * step;
-      drop.x -= drop.speed * step * 0.15;
+      drop.x -= drop.speed * step * RAIN_DRIFT;
       if (drop.y > ROAD_TOP) {
-        drop.y = this.#bounds.top - 4;
-        drop.x = this.#bounds.left + Math.random() * (this.#bounds.right - this.#bounds.left + 40);
+        const { left, right, top } = this.#bounds;
+        drop.y = top - 4;
+        drop.x = left + Math.random() * (right - left + RAIN_DRIFT * (ROAD_TOP - top) + 4);
       }
       context.fillRect(Math.round(drop.x), Math.round(drop.y), 1, 3);
     }
@@ -212,10 +222,9 @@ export class StreetScene {
         context.fillRect(left + Math.floor(random() * width), top + Math.floor(random() * height * 0.6), 1, 1);
       }
     }
-    const moonX = Math.min(right - 30, 410);
-    this.#paintDisc(context, moonX, 38, 18, this.#theme.moon.halo);
-    this.#paintDisc(context, moonX, 38, 13, this.#theme.moon.body);
-    this.#paintDisc(context, moonX - 5, 34, 4, mix(this.#theme.moon.body, '#ffffff', 0.3));
+    this.#paintDisc(context, 410, 38, 18, this.#theme.moon.halo);
+    this.#paintDisc(context, 410, 38, 13, this.#theme.moon.body);
+    this.#paintDisc(context, 405, 34, 4, mix(this.#theme.moon.body, '#ffffff', 0.3));
   }
 
   #paintDisc(
@@ -240,25 +249,49 @@ export class StreetScene {
     maxHeight: number,
     litShare: number,
   ): void {
-    const random = seededRandom(seed);
-    const { windowsLit } = this.#theme.building;
-    for (let x = this.#bounds.left - 5; x < this.#bounds.right; ) {
-      const width = 10 + Math.floor(random() * 24);
-      const height = minHeight + Math.floor(random() * (maxHeight - minHeight));
-      context.fillStyle = colour;
-      context.fillRect(x, STREET_TOP + 1 - height, width, height);
-      if (random() > 0.6) context.fillRect(x + (width >> 1), STREET_TOP + 1 - height - 6, 1, 6);
-      context.globalAlpha = 0.55;
-      for (let windowY = STREET_TOP + 4 - height; windowY < STREET_TOP - 1; windowY += 4) {
-        for (let windowX = x + 2; windowX < x + width - 2; windowX += 3) {
-          if (random() >= litShare) continue;
-          context.fillStyle = windowsLit[Math.floor(random() * windowsLit.length)] ?? colour;
-          context.fillRect(windowX, windowY, 1, 1);
-        }
-      }
-      context.globalAlpha = 1;
-      x += width + Math.floor(random() * 3);
+    const towers = { colour, minHeight, maxHeight, litShare };
+    const rightward = seededRandom(seed);
+    for (let x = -5; x < this.#bounds.right; ) x += this.#paintSkylineTower(context, x, rightward, towers);
+    const leftward = seededRandom(seed + 1000);
+    for (let x = -5; x > this.#bounds.left; ) {
+      const width = 10 + Math.floor(leftward() * 24);
+      x -= width + Math.floor(leftward() * 3);
+      this.#paintSkylineTower(context, x, seededRandom(seed * 31 + x), towers, width);
     }
+  }
+
+  /**
+   * Paints one background tower whose left edge is at `x`, and returns how far the next one starts. Towers grow
+   * outward from the street's left edge in a fixed order, so resizing the city never reshuffles the skyline.
+   */
+  #paintSkylineTower(
+    context: CanvasRenderingContext2D,
+    x: number,
+    random: () => number,
+    {
+      colour,
+      minHeight,
+      maxHeight,
+      litShare,
+    }: { colour: string; minHeight: number; maxHeight: number; litShare: number },
+    fixedWidth?: number,
+  ): number {
+    const { windowsLit } = this.#theme.building;
+    const width = fixedWidth ?? 10 + Math.floor(random() * 24);
+    const height = minHeight + Math.floor(random() * (maxHeight - minHeight));
+    context.fillStyle = colour;
+    context.fillRect(x, STREET_TOP + 1 - height, width, height);
+    if (random() > 0.6) context.fillRect(x + (width >> 1), STREET_TOP + 1 - height - 6, 1, 6);
+    context.globalAlpha = 0.55;
+    for (let windowY = STREET_TOP + 4 - height; windowY < STREET_TOP - 1; windowY += 4) {
+      for (let windowX = x + 2; windowX < x + width - 2; windowX += 3) {
+        if (random() >= litShare) continue;
+        context.fillStyle = windowsLit[Math.floor(random() * windowsLit.length)] ?? colour;
+        context.fillRect(windowX, windowY, 1, 1);
+      }
+    }
+    context.globalAlpha = 1;
+    return width + Math.floor(random() * 3);
   }
 
   #paintBillboard(context: CanvasRenderingContext2D, x: number, y: number): void {
@@ -418,17 +451,18 @@ export class StreetScene {
     context.fillRect(left, ROAD_TOP, width, CITY_HEIGHT - ROAD_TOP);
     context.fillStyle = street.roadLine;
     for (let x = firstDash; x < right; x += 16) context.fillRect(x, 255, 8, 1);
-    const random = seededRandom(5);
-    const puddles = Math.round((9 * width) / CITY_WIDTH);
     context.globalAlpha = 0.25;
-    for (let puddle = 0; puddle < puddles; puddle++) {
-      context.fillStyle = random() > 0.5 ? street.puddle : street.roadLine;
-      context.fillRect(
-        left + Math.floor(random() * width),
-        244 + Math.floor(random() * 22),
-        10 + Math.floor(random() * 14),
-        1,
-      );
+    for (let tile = Math.floor(left / CITY_WIDTH); tile * CITY_WIDTH < right; tile++) {
+      const random = seededRandom(5 + tile * 31);
+      for (let puddle = 0; puddle < PUDDLES_PER_STREET; puddle++) {
+        context.fillStyle = random() > 0.5 ? street.puddle : street.roadLine;
+        context.fillRect(
+          tile * CITY_WIDTH + Math.floor(random() * CITY_WIDTH),
+          244 + Math.floor(random() * 22),
+          10 + Math.floor(random() * 14),
+          1,
+        );
+      }
     }
     context.globalAlpha = 1;
   }

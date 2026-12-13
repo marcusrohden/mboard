@@ -38,6 +38,10 @@
   cursor: pointer;
 }
 
+.canvas[data-upscaled='true'] {
+  image-rendering: pixelated;
+}
+
 .popover {
   position: absolute;
   z-index: 2;

@@ -142,6 +142,17 @@ describe('CityEngine', () => {
     expect(engine.agentAt({ x: anchor?.x ?? 0, y: (anchor?.y ?? 0) - 8 })).toBe('a');
   });
 
+  it('draws at 1× on the visible canvas when no offscreen canvas can be made', () => {
+    const canvas = fakeCanvas();
+    let made = 0;
+    const engine = new CityEngine(canvas, {
+      ...options(),
+      createCanvas: () => (made++ === 0 ? fakeCanvas() : null),
+    });
+    engine.resize(480, 270, 3);
+    expect({ width: canvas.width, height: canvas.height }).toEqual({ width: 480, height: 270 });
+  });
+
   it('never shrinks the canvas below the street', () => {
     const canvas = fakeCanvas();
     const engine = new CityEngine(canvas, options());

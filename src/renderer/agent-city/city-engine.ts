@@ -24,13 +24,34 @@ export interface CityEngineOptions {
   createCanvas?: CanvasFactory;
   now?: () => number;
   isDocumentHidden?: () => boolean;
-  /** Told where the selected agent stands whenever that changes, in the city's own pixels. */
+  /** Told where the selected agent stands whenever that changes, in the canvas's own pixels at 1×. */
   onSelectedMoved?: (point: Point | undefined) => void;
 }
 
 interface NameTag {
   canvas: HTMLCanvasElement;
   signature: string;
+}
+
+/** The city's size, at least the street's, with the street centred on its bottom edge. */
+function placementFor(width: number, height: number, pixelScale: number): Placement {
+  const fittedWidth = Math.max(CITY_WIDTH, Math.floor(width));
+  const fittedHeight = Math.max(CITY_HEIGHT, Math.floor(height));
+  return {
+    width: fittedWidth,
+    height: fittedHeight,
+    offsetX: Math.floor((fittedWidth - CITY_WIDTH) / 2),
+    offsetY: fittedHeight - CITY_HEIGHT,
+    pixelScale: Math.max(1, Math.round(pixelScale)),
+  };
+}
+
+/** `canvas` at `width`×`height`, or `null` when there is none. */
+function resized(canvas: HTMLCanvasElement | null, width: number, height: number): HTMLCanvasElement | null {
+  if (canvas === null) return null;
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
 }
 
 const defaultCanvasFactory: CanvasFactory = (width, height) => {
@@ -83,7 +104,6 @@ export class CityEngine {
     this.#canvas = canvas;
     this.#output = canvas.getContext('2d', { alpha: false });
     this.#context = this.#output;
-    this.#scene.setRain(true);
     this.resize(CITY_WIDTH, CITY_HEIGHT);
   }
 
@@ -93,36 +113,38 @@ export class CityEngine {
    * canvas that many times bigger, so CSS only ever shrinks a sharp image.
    */
   resize(width: number, height: number, pixelScale = 1): void {
-    const fitted = {
-      width: Math.max(CITY_WIDTH, Math.floor(width)),
-      height: Math.max(CITY_HEIGHT, Math.floor(height)),
-    };
-    const placement: Placement = {
-      ...fitted,
-      offsetX: Math.floor((fitted.width - CITY_WIDTH) / 2),
-      offsetY: fitted.height - CITY_HEIGHT,
-      pixelScale: Math.max(1, Math.round(pixelScale)),
-    };
+    const placement = placementFor(width, height, pixelScale);
     const isSame =
       placement.width === this.#placement.width &&
       placement.height === this.#placement.height &&
       placement.pixelScale === this.#placement.pixelScale;
     if (this.#layer !== null && isSame) return;
     this.#placement = placement;
-    this.#canvas.width = placement.width * placement.pixelScale;
-    this.#canvas.height = placement.height * placement.pixelScale;
-    this.#pixels =
-      this.#output === null || placement.pixelScale === 1 ? null : this.#factory(placement.width, placement.height);
-    this.#context = this.#pixels === null ? this.#output : (this.#pixels.getContext('2d') ?? null);
+    this.#allocateCanvases();
     this.#scene.resize({
       left: -placement.offsetX,
       right: placement.width - placement.offsetX,
       top: -placement.offsetY,
     });
-    this.#layer = this.#context === null ? null : this.#factory(placement.width, placement.height);
+    this.#walkers.rerouteLeavers();
     this.#paintLayer();
     if (this.#selectedKey !== null) this.#reportSelectedAnchor(true);
     if (this.#timer !== null) this.frame(0);
+  }
+
+  /**
+   * Sizes the visible canvas, the offscreen one frames are drawn on before copying up, and the static layer,
+   * reusing each once made. Without an offscreen canvas, frames are drawn straight on the visible one at 1×.
+   */
+  #allocateCanvases(): void {
+    const { width, height } = this.#placement;
+    const needsPixels = this.#output !== null && this.#placement.pixelScale > 1;
+    this.#pixels = needsPixels ? resized(this.#pixels ?? this.#factory(width, height), width, height) : null;
+    if (this.#pixels === null) this.#placement = { ...this.#placement, pixelScale: 1 };
+    this.#canvas.width = width * this.#placement.pixelScale;
+    this.#canvas.height = height * this.#placement.pixelScale;
+    this.#context = this.#pixels === null ? this.#output : (this.#pixels.getContext('2d') ?? this.#output);
+    this.#layer = this.#context === null ? null : resized(this.#layer ?? this.#factory(width, height), width, height);
   }
 
   /** The canvas's size in its own pixels. */

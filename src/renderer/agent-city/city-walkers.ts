@@ -125,6 +125,13 @@ export class CityWalkers {
     return gone;
   }
 
+  /** Sends walkers on their way out to the street's edges as they are now, after the city changed size. */
+  rerouteLeavers(): void {
+    for (const walker of this.#walkers.values()) {
+      if (walker.isLeaving && walker.path.length > 0) walker.path = this.#layout.exit(walker, walker.kind);
+    }
+  }
+
   /** The walkers, back to front, as they should be drawn. */
   inDrawingOrder(): Walker[] {
     return [...this.#walkers.values()].sort((a, b) => a.y - b.y);

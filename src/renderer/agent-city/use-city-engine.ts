@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { AgentSession } from '../../domain';
 import { cityAgentsOf } from './city-agents';
 import { CityEngine } from './city-engine';
@@ -27,12 +27,15 @@ export function useCityEngine(
   },
 ): { engineRef: RefObject<CityEngine | null>; selectedAnchor: Point | undefined } {
   const engineRef = useRef<CityEngine | null>(null);
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
   const [selectedAnchor, setSelectedAnchor] = useState<Point | undefined>(undefined);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (canvas === null) return;
     const engine = new CityEngine(canvas, { theme, onSelectedMoved: setSelectedAnchor });
+    engine.resize(sizeRef.current.width, sizeRef.current.height, sizeRef.current.pixelScale);
     engineRef.current = engine;
     const motion = window.matchMedia(REDUCED_MOTION);
     const followMotion = (): void => engine.setReducedMotion(motion.matches);
@@ -57,7 +60,7 @@ export function useCityEngine(
     engineRef.current?.select(selectedKey);
   }, [selectedKey]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     engineRef.current?.resize(size.width, size.height, size.pixelScale);
   }, [size.width, size.height, size.pixelScale]);
 
