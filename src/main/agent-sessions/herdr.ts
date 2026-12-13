@@ -6,9 +6,47 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 const HERDR_TIMEOUT_MS = 5000;
 const SHELL_LOOKUP_TIMEOUT_MS = 5000;
+const LOCATE_RETRY_MS = 60_000;
 
-/** Runs one Herdr CLI command and resolves with its JSON reply, or `null` when it printed nothing. */
+/** The code a `HerdrCommandError` has when Herdr didn't answer in time: the command may still have run. */
+export const HERDR_TIMED_OUT = 'timed_out';
+
+/**
+ * Runs one Herdr CLI command and resolves with its JSON reply, its text when it isn't JSON (as `agent read`
+ * prints), or `null` when it printed nothing.
+ */
 export type RunHerdr = (args: readonly string[]) => Promise<unknown>;
+
+/** Herdr refused a command, with the code it gave, such as `agent_blocked` or `agent_not_found`. */
+export class HerdrCommandError extends Error {
+  readonly code: string | null;
+
+  constructor(code: string | null) {
+    super("Herdr didn't do what mboard asked. Check that Herdr is running.");
+    this.name = 'HerdrCommandError';
+    this.code = code;
+  }
+}
+
+function parseReply(stdout: string): unknown {
+  if (stdout.trim() === '') return null;
+  try {
+    return JSON.parse(stdout) as unknown;
+  } catch {
+    return stdout;
+  }
+}
+
+/** The code in Herdr's JSON error on stderr, such as `agent_blocked`, or `null`. */
+function errorCodeOf(stderr: unknown): string | null {
+  if (typeof stderr !== 'string') return null;
+  try {
+    const code = (JSON.parse(stderr) as { error?: { code?: unknown } }).error?.code;
+    return typeof code === 'string' ? code : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Herdr isn't installed, or mboard couldn't find it. */
 export class HerdrNotFoundError extends Error {
@@ -18,16 +56,41 @@ export class HerdrNotFoundError extends Error {
   }
 }
 
+interface HerdrRunnerOptions {
+  override: string | undefined;
+  home: string;
+  shell: string;
+  /** A clock that always runs, in milliseconds, for waiting before looking for Herdr again. */
+  elapsed?: () => number;
+  /** How long a command may take, in milliseconds. */
+  timeoutMs?: number;
+}
+
+/** What a failed command says about itself, without its arguments or output, which can hold a message. */
+function failureOf(error: unknown, code: string | null): string {
+  const { code: exit, signal } = error as { code?: unknown; signal?: unknown };
+  const parts = [`code ${code ?? 'none'}`];
+  if (typeof exit === 'number' || typeof exit === 'string') parts.push(`exit ${exit}`);
+  if (typeof signal === 'string') parts.push(`signal ${signal}`);
+  return parts.join(', ');
+}
+
 /**
  * Drives the Herdr CLI with an argument array and no shell. An app opened from Finder doesn't get the PATH the
  * person's shell builds (ADR 0011), so the `herdr` command is found once, then kept: `override` when set, else the
- * usual install folders, else `command -v herdr` in the person's interactive login shell.
+ * usual install folders, else `command -v herdr` in the person's interactive login shell. When it can't be found,
+ * mboard waits a minute before looking again, so a poll doesn't start a login shell every second. A failure is
+ * logged by command name, Herdr's error code, exit status and signal only: never the arguments or the output.
  */
-export function createHerdrRunner(options: { override: string | undefined; home: string; shell: string }): RunHerdr {
+export function createHerdrRunner(options: HerdrRunnerOptions): RunHerdr {
+  const elapsed = options.elapsed ?? (() => performance.now());
   let found: Promise<string> | null = null;
+  let retryAt = 0;
   const locate = (): Promise<string> => {
+    if (found === null && elapsed() < retryAt) return Promise.reject(new HerdrNotFoundError());
     found ??= locateHerdr(options).catch((error: unknown) => {
       found = null;
+      retryAt = elapsed() + LOCATE_RETRY_MS;
       throw error;
     });
     return found;
@@ -35,12 +98,14 @@ export function createHerdrRunner(options: { override: string | undefined; home:
   return async (args) => {
     const bin = await locate();
     try {
-      const { stdout } = await execFileAsync(bin, [...args], { timeout: HERDR_TIMEOUT_MS });
-      return stdout.trim() === '' ? null : (JSON.parse(stdout) as unknown);
+      const { stdout } = await execFileAsync(bin, [...args], { timeout: options.timeoutMs ?? HERDR_TIMEOUT_MS });
+      return parseReply(stdout);
     } catch (error) {
-      const detail = (error as { stderr?: unknown }).stderr;
-      console.error(`mboard: herdr ${args.join(' ')} failed:`, detail ?? error);
-      throw new Error("Herdr didn't do what mboard asked. Check that Herdr is running.");
+      const failure = error as { stderr?: unknown; killed?: unknown; code?: unknown };
+      if (failure.code === 'ENOENT') found = null;
+      const code = failure.killed === true ? HERDR_TIMED_OUT : errorCodeOf(failure.stderr);
+      console.error(`mboard: herdr ${args[0] ?? ''} ${args[1] ?? ''} failed (${failureOf(error, code)})`);
+      throw new HerdrCommandError(code);
     }
   };
 }

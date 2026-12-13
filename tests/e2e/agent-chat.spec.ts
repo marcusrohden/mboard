@@ -1,0 +1,127 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { expect, launchMboard, test } from './fixtures';
+
+const execFileAsync = promisify(execFile);
+const SESSION_ID = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
+
+test.use({ board: { tasks: [{ title: 'Write brief', status: 'To do', order: 1 }] } });
+
+let folder: string;
+let child: ChildProcess;
+let transcript: string;
+let typedLog: string;
+let herdr: string;
+
+/**
+ * A stand-in for Herdr: one pane running the session, idle. `agent prompt` writes what it was given to a log and
+ * appends it to the transcript as Claude Code records a paste, which is how Herdr types, so the drawer sees the
+ * message arrive.
+ */
+function fakeHerdrScript(): string {
+  const agent = {
+    agent: 'claude',
+    agent_session: { value: SESSION_ID },
+    agent_status: 'idle',
+    pane_id: 'w9:p1',
+  };
+  return `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const agent = ${JSON.stringify(agent)};
+if (args[0] === 'agent' && args[1] === 'list') console.log(JSON.stringify({ result: { agents: [agent] } }));
+else if (args[0] === 'agent' && args[1] === 'get') console.log(JSON.stringify({ result: { agent } }));
+else if (args[0] === 'agent' && args[1] === 'prompt') {
+  const text = args[args.indexOf('--') + 1];
+  fs.appendFileSync(${JSON.stringify(typedLog)}, JSON.stringify(args) + '\\n');
+  fs.appendFileSync(${JSON.stringify(transcript)}, JSON.stringify({ type: 'user', uuid: 'typed-' + Date.now(), timestamp: new Date().toISOString(), message: { role: 'user', content: '<pasted_content id="p1">' + text + '</pasted_content>' } }) + '\\n');
+} else console.log('{}');
+`;
+}
+
+test.beforeEach(async () => {
+  folder = await realpath(await mkdtemp(path.join(tmpdir(), 'mboard-e2e-chat-')));
+  child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const pid = child.pid ?? 0;
+  const { stdout } = await execFileAsync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
+    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
+  });
+  const cwd = path.join(folder, 'mboard');
+  const projectFolder = path.join(folder, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  await mkdir(path.join(folder, 'sessions'), { recursive: true });
+  await mkdir(projectFolder, { recursive: true });
+  transcript = path.join(projectFolder, `${SESSION_ID}.jsonl`);
+  typedLog = path.join(folder, 'typed.log');
+  herdr = path.join(folder, 'herdr');
+  await writeFile(
+    path.join(folder, 'sessions', `${pid}.json`),
+    JSON.stringify({
+      pid,
+      sessionId: SESSION_ID,
+      cwd,
+      entrypoint: 'cli',
+      status: 'idle',
+      startedAt: Date.now(),
+      procStart: stdout.trim().replace(/\s+/g, ' '),
+    }),
+  );
+  await writeFile(
+    transcript,
+    [
+      {
+        type: 'user',
+        uuid: 'u1',
+        timestamp: new Date().toISOString(),
+        message: { role: 'user', content: 'fix the build' },
+      },
+      {
+        type: 'assistant',
+        uuid: 'a1',
+        timestamp: new Date().toISOString(),
+        message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: 'The build is fixed.' }] },
+      },
+    ]
+      .map((entry) => JSON.stringify(entry))
+      .join('\n') + '\n',
+  );
+  await writeFile(herdr, fakeHerdrScript());
+  await chmod(herdr, 0o755);
+});
+
+test.afterEach(async () => {
+  child.kill('SIGKILL');
+  await rm(folder, { recursive: true, force: true });
+});
+
+test('chats with a session in Herdr from the Agents view', async ({ userDataDir }) => {
+  const app = await launchMboard(userDataDir, { MBOARD_CLAUDE_CONFIG_DIRS: folder, MBOARD_HERDR_BIN: herdr });
+  try {
+    const page = await app.firstWindow();
+    await page.getByRole('button', { name: /^Agents/ }).click();
+    await page.getByRole('button', { name: 'Cards' }).click();
+    await page.getByRole('button', { name: 'Chat with mboard' }).click();
+
+    const drawer = page.getByRole('complementary', { name: 'Chat with mboard' });
+    await expect(drawer.getByText('The build is fixed.')).toBeVisible();
+    await expect(drawer.getByText('Idle')).toBeVisible();
+
+    await drawer.getByRole('textbox', { name: 'Message' }).fill('--now run the tests');
+    await drawer.getByRole('textbox', { name: 'Message' }).press('Enter');
+    await expect(drawer.getByRole('log', { name: 'Conversation' }).getByText('--now run the tests')).toBeVisible();
+    await expect(drawer.getByText('Sending…')).toBeHidden();
+    const typed = (await readFile(typedLog, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as string[]);
+    expect(typed).toEqual([['agent', 'prompt', 'w9:p1', '--', '--now run the tests']]);
+
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Chat with mboard' })).toBeFocused();
+  } finally {
+    await app.close();
+  }
+});

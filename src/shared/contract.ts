@@ -1,11 +1,14 @@
 import type {
   AgeThresholds,
+  AgentChatSnapshot,
   AgentPromptDraft,
   AgentPromptId,
   AgentPromptLibrary,
   AgentSessionOpened,
   AgentSessionsSnapshot,
   AgentSettings,
+  ChatCommand,
+  ChatKey,
   LocalDate,
   LocalDateTime,
   NewTaskInput,
@@ -29,6 +32,12 @@ export type {
   AgentPromptId,
   AgentPromptLibrary,
   AgentPromptVersion,
+  AgentChatSnapshot,
+  ChatCommand,
+  ChatEntry,
+  ChatKey,
+  HandoffStage,
+  HerdrAgentStatus,
   AgentSession,
   AgentSessionActivity,
   AgentSessionOpened,
@@ -244,6 +253,24 @@ export interface MboardInvokeApi {
   stopAgentSession(key: string, pid: number, force: boolean): Promise<void>;
   /** Opens the agent session with this key: in the Claude app, or in Herdr for a terminal session. */
   openAgentSession(key: string): Promise<AgentSessionOpened>;
+  /**
+   * Starts following the conversation of the session with this key, or keeps following it for another 30 seconds,
+   * and resolves with it. The chat drawer renews it while it shows; changes arrive as pushes (ADR 0027).
+   */
+  watchAgentChat(key: string): Promise<AgentChatSnapshot>;
+  /** Stops following the conversation, when the chat drawer closes. */
+  unwatchAgentChat(): Promise<void>;
+  /** Types `text` into the session through Herdr and submits it. Rejects with the reason when it can't. */
+  sendAgentChat(key: string, text: string): Promise<void>;
+  /** Presses Esc in the session, which stops Claude's turn. */
+  interruptAgentChat(key: string): Promise<void>;
+  /**
+   * Presses `keys` in the session, to answer the prompt it is blocked at, only while its terminal still shows
+   * `shown`, the screen the person answered.
+   */
+  answerAgentChat(key: string, keys: ChatKey[], shown: string): Promise<void>;
+  /** Compacts or clears the session, or hands off to a fresh session and clears this one. */
+  commandAgentChat(key: string, command: ChatCommand): Promise<void>;
 
   getAppUpdateStatus(): Promise<AppUpdateStatus>;
   checkForAppUpdate(): Promise<AppUpdateStatus>;
@@ -272,6 +299,9 @@ export interface MboardEventApi {
   onAgentSettings(listener: (settings: AgentSettings) => void): () => void;
   onAppUpdateStatus(listener: (status: AppUpdateStatus) => void): () => void;
   onAgentSessions(listener: (snapshot: AgentSessionsSnapshot) => void): () => void;
+  onAgentChat(listener: (snapshot: AgentChatSnapshot) => void): () => void;
+  /** Tells the person something about a session's chat no request of theirs is waiting to hear, such as a failed handoff. */
+  onAgentChatNotice(listener: (notice: string) => void): () => void;
   /** Signals that the menu asked to open Settings; claim the request with `takeOpenSettingsRequest`. */
   onOpenSettings(listener: () => void): () => void;
 }
@@ -293,6 +323,8 @@ export interface MboardEventPayloads {
   agentSettings: AgentSettings;
   appUpdateStatus: AppUpdateStatus;
   agentSessions: AgentSessionsSnapshot;
+  agentChat: AgentChatSnapshot;
+  agentChatNotice: string;
   openSettings: void;
 }
 
@@ -310,6 +342,8 @@ export const EVENT_SUBSCRIBERS = {
   agentSettings: 'onAgentSettings',
   appUpdateStatus: 'onAppUpdateStatus',
   agentSessions: 'onAgentSessions',
+  agentChat: 'onAgentChat',
+  agentChatNotice: 'onAgentChatNotice',
   openSettings: 'onOpenSettings',
 } as const satisfies Record<EventName, keyof MboardEventApi>;
 
@@ -362,6 +396,12 @@ export const IPC = {
     unwatchAgentSessions: 'sessions:unwatchAgentSessions',
     stopAgentSession: 'sessions:stopAgentSession',
     openAgentSession: 'sessions:openAgentSession',
+    watchAgentChat: 'chat:watchAgentChat',
+    unwatchAgentChat: 'chat:unwatchAgentChat',
+    sendAgentChat: 'chat:sendAgentChat',
+    interruptAgentChat: 'chat:interruptAgentChat',
+    answerAgentChat: 'chat:answerAgentChat',
+    commandAgentChat: 'chat:commandAgentChat',
     getAppUpdateStatus: 'app:getAppUpdateStatus',
     checkForAppUpdate: 'app:checkForAppUpdate',
     installAppUpdate: 'app:installAppUpdate',
@@ -380,6 +420,8 @@ export const IPC = {
     agentSettings: 'settings:agentSettings',
     appUpdateStatus: 'app:appUpdateStatus',
     agentSessions: 'sessions:snapshot',
+    agentChat: 'chat:snapshot',
+    agentChatNotice: 'chat:notice',
     openSettings: 'app:openSettings',
   },
 } as const satisfies {

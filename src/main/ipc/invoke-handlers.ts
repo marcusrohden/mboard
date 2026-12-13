@@ -4,6 +4,7 @@ import type {
   AgeThresholdsSetting,
   AgentLauncher,
   AgentPromptStore,
+  AgentChat,
   AgentSessions,
   AppUpdates,
   BoardService,
@@ -18,6 +19,10 @@ import {
   readAgentPromptDraft,
   readAgentPromptId,
   readAgentSessionKey,
+  readChatCommand,
+  readChatKeys,
+  readChatScreen,
+  readChatText,
   readAgentSettings,
   readBoolean,
   readFolderPath,
@@ -49,6 +54,7 @@ export interface InvokeHandlerDependencies {
   agent: AgentLauncher;
   agentPrompts: AgentPromptStore;
   agentSessions: AgentSessions;
+  agentChat: AgentChat;
   appUpdates: AppUpdates;
   /** Claims a pending request from the menu to open Settings. */
   settingsRequests: { take(): boolean };
@@ -217,6 +223,27 @@ function agentSessionHandlers({ agentSessions }: InvokeHandlerDependencies) {
   };
 }
 
+function agentChatHandlers({ agentChat }: InvokeHandlerDependencies) {
+  return {
+    watchAgentChat: async (...args: unknown[]) => agentChat.watch(readAgentSessionKey(expectArguments(args, 1)[0])),
+    unwatchAgentChat: withoutArguments(() => agentChat.unwatch()),
+    sendAgentChat: async (...args: unknown[]) => {
+      const [key, text] = expectArguments(args, 2);
+      await agentChat.send(readAgentSessionKey(key), readChatText(text));
+    },
+    interruptAgentChat: async (...args: unknown[]) =>
+      agentChat.interrupt(readAgentSessionKey(expectArguments(args, 1)[0])),
+    answerAgentChat: async (...args: unknown[]) => {
+      const [key, keys, shown] = expectArguments(args, 3);
+      await agentChat.answer(readAgentSessionKey(key), readChatKeys(keys), readChatScreen(shown));
+    },
+    commandAgentChat: async (...args: unknown[]) => {
+      const [key, command] = expectArguments(args, 2);
+      await agentChat.command(readAgentSessionKey(key), readChatCommand(command));
+    },
+  };
+}
+
 function appHandlers({ appUpdates, settingsRequests, openExternal }: InvokeHandlerDependencies) {
   return {
     openLink: async (...args: unknown[]) => openExternal(readOpenableLink(expectArguments(args, 1)[0])),
@@ -242,6 +269,7 @@ export function createInvokeHandlers(dependencies: InvokeHandlerDependencies): I
     ...settingsHandlers(dependencies),
     ...agentHandlers(dependencies),
     ...agentSessionHandlers(dependencies),
+    ...agentChatHandlers(dependencies),
     ...appHandlers(dependencies),
   };
   return allPresentable(handlers);

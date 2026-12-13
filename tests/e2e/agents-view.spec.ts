@@ -8,6 +8,7 @@ import { expect, launchMboard, test } from './fixtures';
 const execFileAsync = promisify(execFile);
 const SESSION_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const SESSION_NAME = 'Throwaway e2e session';
+const SESSION_LABEL = 'work';
 
 test.use({ board: { tasks: [{ title: 'Write brief', status: 'To do', order: 1 }] } });
 
@@ -61,25 +62,25 @@ test('shows a running session, stops it after asking, and drops its card', async
     await expect(page.getByRole('region', { name: 'Agents city' })).toBeVisible();
     await page
       .getByRole('list', { name: 'Agents in the city' })
-      .getByRole('button', { name: `${SESSION_NAME}, executing` })
+      .getByRole('button', { name: `${SESSION_LABEL}, executing` })
       .press('Enter');
-    await expect(page.getByRole('dialog', { name: SESSION_NAME })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: SESSION_LABEL })).toBeVisible();
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Cards' }).click();
 
-    const card = page.getByRole('article', { name: `${SESSION_NAME}, Working` });
+    const card = page.getByRole('article', { name: `${SESSION_LABEL}, Working` });
     await expect(card).toBeVisible();
     await expect(card.getByText('Run the tests')).toBeVisible();
     await expect(page.getByRole('searchbox', { name: 'Search tasks' })).toBeHidden();
 
     const exited = new Promise((resolve) => child.once('exit', resolve));
-    await card.getByRole('button', { name: `Stop ${SESSION_NAME}` }).click();
+    await card.getByRole('button', { name: `Stop ${SESSION_LABEL}` }).click();
     await page
-      .getByRole('alertdialog', { name: `Stop ${SESSION_NAME}?` })
+      .getByRole('alertdialog', { name: `Stop ${SESSION_LABEL}?` })
       .getByRole('button', { name: /^Stop/ })
       .click();
     await exited;
-    await expect(page.getByRole('article', { name: new RegExp(`^${SESSION_NAME},`) })).toBeHidden();
+    await expect(page.getByRole('article', { name: new RegExp(`^${SESSION_LABEL},`) })).toBeHidden();
 
     await page.getByRole('button', { name: /^Agents/ }).click();
     await expect(page.getByRole('searchbox', { name: 'Search tasks' })).toBeVisible();

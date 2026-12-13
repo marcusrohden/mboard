@@ -32,6 +32,7 @@ import {
 import type {
   AgeThresholds,
   AgentPromptLibrary,
+  AgentChatSnapshot,
   AgentSessionsSnapshot,
   AgentSettings,
   AppState,
@@ -70,6 +71,7 @@ export interface FakeMboardOptions {
   appUpdateStatus?: AppUpdateStatus;
   /** The agent sessions main reads while the Agents view watches. None unless set. */
   agentSessions?: AgentSessionsSnapshot;
+  agentChat?: AgentChatSnapshot;
   /** Whether the menu asked to open Settings before the app mounted. */
   pendingSettingsRequest?: boolean;
   /** The profiles. One profile, `Board` with id `default` and the ready board's folder, unless set. */
@@ -96,6 +98,8 @@ export interface FakeMboard {
   pushAppUpdateStage(stage: AppUpdateStage): void;
   /** Does what main does after a poll that changed something: keeps the snapshot and pushes it. */
   pushAgentSessions(snapshot: AgentSessionsSnapshot): void;
+  pushAgentChat(snapshot: AgentChatSnapshot): void;
+  pushAgentChatNotice(notice: string): void;
   /** The profiles as the fake's main process holds them now. */
   profiles(): ProfileList;
   /** Does what the app menu's Settings… does: leaves a request pending and pushes `openSettings`. */
@@ -172,6 +176,16 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     sessions: [],
     now: Date.parse(options.now ?? TEST_NOW),
   };
+  let agentChat: AgentChatSnapshot = options.agentChat ?? {
+    key: '',
+    entries: [],
+    status: null,
+    screen: null,
+    handoff: null,
+    continuedAs: null,
+    isHerdrAnswering: true,
+    unsentNote: null,
+  };
   let profileLibrary = libraryOf(options.profiles ?? firstProfiles(appState));
   const profileTasks = new Map<ProfileId, Task[]>(Object.entries(options.profileTasks ?? {}));
   let profileIds = 0;
@@ -188,6 +202,8 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
   const agentSettingsListeners: Listeners<AgentSettings> = new Set();
   const appUpdateListeners: Listeners<AppUpdateStatus> = new Set();
   const agentSessionsListeners: Listeners<AgentSessionsSnapshot> = new Set();
+  const agentChatListeners: Listeners<AgentChatSnapshot> = new Set();
+  const agentChatNoticeListeners: Listeners<string> = new Set();
   const openSettingsListeners: Listeners<void> = new Set();
 
   const snapshot = (): BoardSnapshot => ({
@@ -532,6 +548,12 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     unwatchAgentSessions: vi.fn(async () => undefined),
     stopAgentSession: vi.fn(async () => undefined),
     openAgentSession: vi.fn(async () => 'focusedInHerdr' as const),
+    watchAgentChat: vi.fn(async (key: string) => structuredClone({ ...agentChat, key })),
+    unwatchAgentChat: vi.fn(async () => undefined),
+    sendAgentChat: vi.fn(async () => undefined),
+    interruptAgentChat: vi.fn(async () => undefined),
+    answerAgentChat: vi.fn(async () => undefined),
+    commandAgentChat: vi.fn(async () => undefined),
 
     getAppUpdateStatus: vi.fn(async () => appUpdateStatus),
     checkForAppUpdate: vi.fn(async () => setAppUpdateStage({ kind: 'upToDate', checkedAt: now })),
@@ -557,6 +579,8 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     onAgentSettings: vi.fn((listener) => subscribe(agentSettingsListeners, listener)),
     onAppUpdateStatus: vi.fn((listener) => subscribe(appUpdateListeners, listener)),
     onAgentSessions: vi.fn((listener) => subscribe(agentSessionsListeners, listener)),
+    onAgentChat: vi.fn((listener) => subscribe(agentChatListeners, listener)),
+    onAgentChatNotice: vi.fn((listener) => subscribe(agentChatNoticeListeners, listener)),
     onOpenSettings: vi.fn((listener) => subscribe(openSettingsListeners, listener)),
   };
 
@@ -596,6 +620,13 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     pushAgentSessions(next) {
       agentSessions = structuredClone(next);
       emitAll(agentSessionsListeners, structuredClone(agentSessions));
+    },
+    pushAgentChatNotice(notice) {
+      emitAll(agentChatNoticeListeners, notice);
+    },
+    pushAgentChat(next) {
+      agentChat = structuredClone(next);
+      emitAll(agentChatListeners, structuredClone(agentChat));
     },
     profiles: () => summariseProfiles(profileLibrary),
     requestSettings() {

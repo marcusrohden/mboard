@@ -1,0 +1,433 @@
+import { memo, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { contextPercent, contextShare, isContextHigh } from '../../domain';
+import type { AgentChatSnapshot, AgentSession, ChatCommand, ChatEntry, ChatKey } from '../../shared/contract';
+import { MarkdownText } from '../markdown/MarkdownText';
+import { getMboardApi } from '../mboard-api';
+import { useToasts } from '../notices/ToastProvider';
+import { Button } from '../ui/Button';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { useAgentChat } from './use-agent-chat';
+import styles from './AgentChatDrawer.module.css';
+
+const STATUS_LABELS: Readonly<Record<NonNullable<AgentChatSnapshot['status']>, string>> = {
+  working: 'Working',
+  idle: 'Idle',
+  done: 'Done',
+  blocked: 'Waiting on you',
+  unknown: 'Unknown',
+};
+
+const HANDOFF_LABELS: Readonly<Record<NonNullable<AgentChatSnapshot['handoff']>, string>> = {
+  writing: 'Claude is writing its handoff note…',
+  clearing: 'Clearing the session…',
+  continuing: 'Sending the note to the fresh session…',
+};
+
+/** How long a sent message shows as sending when the transcript doesn't show it, as when Claude queues it. */
+export const PENDING_MESSAGE_MS = 60_000;
+
+/** A message the person sent that the conversation doesn't show yet. */
+interface PendingMessage {
+  text: string;
+  /** The person's latest message in the conversation when this one was sent. */
+  after: string | null;
+}
+
+/** Whether focus has fallen out of everything, as when what held it was removed or disabled. */
+function isFocusLost(): boolean {
+  return document.activeElement === null || document.activeElement === document.body;
+}
+
+function lastSentId(entries: readonly ChatEntry[] | undefined): string | null {
+  return entries?.findLast((entry) => entry.kind === 'you')?.id ?? null;
+}
+
+const ANSWER_KEYS: readonly { key: ChatKey; label: string }[] = [
+  { key: '1', label: '1' },
+  { key: '2', label: '2' },
+  { key: '3', label: '3' },
+  { key: 'up', label: '↑' },
+  { key: 'down', label: '↓' },
+  { key: 'enter', label: 'Enter' },
+  { key: 'esc', label: 'Esc' },
+];
+
+const COMMANDS: Readonly<Record<ChatCommand, { label: string; title: string; message: string; confirm: string }>> = {
+  handoff: {
+    label: 'Hand off & clear',
+    title: 'Hand off and clear?',
+    message:
+      'Claude writes a handoff note, the session is cleared, and the note is sent to the fresh session so it carries on. The conversation so far leaves Claude’s context.',
+    confirm: 'Hand off',
+  },
+  compact: {
+    label: 'Compact',
+    title: 'Compact the session?',
+    message: 'Claude Code summarises the conversation so far to free up context. Details it leaves out are gone.',
+    confirm: 'Compact',
+  },
+  clear: {
+    label: 'Clear',
+    title: 'Clear the session?',
+    message: 'Claude starts afresh with an empty context. Nothing of this conversation is carried over.',
+    confirm: 'Clear',
+  },
+};
+
+interface AgentChatDrawerProps {
+  chatKey: string;
+  session: AgentSession | undefined;
+  onClose: () => void;
+  /** Called when the conversation goes on in another session, after a clear or a handoff. */
+  onContinue: (key: string) => void;
+  /** Whether to move focus into the drawer when it mounts: when the person opened it, not when it followed a pane. */
+  takesFocus: boolean;
+}
+
+/** A request to main that is under way, which disables what would send another. */
+type InFlight = 'stop' | 'answer' | 'command' | null;
+
+/**
+ * The chat drawer (ADR 0027): one session's conversation, and, for one running in Herdr, a box to reply, Stop to
+ * interrupt Claude's turn, answers to the prompt it is waiting at, and Hand off & clear, Compact and Clear. Mount it
+ * keyed by `chatKey`, so nothing typed for one session is sent to another. When the person opens it, focus moves to
+ * its title, as it does when focus falls out after following a pane or confirming a command; Esc closes it unless
+ * they are typing.
+ */
+export function AgentChatDrawer({ chatKey, session, onClose, onContinue, takesFocus }: AgentChatDrawerProps) {
+  const { snapshot: chat, error } = useAgentChat(chatKey);
+  const notify = useToasts();
+  const [confirming, setConfirming] = useState<ChatCommand | null>(null);
+  const [pending, setPending] = useState<PendingMessage | null>(null);
+  const [inFlight, setInFlight] = useState<InFlight>(null);
+  const [draft, setDraft] = useState('');
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (takesFocus || isFocusLost()) titleRef.current?.focus();
+  }, [takesFocus]);
+
+  useEffect(() => {
+    if (confirming === null && isFocusLost()) titleRef.current?.focus();
+  }, [confirming]);
+
+  useEffect(() => {
+    if (chat?.continuedAs) onContinue(chat.continuedAs);
+  }, [chat?.continuedAs, onContinue]);
+
+  const lastSent = lastSentId(chat?.entries);
+  useEffect(() => {
+    if (pending !== null && lastSent !== pending.after) setPending(null);
+  }, [lastSent, pending]);
+
+  useEffect(() => {
+    if (pending === null) return undefined;
+    const timer = setTimeout(() => setPending(null), PENDING_MESSAGE_MS);
+    return () => clearTimeout(timer);
+  }, [pending]);
+
+  async function run(action: () => Promise<void>): Promise<boolean> {
+    try {
+      await action();
+      return true;
+    } catch (failure) {
+      notify(failure instanceof Error ? failure.message : String(failure));
+      return false;
+    }
+  }
+
+  async function runOnce(kind: NonNullable<InFlight>, action: () => Promise<void>): Promise<void> {
+    if (inFlight !== null) return;
+    setInFlight(kind);
+    await run(action);
+    setInFlight(null);
+  }
+
+  async function send(text: string): Promise<boolean> {
+    setPending({ text: text.trim(), after: lastSent });
+    const isSent = await run(() => getMboardApi().sendAgentChat(chatKey, text));
+    if (!isSent) setPending(null);
+    return isSent;
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLElement>): void {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (confirming !== null) return;
+    if (event.target instanceof HTMLTextAreaElement && event.target.value !== '') return;
+    event.preventDefault();
+    onClose();
+  }
+
+  const status = chat?.status ?? null;
+  const isAnswering = chat?.isHerdrAnswering ?? true;
+  const isHandingOff = chat?.handoff != null;
+  const hasCleared = chat?.handoff === 'clearing' || chat?.handoff === 'continuing';
+  const canSend = status !== null && status !== 'blocked' && !isHandingOff;
+  const canCommand = (status === 'idle' || status === 'done') && !isHandingOff && inFlight === null;
+  const name = session?.label ?? 'Agent';
+  return (
+    <aside className={styles.drawer} aria-label={`Chat with ${name}`} onKeyDown={onKeyDown}>
+      <header className={styles.header}>
+        <div className={styles.heading}>
+          <h2 ref={titleRef} className={styles.title} tabIndex={-1}>
+            {name}
+          </h2>
+          <p className={styles.meta}>
+            <span data-status={status ?? 'none'} className={styles.status}>
+              {status !== null ? STATUS_LABELS[status] : isAnswering ? 'Not in Herdr' : 'Herdr not answering'}
+            </span>
+            {session !== undefined && <ContextFigure session={session} />}
+          </p>
+        </div>
+        {status !== null && (
+          <Button
+            disabled={status !== 'working' || inFlight !== null || hasCleared}
+            onClick={() => void runOnce('stop', () => getMboardApi().interruptAgentChat(chatKey))}
+          >
+            Stop turn
+          </Button>
+        )}
+        <Button variant="quiet" aria-label="Close chat" onClick={onClose}>
+          ✕
+        </Button>
+      </header>
+
+      {status !== null && (
+        <div className={styles.commands} role="group" aria-label="Session">
+          {(Object.keys(COMMANDS) as ChatCommand[]).map((command) => (
+            <Button key={command} variant="quiet" disabled={!canCommand} onClick={() => setConfirming(command)}>
+              {COMMANDS[command].label}
+            </Button>
+          ))}
+        </div>
+      )}
+
+      {chat === null && error !== null ? (
+        <p role="alert" className={styles.notice}>
+          {error}
+        </p>
+      ) : (
+        <Conversation entries={chat?.entries ?? []} pending={pending} isLoading={chat === null} />
+      )}
+
+      <p role="status" className={styles.notice} hidden={!isHandingOff}>
+        {chat?.handoff ? HANDOFF_LABELS[chat.handoff] : ''}
+      </p>
+      {chat?.unsentNote != null && status !== null && (
+        <section className={styles.unsent} aria-label="Handoff note not sent">
+          <p className={styles.unsentText}>The handoff note didn&apos;t reach the fresh session.</p>
+          <Button variant="quiet" onClick={() => setDraft(chat.unsentNote ?? '')}>
+            Put the note in the reply box
+          </Button>
+        </section>
+      )}
+      {status === 'blocked' && chat?.screen != null && (
+        <BlockedPrompt
+          screen={chat.screen}
+          isEnabled={inFlight === null}
+          onAnswer={(keys, shown) => void runOnce('answer', () => getMboardApi().answerAgentChat(chatKey, keys, shown))}
+        />
+      )}
+      {status === null && chat !== null && (
+        <p className={styles.notice}>
+          {isAnswering
+            ? "This session doesn't run in Herdr, so mboard can only show it. Open it in its terminal or the Claude app to reply."
+            : "Herdr isn't answering, so mboard can only show this session for now. It keeps trying."}
+        </p>
+      )}
+      {(status !== null || !isAnswering) && (
+        <Composer draft={draft} onDraftChange={setDraft} isEnabled={canSend} onSend={send} />
+      )}
+
+      {confirming !== null && (
+        <ConfirmDialog
+          title={COMMANDS[confirming].title}
+          message={COMMANDS[confirming].message}
+          confirmLabel={COMMANDS[confirming].confirm}
+          onCancel={() => setConfirming(null)}
+          onConfirm={() => {
+            const command = confirming;
+            setConfirming(null);
+            void runOnce('command', () => getMboardApi().commandAgentChat(chatKey, command));
+          }}
+        />
+      )}
+    </aside>
+  );
+}
+
+function ContextFigure({ session }: { session: AgentSession }) {
+  const share = contextShare(session.activity);
+  if (share === null) return null;
+  return (
+    <span className={styles.context} data-high={isContextHigh(session.activity)}>
+      {`${contextPercent(share)}% context`}
+    </span>
+  );
+}
+
+/**
+ * The conversation, newest at the bottom, kept scrolled to the end as lines arrive unless the person scrolled up. It
+ * is a log, so a screen reader reads out lines as they arrive.
+ */
+function Conversation({
+  entries,
+  pending,
+  isLoading,
+}: {
+  entries: readonly ChatEntry[];
+  pending: PendingMessage | null;
+  isLoading: boolean;
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const isPinnedRef = useRef(true);
+  useEffect(() => {
+    const list = listRef.current;
+    if (list !== null && isPinnedRef.current) list.scrollTop = list.scrollHeight;
+  }, [entries, pending]);
+
+  if (isLoading) {
+    return (
+      <p role="status" className={styles.loading}>
+        Reading the conversation…
+      </p>
+    );
+  }
+  return (
+    <div
+      ref={listRef}
+      role="log"
+      className={styles.conversation}
+      aria-label="Conversation"
+      onScroll={(event) => {
+        const list = event.currentTarget;
+        isPinnedRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+      }}
+    >
+      <ol className={styles.lines}>
+        {entries.map((entry) => (
+          <ChatLine key={entry.id} entry={entry} />
+        ))}
+        {pending !== null && (
+          <li className={styles.you} data-pending="true">
+            <p className={styles.bubble}>{pending.text}</p>
+            <span className={styles.sending}>Sending…</span>
+          </li>
+        )}
+      </ol>
+    </div>
+  );
+}
+
+const ChatLine = memo(function ChatLine({ entry }: { entry: ChatEntry }) {
+  switch (entry.kind) {
+    case 'you':
+      return (
+        <li className={styles.you}>
+          <p className={styles.bubble}>{entry.text}</p>
+        </li>
+      );
+    case 'claude':
+      return (
+        <li className={styles.claude}>
+          <MarkdownText text={entry.text} className={styles.reply} />
+        </li>
+      );
+    case 'tool':
+      return (
+        <li className={styles.tool}>
+          <span className={styles.toolName}>{entry.name}</span>
+          {entry.summary !== null && <span className={styles.toolSummary}>{entry.summary}</span>}
+        </li>
+      );
+    case 'compacted':
+      return (
+        <li className={styles.divider} role="separator">
+          Conversation compacted
+        </li>
+      );
+  }
+});
+
+/** What the terminal shows while Claude waits at a prompt, with the keys to answer it. */
+function BlockedPrompt({
+  screen,
+  isEnabled,
+  onAnswer,
+}: {
+  screen: string;
+  isEnabled: boolean;
+  onAnswer: (keys: ChatKey[], shown: string) => void;
+}) {
+  return (
+    <section className={styles.blocked} aria-label="Claude is waiting on you">
+      <pre className={styles.screen}>{screen.trimEnd()}</pre>
+      <div className={styles.keys} role="group" aria-label="Answer">
+        {ANSWER_KEYS.map(({ key, label }) => (
+          <Button
+            key={key}
+            variant="quiet"
+            aria-label={`Press ${key === 'up' ? 'Up' : key === 'down' ? 'Down' : label}`}
+            disabled={!isEnabled}
+            onClick={() => onAnswer([key], screen)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The reply box: Enter sends, Shift+Enter starts a new line. Kept as typed when sending fails. While Claude can't take
+ * a message it is read only rather than disabled, so it keeps focus and what was typed.
+ */
+function Composer({
+  draft,
+  onDraftChange,
+  isEnabled,
+  onSend,
+}: {
+  draft: string;
+  onDraftChange: (text: string) => void;
+  isEnabled: boolean;
+  onSend: (text: string) => Promise<boolean>;
+}) {
+  const [isSending, setIsSending] = useState(false);
+
+  async function submit(event?: FormEvent): Promise<void> {
+    event?.preventDefault();
+    if (draft.trim() === '' || isSending || !isEnabled) return;
+    setIsSending(true);
+    const isSent = await onSend(draft);
+    setIsSending(false);
+    if (isSent) onDraftChange('');
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void submit();
+    }
+  }
+
+  return (
+    <form className={styles.composer} onSubmit={(event) => void submit(event)}>
+      <textarea
+        className={styles.input}
+        aria-label="Message"
+        placeholder={isEnabled ? 'Reply to Claude…' : 'Claude can’t take a message right now'}
+        rows={3}
+        value={draft}
+        readOnly={!isEnabled}
+        aria-disabled={!isEnabled}
+        onChange={(event) => onDraftChange(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <Button type="submit" variant="primary" disabled={!isEnabled || isSending || draft.trim() === ''}>
+        Send
+      </Button>
+    </form>
+  );
+}

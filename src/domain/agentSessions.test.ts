@@ -76,6 +76,17 @@ describe('foldAgentSessionActivity', () => {
     expect(activity.lastPrompt).toBe('use Map<string, number> here');
   });
 
+  it('sums up a prompt by what the person wrote, or by what they pasted when they wrote nothing else', () => {
+    const withWords = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      typed('see this <pasted_content id="p1">a long log</pasted_content>'),
+    ]);
+    expect(withWords.lastPrompt).toBe('see this');
+    const pastedOnly = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      typed('<pasted_content id="p2">\nsent from mboard\n</pasted_content>'),
+    ]);
+    expect(pastedOnly.lastPrompt).toBe('sent from mboard');
+  });
+
   it('does not count tool results or meta entries as prompts', () => {
     const activity = foldAgentSessionActivity(emptyAgentSessionActivity(), [
       typed('real prompt'),

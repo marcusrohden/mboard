@@ -114,7 +114,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     onFirstSetup: async () => platform.setOpenAtLogin((await settings.read()).openAtLogin),
   });
   const personShell = loginShell(process.env['SHELL'], os.userInfo().shell);
-  const agentSessions = createAgentSessions({
+  const { sessions: agentSessions, chat: agentChat } = createAgentSessions({
     launchConfig,
     clock,
     home: os.homedir(),
@@ -179,6 +179,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       agent,
       agentPrompts,
       agentSessions,
+      agentChat,
       appUpdates,
       settingsRequests,
       pickBoardFolder: () => dialogs.pickBoardFolder(),
@@ -190,13 +191,14 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     profiles.refresh().catch((error: unknown) => console.error('mboard could not read its profiles:', error));
   });
   const stopRendererEvents = bridgeRendererEvents(
-    { board, setup, profiles, platform, ageThresholds, agent, appUpdates, agentSessions },
+    { board, setup, profiles, platform, ageThresholds, agent, appUpdates, agentSessions, agentChat },
     windows.send,
   );
   installAppMenu({ openSettings, changeBoardFolder });
   handleAppLifecycle(windows, showWindow, () => {
     stopRendererEvents();
     agentSessions.close();
+    agentChat.close();
     platform.stop();
     appUpdates.stop();
     void board.close();

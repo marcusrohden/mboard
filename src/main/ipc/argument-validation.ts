@@ -1,5 +1,9 @@
 import {
   AGENT_PROMPT_MAX_LENGTH,
+  CHAT_COMMANDS,
+  CHAT_KEYS,
+  MAX_CHAT_MESSAGE_LENGTH,
+  hasControlCharacters,
   AGENT_PROMPT_NAME_MAX_LENGTH,
   AGENT_TERMINALS,
   COLUMNS,
@@ -19,6 +23,8 @@ import type {
   AgentPromptDraft,
   AgentPromptId,
   AgentSettings,
+  ChatCommand,
+  ChatKey,
   LocalDate,
   NewTaskInput,
   ProfileId,
@@ -310,4 +316,42 @@ export function readProfileId(value: unknown): ProfileId {
  */
 export function readProfileName(value: unknown): string {
   return readBoundedString(value, "the profile's name", PROFILE_NAME_MAX_LENGTH);
+}
+
+/**
+ * A chat message: text, up to the chat's limit, with no control characters but newlines and tabs, which the
+ * terminal would act on. Whether it is empty once trimmed is the service's to say.
+ */
+export function readChatText(value: unknown): string {
+  const text = readString(value, 'the message');
+  if (text.length > 2 * MAX_CHAT_MESSAGE_LENGTH || text.trim().length > MAX_CHAT_MESSAGE_LENGTH) {
+    throw invalidRequest('the message is too long');
+  }
+  if (hasControlCharacters(text)) throw invalidRequest('the message must not hold control characters');
+  return text;
+}
+
+/** The key to press in a session, as a list of one: one of the few the chat allows. */
+export function readChatKeys(value: unknown): ChatKey[] {
+  const isAllowed = (key: unknown): key is ChatKey => CHAT_KEYS.includes(key as ChatKey);
+  if (!Array.isArray(value) || value.length !== 1 || !value.every(isAllowed)) {
+    throw invalidRequest(`the keys must be one of ${CHAT_KEYS.join(', ')}`);
+  }
+  return value;
+}
+
+/** The longest terminal screen the chat sends back with an answer, in characters. */
+const CHAT_SCREEN_MAX_LENGTH = 64 * 1024;
+
+/** The terminal screen the person answered, as the drawer showed it. */
+export function readChatScreen(value: unknown): string {
+  return readBoundedString(value, 'the screen', CHAT_SCREEN_MAX_LENGTH);
+}
+
+/** A chat command: compact, clear or handoff. */
+export function readChatCommand(value: unknown): ChatCommand {
+  if (!CHAT_COMMANDS.includes(value as ChatCommand)) {
+    throw invalidRequest(`the command must be one of ${CHAT_COMMANDS.join(', ')}`);
+  }
+  return value as ChatCommand;
 }

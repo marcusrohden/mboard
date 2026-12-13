@@ -1,5 +1,7 @@
 import type { LaunchConfig } from '../launch-config';
-import type { AgentSessions, Clock } from '../ports';
+import { AgentChatService } from '../agent-chat/agent-chat-service';
+import { HerdrAgents } from '../agent-chat/herdr-agents';
+import type { AgentChat, AgentSessions, Clock } from '../ports';
 import { AgentSessionMonitor } from './agent-session-monitor';
 import { AgentSessionOpener } from './agent-session-opener';
 import { AgentSessionService } from './agent-session-service';
@@ -21,8 +23,11 @@ export interface AgentSessionsOptions {
   inspector?: ProcessInspector;
 }
 
-/** Builds the Agents view's service: the monitor, the stopper and the opener, over the real system (ADR 0022). */
-export function createAgentSessions(options: AgentSessionsOptions): AgentSessions {
+/**
+ * Builds the Agents view's services over the real system: the sessions (the monitor, the stopper and the opener,
+ * ADR 0022) and the chat drawer's conversation (ADR 0027), which share one Herdr.
+ */
+export function createAgentSessions(options: AgentSessionsOptions): { sessions: AgentSessions; chat: AgentChat } {
   const inspector = options.inspector ?? systemProcessInspector;
   const monitor = new AgentSessionMonitor({
     configDirs: () =>
@@ -35,10 +40,20 @@ export function createAgentSessions(options: AgentSessionsOptions): AgentSession
     now: () => options.clock.now().getTime(),
     elapsed: () => performance.now(),
   });
+  const runHerdr = createHerdrRunner({
+    override: options.launchConfig.herdrBin,
+    home: options.home,
+    shell: options.shell,
+  });
   const opener = new AgentSessionOpener({
-    runHerdr: createHerdrRunner({ override: options.launchConfig.herdrBin, home: options.home, shell: options.shell }),
+    runHerdr,
     parentPid: (pid) => inspector.parentPid(pid),
     openExternal: options.openExternal,
   });
-  return new AgentSessionService({ monitor, stopper: new AgentSessionStopper(inspector), opener });
+  const chat = new AgentChatService({
+    herdr: new HerdrAgents(runHerdr),
+    recordOf: (key) => monitor.session(key)?.record,
+    elapsed: () => performance.now(),
+  });
+  return { sessions: new AgentSessionService({ monitor, stopper: new AgentSessionStopper(inspector), opener }), chat };
 }

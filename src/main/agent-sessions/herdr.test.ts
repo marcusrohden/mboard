@@ -1,8 +1,8 @@
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTemporaryFolder, removeTemporaryFolder } from '../test-support/temporary-folder';
-import { createHerdrRunner, HerdrNotFoundError } from './herdr';
+import { createHerdrRunner, HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError } from './herdr';
 
 let home: string;
 
@@ -33,12 +33,16 @@ describe('createHerdrRunner', () => {
     await expect(run(['workspace', 'list'])).resolves.toEqual({ found: true });
   });
 
-  it('says Herdr was not found, and looks again next time', async () => {
-    const shell = await script(path.join(home, 'shell'), 'exit 1');
-    const run = createHerdrRunner({ override: undefined, home, shell });
+  it('says Herdr was not found, and looks again only after a minute', async () => {
+    const lookups = path.join(home, 'lookups');
+    const shell = await script(path.join(home, 'shell'), `echo x >> "${lookups}"; exit 1`);
+    let elapsed = 0;
+    const run = createHerdrRunner({ override: undefined, home, shell, elapsed: () => elapsed });
     await expect(run(['workspace', 'list'])).rejects.toBeInstanceOf(HerdrNotFoundError);
 
     await script(path.join(home, '.local', 'bin', 'herdr'), 'echo \'{"now":"found"}\'');
+    await expect(run(['workspace', 'list'])).rejects.toBeInstanceOf(HerdrNotFoundError);
+    elapsed += 60_001;
     await expect(run(['workspace', 'list'])).resolves.toEqual({ now: 'found' });
   });
 
@@ -46,5 +50,36 @@ describe('createHerdrRunner', () => {
     const herdr = await script(path.join(home, 'herdr'), 'echo nope >&2; exit 1');
     const run = createHerdrRunner({ override: herdr, home, shell: '/bin/false' });
     await expect(run(['tab', 'focus', 'w1:t1'])).rejects.toThrow("Herdr didn't do what mboard asked");
+  });
+
+  it('keeps the code Herdr gives, and logs neither the arguments nor the output', async () => {
+    const herdr = await script(
+      path.join(home, 'herdr'),
+      'echo "secret output" >&2; echo \'{"error":{"code":"agent_blocked"}}\' >&2; exit 1',
+    );
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const run = createHerdrRunner({ override: herdr, home, shell: '/bin/false' });
+    await expect(run(['agent', 'prompt', 'w1:p1', '--', 'my secret message'])).rejects.toMatchObject({ code: null });
+
+    const json = await script(path.join(home, 'herdr-json'), 'echo \'{"error":{"code":"agent_blocked"}}\' >&2; exit 1');
+    const runJson = createHerdrRunner({ override: json, home, shell: '/bin/false' });
+    await expect(runJson(['agent', 'prompt', 'w1:p1', '--', 'my secret message'])).rejects.toMatchObject({
+      code: 'agent_blocked',
+    });
+    await expect(runJson(['agent', 'prompt', 'w1:p1', '--', 'nul \u0000 secret'])).rejects.toBeInstanceOf(
+      HerdrCommandError,
+    );
+    const output = logged.mock.calls.flat().map(String).join('\n');
+    expect(output).not.toContain('secret');
+    expect(output).toContain('herdr agent prompt failed');
+    logged.mockRestore();
+  });
+
+  it('says when Herdr didn’t answer in time', async () => {
+    const herdr = await script(path.join(home, 'herdr'), 'sleep 10');
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const run = createHerdrRunner({ override: herdr, home, shell: '/bin/false', timeoutMs: 200 });
+    await expect(run(['agent', 'list'])).rejects.toMatchObject({ code: HERDR_TIMED_OUT });
+    logged.mockRestore();
   });
 });

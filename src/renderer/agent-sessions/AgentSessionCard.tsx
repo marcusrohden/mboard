@@ -24,13 +24,23 @@ interface AgentSessionCardProps {
   isOpening: boolean;
   onOpen: () => void;
   onStop: (force: boolean) => void;
+  /** Opens the session's conversation in the chat drawer. */
+  onChat?: () => void;
 }
 
 /**
  * One running agent session: its name, which opens it where it lives, its state and a Stop button, where it
  * was started, its model, uptime, tool calls, pid and folder, its latest tool call and prompt, and its subagents.
  */
-export function AgentSessionCard({ session, now, stopProgress, isOpening, onOpen, onStop }: AgentSessionCardProps) {
+export function AgentSessionCard({
+  session,
+  now,
+  stopProgress,
+  isOpening,
+  onOpen,
+  onStop,
+  onChat,
+}: AgentSessionCardProps) {
   const { record, activity, state } = session;
   const name = sessionName(session);
   const openTitle = openDescription(session);
@@ -48,6 +58,11 @@ export function AgentSessionCard({ session, now, stopProgress, isOpening, onOpen
           </button>
         )}
         <span className={styles.stateLabel}>{SESSION_STATE_LABELS[state]}</span>
+        {onChat !== undefined && (
+          <Button variant="quiet" aria-label={`Chat with ${name}`} onClick={onChat}>
+            Chat
+          </Button>
+        )}
         <StopControl progress={stopProgress} name={name} onStop={onStop} />
       </div>
       <div className={styles.meta}>
