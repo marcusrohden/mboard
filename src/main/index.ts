@@ -126,6 +126,13 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     claudeConfigDirEnv: process.env['CLAUDE_CONFIG_DIR'],
     openExternal: (url) => shell.openExternal(url),
     pickAgentFolder: () => dialogs.pickAgentFolder(),
+    agentStartSettings: {
+      read: async () => (await settings.read()).agentStart,
+      update: async (patch) => {
+        const { agentStart } = await settings.read();
+        await settings.update({ agentStart: { ...agentStart, ...patch } });
+      },
+    },
   });
   const agent = new TerminalAgentLauncher({
     settings,

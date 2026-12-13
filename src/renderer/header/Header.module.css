@@ -63,3 +63,14 @@
 .projectOption > label {
   flex: 1;
 }
+
+.pendingDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--age-orange-edge);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--age-orange-edge) 25%, transparent);
+  vertical-align: middle;
+}

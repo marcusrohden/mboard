@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CITY_STAGES } from '../../domain';
-import { HQ_HEIGHT, HQ_WIDTH, HqScene, hqObstacles, hqPill, type HqRect } from './hq-scene';
+import { HQ_HEIGHT, HQ_WIDTH, HqScene, hqObstacles, hqPill, hqPillText, type HqRect } from './hq-scene';
 import { CITY_HEIGHT, CITY_WIDTH } from './street-scene';
 import type { Point, Waypoint } from './city-scene';
 import { CYBERPUNK_THEME, PASTEL_NIGHT_THEME } from './themes';
@@ -88,6 +88,19 @@ describe('HqScene', () => {
     expect(entry.x).toBeLessThan(-200);
     expect(exit.at(-1)?.x).toBeGreaterThan(680);
     expect(exit.at(-1)?.y).toBe(entry.y);
+  });
+
+  it('names the idle station a coffee break, and the others by what an agent there is doing', () => {
+    expect(hqPillText('idle')).toBe('COFFEE BREAK - IDLE');
+    expect(hqPillText('waiting')).toBe('WAITING ON YOU');
+  });
+
+  it('keeps every station’s pill inside the room', () => {
+    for (const stage of CITY_STAGES) {
+      const box = hqPill(stage);
+      expect(box.left, stage).toBeGreaterThanOrEqual(0);
+      expect(box.right, stage).toBeLessThanOrEqual(HQ_WIDTH);
+    }
   });
 
   it('keeps every session’s gauge and name tag off the other stations’ pills', () => {

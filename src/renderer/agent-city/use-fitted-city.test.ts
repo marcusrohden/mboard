@@ -4,8 +4,8 @@ import { fitCity } from './use-fitted-city';
 const sharp = { isUpscaled: false };
 
 describe('fitCity', () => {
-  it('scales as far as the street fits whole, then fills the rest of the space', () => {
-    expect(fitCity(1440, 1620)).toEqual({ scale: 3, pixelScale: 3, width: 480, height: 540, ...sharp });
+  it('scales as far as the street fits whole, then fills the rest of the width, never growing taller', () => {
+    expect(fitCity(1440, 1620)).toEqual({ scale: 3, pixelScale: 3, width: 480, height: 270, ...sharp });
     expect(fitCity(1920, 540)).toEqual({ scale: 2, pixelScale: 2, width: 960, height: 270, ...sharp });
     expect(fitCity(1400, 420)).toEqual({ scale: 420 / 270, pixelScale: 2, width: 900, height: 270, ...sharp });
   });

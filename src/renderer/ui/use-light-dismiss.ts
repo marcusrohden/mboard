@@ -52,11 +52,19 @@ function swallowClickEndingPress(): void {
  * another control has already handled it, and on a primary-button press on the page outside the panel.
  * That press only dismisses: the click it ends is swallowed, so it never reaches what was under it.
  * Presses in another layer of the document body, such as a modal or a toast, and presses on a scrollbar
- * are left alone.
+ * are left alone. So are presses on the `passThrough` surfaces, which change what the panel shows themselves, such as
+ * the agents city and its agents' names picking another agent: their click goes through, at once, rather than taking a
+ * second press.
  */
-export function useLightDismiss(panelRef: RefObject<HTMLElement | null>, onDismiss: () => void): void {
+export function useLightDismiss(
+  panelRef: RefObject<HTMLElement | null>,
+  onDismiss: () => void,
+  passThrough: readonly RefObject<HTMLElement | null>[] = [],
+): void {
   const latestOnDismiss = useRef(onDismiss);
   latestOnDismiss.current = onDismiss;
+  const latestPassThrough = useRef(passThrough);
+  latestPassThrough.current = passThrough;
 
   useEffect(() => {
     function dismissOnEscape(event: KeyboardEvent): void {
@@ -67,6 +75,10 @@ export function useLightDismiss(panelRef: RefObject<HTMLElement | null>, onDismi
       const panel = panelRef.current;
       if (panel === null || event.button !== PRIMARY_BUTTON) return;
       if (!isOutside(panel, event.target) || isOnOwnScrollbar(event)) return;
+      const target = event.target;
+      if (target instanceof Node && latestPassThrough.current.some((surface) => surface.current?.contains(target))) {
+        return;
+      }
       swallowClickEndingPress();
       latestOnDismiss.current();
     }

@@ -22,6 +22,7 @@ interface BoardProps {
   onArchive: (id: TaskId) => void;
   onComplete: (id: TaskId) => void;
   onComment: (id: TaskId) => void;
+  onStartAgent: (id: TaskId) => void;
   onDelete: (id: TaskId) => void;
   onArchiveAll: () => void;
   onMove: (id: TaskId, status: Status, beforeId: TaskId | null) => Promise<boolean>;
@@ -53,6 +54,7 @@ export function Board({
   onArchive,
   onComplete,
   onComment,
+  onStartAgent,
   onDelete,
   onArchiveAll,
   onMove,
@@ -89,6 +91,7 @@ export function Board({
         onArchive={onArchive}
         onComplete={onComplete}
         onComment={onComment}
+        onStartAgent={onStartAgent}
         onDelete={onDelete}
         onArchiveAll={onArchiveAll}
       />

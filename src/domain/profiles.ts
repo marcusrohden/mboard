@@ -1,15 +1,20 @@
 import { DEFAULT_AGENT_SETTINGS, sanitiseAgentSettings, type AgentSettings } from './agent';
+import { DEFAULT_AGENT_START_SETTINGS, sanitiseAgentStartSettings, type AgentStartSettings } from './agentStart';
 import { isRecord } from './records';
 import { DEFAULT_AGE_THRESHOLDS, sanitiseAgeThresholds, type AgeThresholds } from './staleness';
 
 /** A profile's id, made by main when the profile is created. */
 export type ProfileId = string;
 
-/** The settings that go with one board: its folder, its age colours and how **Open agent** starts the agent. */
+/**
+ * The settings that go with one board: its folder, its age colours, how **Open agent** starts the agent, and the
+ * folder and Claude config new agents start with.
+ */
 export interface BoardSettings {
   boardPath: string | null;
   ageThresholds: AgeThresholds;
   agent: AgentSettings;
+  agentStart: AgentStartSettings;
 }
 
 /**
@@ -155,6 +160,7 @@ export function addProfile(library: ProfileLibrary, id: ProfileId, name: string)
     boardPath: null,
     ageThresholds: { ...DEFAULT_AGE_THRESHOLDS },
     agent: { ...DEFAULT_AGENT_SETTINGS, columns: [...DEFAULT_AGENT_SETTINGS.columns] },
+    agentStart: { ...DEFAULT_AGENT_START_SETTINGS },
   };
   return { profiles: [...library.profiles, profile], activeId: id };
 }
@@ -255,6 +261,7 @@ export function sanitiseBoardSettings(raw: unknown): BoardSettings {
     boardPath: readBoardPath(source['boardPath']),
     ageThresholds: sanitiseAgeThresholds(source['ageThresholds']),
     agent: sanitiseAgentSettings(source['agent']),
+    agentStart: sanitiseAgentStartSettings(source['agentStart']),
   };
 }
 

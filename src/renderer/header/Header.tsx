@@ -17,6 +17,8 @@ interface HeaderProps {
   projects: readonly string[];
   isArchivedView: boolean;
   isAgentsView: boolean;
+  /** How many agent sessions are waiting on the person, which a dot on Agents flags. */
+  waitingAgents: number;
   isFilterActive: boolean;
   boardLayout: BoardLayout;
   /** The agent's columns as a phrase, such as `In progress and Done`, or `null` while they load. */
@@ -39,7 +41,7 @@ const LAYOUT_TOGGLE = {
 
 /**
  * The board header: the active profile's name, which opens the list of profiles, search, filters, Clear, the
- * Archived and Agents toggles, Open agent, New task, the board layout toggle and the Settings gear, each showing its
+ * Archived and Agents toggles (Agents with a dot while an agent waits on the person), Open agent, New task, the board layout toggle and the Settings gear, each showing its
  * Command shortcut. Open agent opens the dialog where a saved prompt is chosen, edited and started, so it works even
  * while the agent's columns are empty. The layout toggle shows the layout it switches to, and is off in the archived
  * and Agents views, which have no columns. The Agents view shows sessions, not tasks, so search and filters hide there.
@@ -50,6 +52,7 @@ export function Header({
   projects,
   isArchivedView,
   isAgentsView,
+  waitingAgents,
   isFilterActive,
   boardLayout,
   agentColumns,
@@ -112,6 +115,12 @@ export function Header({
           onClick={onToggleAgents}
         >
           Agents
+          {waitingAgents > 0 && (
+            <>
+              <span className={styles.pendingDot} aria-hidden="true" />
+              <span className="visually-hidden">{`, ${waitingAgents} waiting on you`}</span>
+            </>
+          )}
         </Button>
         <Button
           title={`Choose a prompt and open your agent with the tasks in ${agentColumns ?? 'its columns'}`}

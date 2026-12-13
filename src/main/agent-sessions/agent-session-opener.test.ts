@@ -22,14 +22,18 @@ const HERDR: Record<string, unknown> = {
   },
 };
 
-function createOpener({ parentPid = null as number | null, fail = false } = {}) {
+function createOpener({
+  parentPid = null as number | null,
+  fail = false,
+  herdr = HERDR as Record<string, unknown>,
+} = {}) {
   const argv: string[][] = [];
   const opened: string[] = [];
   const opener = new AgentSessionOpener({
     runHerdr: async (args) => {
       argv.push([...args]);
       if (fail) throw new Error("Herdr didn't do what mboard asked. Check that Herdr is running.");
-      return HERDR[args.join(' ')] ?? { result: { type: 'ok' } };
+      return herdr[args.join(' ')] ?? { result: { type: 'ok' } };
     },
     parentPid: async () => parentPid,
     openExternal: async (url) => {
@@ -83,6 +87,20 @@ describe('AgentSessionOpener', () => {
     const { opener, calls } = createOpener();
     await expect(opener.open(session())).resolves.toBe('focusedInHerdr');
     expect(calls().slice(-3)).toEqual(['workspace focus w2', 'tab focus w2:t2', 'agent focus w2:p3']);
+  });
+
+  it('brings forward the pane Herdr lists the session in, without looking through every pane', async () => {
+    const agentList = {
+      result: {
+        agents: [
+          { agent_session: { value: 'other' }, pane_id: 'w3:p1', tab_id: 'w3:t1', workspace_id: 'w3' },
+          { agent_session: { value: SESSION_ID }, pane_id: 'w4:p2', tab_id: 'w4:t1', workspace_id: 'w4' },
+        ],
+      },
+    };
+    const { opener, calls } = createOpener({ herdr: { ...HERDR, 'agent list': agentList } });
+    await expect(opener.open(session())).resolves.toBe('focusedInHerdr');
+    expect(calls()).toEqual(['agent list', 'workspace focus w4', 'tab focus w4:t1', 'agent focus w4:p2']);
   });
 
   it("finds the pane by its shell when the session isn't listed in the foreground", async () => {

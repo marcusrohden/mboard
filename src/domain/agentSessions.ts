@@ -11,6 +11,7 @@ import {
   withoutTasks,
   type BackgroundTask,
 } from './agentBackground';
+import type { DockerContainer } from './dockerContainers';
 
 /** Claude's own busy/idle flag when it reports one. Only sessions whose process still runs are shown. */
 export type AgentSessionState = 'working' | 'idle';
@@ -97,6 +98,8 @@ export interface AgentSession {
 /** Every agent session to show, working first, and the main process's clock as epoch milliseconds. */
 export interface AgentSessionsSnapshot {
   sessions: AgentSession[];
+  /** The Docker containers running on this Mac, for the agents city's pool (ADR 0030). */
+  containers: DockerContainer[];
   now: number;
 }
 
@@ -363,19 +366,29 @@ export function isUnusedSpare({ record, activity }: Pick<AgentSession, 'record' 
 
 /**
  * Names sessions by their project folder, such as `mboard`, so the person can tell which agent is which. A Claude
- * app session runs in a scratch folder, so it keeps its chat title. Sessions that would share a name get the start
- * of their session id after it, such as `mboard #3172`.
+ * app session runs in a scratch folder, so it keeps its chat title. Sessions that would share a name, such as agents
+ * started in the projects folder (ADR 0030), go by their chat titles when each has its own, else by the name with the
+ * start of their session id after it, such as `mboard #3172`.
  */
 export function labelAgentSessions<Session extends Pick<AgentSession, 'record'>>(
   sessions: readonly Session[],
 ): (Session & { label: string })[] {
-  const counts = new Map<string, number>();
-  for (const { record } of sessions) counts.set(baseLabel(record), (counts.get(baseLabel(record)) ?? 0) + 1);
+  const counts = countsOf(sessions.map(({ record }) => baseLabel(record)));
+  const nameCounts = countsOf(sessions.flatMap(({ record }) => (record.name === null ? [] : [record.name])));
+  const hasOwnName = (name: string | null): name is string =>
+    name !== null && nameCounts.get(name) === 1 && !counts.has(name);
   return sessions.map((session) => {
-    const base = baseLabel(session.record);
-    const label = (counts.get(base) ?? 0) > 1 ? `${base} #${session.record.sessionId.slice(0, 4)}` : base;
-    return { ...session, label };
+    const { record } = session;
+    const base = baseLabel(record);
+    if ((counts.get(base) ?? 0) <= 1) return { ...session, label: base };
+    return { ...session, label: hasOwnName(record.name) ? record.name : `${base} #${record.sessionId.slice(0, 4)}` };
   });
+}
+
+function countsOf(labels: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return counts;
 }
 
 function baseLabel(record: Pick<AgentSessionRecord, 'cwd' | 'name' | 'sessionId' | 'entrypoint'>): string {

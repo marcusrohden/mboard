@@ -12,7 +12,7 @@ let herdrLog: string;
 let herdr: string;
 
 /**
- * A stand-in for Herdr that opens a tab, says Claude is asking something before it starts, reports it ready when
+ * A stand-in for Herdr that opens a workspace, says Claude is asking something before it starts, reports it ready when
  * waited on, and logs every command it is given.
  */
 function fakeHerdrScript(): string {
@@ -20,8 +20,8 @@ function fakeHerdrScript(): string {
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(herdrLog)}, JSON.stringify(args) + '\\n');
-if (args[0] === 'tab' && args[1] === 'create') {
-  console.log(JSON.stringify({ result: { root_pane: { pane_id: 'w7:p1' }, tab: { tab_id: 'w7:t1', workspace_id: 'w7' } } }));
+if (args[0] === 'workspace' && args[1] === 'create') {
+  console.log(JSON.stringify({ result: { workspace: { workspace_id: 'w7' }, tab: { tab_id: 'w7:t1', workspace_id: 'w7' }, root_pane: { pane_id: 'w7:p1' } } }));
 } else if (args[0] === 'agent' && args[1] === 'start') {
   process.stderr.write(JSON.stringify({ error: { code: 'agent_not_ready' } }));
   process.exit(1);
@@ -63,6 +63,7 @@ test('starts an agent in a chosen folder, and sends its first message once Claud
     await dialog.getByRole('button', { name: 'Choose folder…' }).click();
     await expect(dialog.getByText(project)).toBeVisible();
     await dialog.getByRole('textbox', { name: 'First message' }).fill('Fix the build');
+    await expect(dialog.getByRole('textbox', { name: 'First message' })).toHaveValue('Fix the build');
     await dialog.getByRole('button', { name: /^Start/ }).click();
 
     await expect(page.getByText(/Claude is asking something in Herdr before it starts/)).toBeVisible();
@@ -72,7 +73,7 @@ test('starts an agent in a chosen folder, and sends its first message once Claud
       .split('\n')
       .map((line) => JSON.parse(line) as string[]);
     expect(commands[0]).toEqual([
-      'tab',
+      'workspace',
       'create',
       '--cwd',
       project,
@@ -82,7 +83,7 @@ test('starts an agent in a chosen folder, and sends its first message once Claud
       '--env',
       `CLAUDE_CONFIG_DIR=${configDir}`,
     ]);
-    expect(commands).toContainEqual(['tab', 'focus', 'w7:t1']);
+    expect(commands).toContainEqual(['workspace', 'focus', 'w7']);
     expect(commands.at(-1)).toEqual(['agent', 'prompt', 'w7:p1', '--', 'Fix the build']);
   } finally {
     await app.close();

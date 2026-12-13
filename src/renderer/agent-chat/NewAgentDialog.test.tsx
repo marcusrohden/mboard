@@ -9,7 +9,7 @@ useDomEnvironment();
 
 async function openNewAgent() {
   window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
-  const rendered = await renderBoard({ agentSessions: { now: Date.now(), sessions: [] } });
+  const rendered = await renderBoard({ agentSessions: { now: Date.now(), containers: [], sessions: [] } });
   await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
   await rendered.user.click(await screen.findByRole('button', { name: 'New agent' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
@@ -23,6 +23,7 @@ describe('the New agent dialog', () => {
     await user.click(dialog.getByRole('button', { name: 'Choose folder…' }));
     expect(dialog.getByText('/Users/me/Projects/mboard')).toBeTruthy();
     await user.selectOptions(dialog.getByRole('combobox', { name: 'Claude config' }), '/Users/me/.claude-work');
+    await user.clear(dialog.getByRole('textbox', { name: 'First message' }));
     await user.type(dialog.getByRole('textbox', { name: 'First message' }), 'Fix the build');
     await user.click(dialog.getByRole('button', { name: /^Start/ }));
 
@@ -30,6 +31,7 @@ describe('the New agent dialog', () => {
       folder: '/Users/me/Projects/mboard',
       configDir: '/Users/me/.claude-work',
       message: 'Fix the build',
+      taskTitle: null,
     });
     expect(await screen.findByRole('complementary', { name: /^Chat with/ })).toBeTruthy();
     expect(fake.api.watchAgentChat).toHaveBeenCalledWith('/Users/me/.claude:new');
@@ -40,6 +42,7 @@ describe('the New agent dialog', () => {
     const { dialog, fake, user } = await openNewAgent();
     fake.api.startAgent.mockResolvedValueOnce({ kind: 'waiting' });
     await user.click(dialog.getByRole('button', { name: 'Choose folder…' }));
+    await user.clear(dialog.getByRole('textbox', { name: 'First message' }));
     await user.type(dialog.getByRole('textbox', { name: 'First message' }), 'Fix the build');
     await user.click(dialog.getByRole('button', { name: /^Start/ }));
     expect(await screen.findByText(NEW_AGENT_NOTICES.waiting)).toBeTruthy();
@@ -52,6 +55,7 @@ describe('the New agent dialog', () => {
     expect(dialog.getByRole('alert').textContent).toBe('Choose a folder for the agent first.');
 
     await user.click(dialog.getByRole('button', { name: 'Choose folder…' }));
+    await user.clear(dialog.getByRole('textbox', { name: 'First message' }));
     await user.type(dialog.getByRole('textbox', { name: 'First message' }), 'Fix the build');
     fake.api.startAgent.mockRejectedValueOnce(
       new Error("Claude didn't start in Herdr, so mboard closed the tab it opened."),
@@ -68,6 +72,7 @@ describe('the New agent dialog', () => {
       () => new Promise((resolve) => (finish = () => resolve({ kind: 'sent' }))),
     );
     await user.click(dialog.getByRole('button', { name: 'Choose folder…' }));
+    await user.clear(dialog.getByRole('textbox', { name: 'First message' }));
     await user.type(dialog.getByRole('textbox', { name: 'First message' }), 'Fix the build');
     await user.click(dialog.getByRole('button', { name: /^Start/ }));
     expect(dialog.getByRole('status').textContent).toBe('Starting Claude…');
@@ -80,8 +85,8 @@ describe('the New agent dialog', () => {
 
   it('says so, and won’t start, when there is no Claude config folder', async () => {
     window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
-    const rendered = await renderBoard({ agentSessions: { now: Date.now(), sessions: [] } });
-    rendered.fake.api.getAgentStartChoices.mockResolvedValue({ configDirs: [] });
+    const rendered = await renderBoard({ agentSessions: { now: Date.now(), containers: [], sessions: [] } });
+    rendered.fake.api.getAgentStartChoices.mockResolvedValue({ configDirs: [], folder: null, configDir: null });
     await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
     await rendered.user.click(await screen.findByRole('button', { name: 'New agent' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));

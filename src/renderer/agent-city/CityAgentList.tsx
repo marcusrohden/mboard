@@ -1,3 +1,4 @@
+import type { CSSProperties, RefObject } from 'react';
 import {
   isAwaitingBackground,
   sessionCityStage,
@@ -17,8 +18,12 @@ interface CityAgentListProps {
   popoverId: string;
   /** The agent whose popover is open, if any. */
   openKey: string | null;
+  /** The colour the agent with this key is drawn in. */
+  hueOf: (key: string) => string;
   /** Filled with each entry's button by key, so focus can come back to it when its popover closes. */
   entryRefs: Map<string, HTMLButtonElement>;
+  /** The list, so a press on it can change the selection while a popover shows. */
+  listRef: RefObject<HTMLUListElement | null>;
   onOpen: (key: string) => void;
   onFocusChange: (key: string | null) => void;
 }
@@ -28,42 +33,66 @@ export function subagentLabel(subagent: Subagent, session: AgentSession): string
   return `${subagent.agentType ?? 'Subagent'} of ${sessionName(session)}`;
 }
 
+/** One agent's name box: its key, its words for screen readers, its name and stage as shown, and its colour. */
+interface AgentEntry {
+  key: string;
+  label: string;
+  name: string;
+  stage: string;
+  hue: string;
+  isSubagent: boolean;
+}
+
 /**
- * Every agent in the city and what it is doing, as buttons that open its popover: how the keyboard and screen
- * readers reach agents the canvas only draws. Hidden until it holds focus, then shown over the city, while the
- * agent in focus is outlined on the street.
+ * Every agent in the city and what it is doing, as a row of name boxes above the scene, each in the agent's colour:
+ * clicking one, or choosing it with the keyboard, selects the agent as clicking it in the scene does (ADR 0030). A
+ * subagent's box is smaller and follows its session's. The agent in focus is outlined in the scene.
  */
 export function CityAgentList({
   label,
   sessions,
+  hueOf,
   popoverId,
   openKey,
   entryRefs,
+  listRef,
   onOpen,
   onFocusChange,
 }: CityAgentListProps) {
-  const entries = sessions.flatMap((session) => [
-    {
-      key: session.key,
-      label: `${sessionName(session)}, ${CITY_STAGE_WORDS[sessionCityStage(session)]}${
-        isAwaitingBackground(session) ? ', waiting on background work' : ''
-      }`,
-    },
-    ...session.subagents.flatMap((subagent) => {
-      const stage = subagentCityStage(subagent);
-      return stage === null
-        ? []
-        : [
-            {
-              key: subagentCityKey(session.key, subagent.id),
-              label: `${subagentLabel(subagent, session)}, ${CITY_STAGE_WORDS[stage]}`,
-            },
-          ];
-    }),
-  ]);
+  const entries = sessions.flatMap((session): AgentEntry[] => {
+    const stage = sessionCityStage(session);
+    const hue = hueOf(session.key);
+    return [
+      {
+        key: session.key,
+        label: `${sessionName(session)}, ${CITY_STAGE_WORDS[stage]}${
+          isAwaitingBackground(session) ? ', waiting on background work' : ''
+        }`,
+        name: sessionName(session),
+        stage: CITY_STAGE_WORDS[stage],
+        hue,
+        isSubagent: false,
+      },
+      ...session.subagents.flatMap((subagent): AgentEntry[] => {
+        const subagentStage = subagentCityStage(subagent);
+        return subagentStage === null
+          ? []
+          : [
+              {
+                key: subagentCityKey(session.key, subagent.id),
+                label: `${subagentLabel(subagent, session)}, ${CITY_STAGE_WORDS[subagentStage]}`,
+                name: subagent.agentType ?? 'Subagent',
+                stage: CITY_STAGE_WORDS[subagentStage],
+                hue,
+                isSubagent: true,
+              },
+            ];
+      }),
+    ];
+  });
 
   return (
-    <ul className={styles.agentList} aria-label={label}>
+    <ul ref={listRef} className={styles.agentList} aria-label={label}>
       {entries.map((entry) => (
         <li key={entry.key}>
           <button
@@ -73,6 +102,9 @@ export function CityAgentList({
             }}
             type="button"
             className={styles.agentEntry}
+            data-subagent={entry.isSubagent || undefined}
+            style={{ '--agent-hue': entry.hue } as CSSProperties}
+            aria-label={entry.label}
             aria-haspopup="dialog"
             aria-expanded={openKey === entry.key}
             aria-controls={openKey === entry.key ? popoverId : undefined}
@@ -80,7 +112,11 @@ export function CityAgentList({
             onFocus={() => onFocusChange(entry.key)}
             onBlur={() => onFocusChange(null)}
           >
-            {entry.label}
+            <span className={styles.agentSwatch} aria-hidden="true" />
+            <span className={styles.agentName}>{entry.name}</span>
+            <span className={styles.agentStage} aria-hidden="true">
+              {entry.stage}
+            </span>
           </button>
         </li>
       ))}

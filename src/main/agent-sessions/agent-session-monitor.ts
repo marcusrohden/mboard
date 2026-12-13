@@ -13,6 +13,7 @@ import {
   type AgentSessionActivity,
   type AgentSessionRecord,
   type AgentSessionsSnapshot,
+  type DockerContainer,
 } from '../../domain';
 import { SessionLiveness, type ProcessInspector } from './process-inspector';
 import { readSessionRecords } from './session-records';
@@ -28,6 +29,8 @@ export interface AgentSessionMonitorOptions {
   /** The Claude config folders to read, asked again on every poll. */
   configDirs(): Promise<string[]>;
   inspector: ProcessInspector;
+  /** The Docker containers running now, read with every poll; none when this isn't given. */
+  containers?: () => Promise<DockerContainer[]>;
   /** The main process's clock, as epoch milliseconds, for session times. */
   now(): number;
   /** A clock that always runs, for watch periods and the heartbeat, even when `now` is fixed for a test. */
@@ -44,6 +47,7 @@ export interface AgentSessionMonitorOptions {
 }
 
 const DEFAULTS = {
+  containers: async (): Promise<DockerContainer[]> => [],
   elapsed: () => performance.now(),
   pollMs: 1000,
   watchMs: 30_000,
@@ -81,7 +85,7 @@ export class AgentSessionMonitor {
     this.#options = { ...DEFAULTS, ...options };
     this.#liveness = new SessionLiveness(options.inspector);
     this.#locator = new TranscriptLocator(this.#options.elapsed);
-    this.#snapshot = { sessions: [], now: options.now() };
+    this.#snapshot = { sessions: [], containers: [], now: options.now() };
   }
 
   snapshot(): AgentSessionsSnapshot {
@@ -148,6 +152,7 @@ export class AgentSessionMonitor {
 
   async #refresh(): Promise<void> {
     const now = this.#options.now();
+    const containers = this.#options.containers().catch((): DockerContainer[] => []);
     const configDirs = await this.#options.configDirs();
     const allRecords = (await Promise.all(configDirs.map((dir) => readSessionRecords(dir, this.#liveness)))).flat();
     this.#liveness.retainOnly(allRecords);
@@ -162,7 +167,7 @@ export class AgentSessionMonitor {
       }),
     );
     this.#releaseEnded(seen);
-    this.#publish(now, this.#options.elapsed());
+    this.#publish(now, this.#options.elapsed(), await containers);
   }
 
   async #build(key: string, record: AgentSessionRecord, now: number): Promise<UnlabelledSession> {
@@ -227,16 +232,16 @@ export class AgentSessionMonitor {
     this.#locations.delete(key);
   }
 
-  #publish(now: number, elapsed: number): void {
+  #publish(now: number, elapsed: number, containers: DockerContainer[]): void {
     const sessions = labelAgentSessions([...this.#sessions.values()].filter((session) => !isUnusedSpare(session))).sort(
       compareAgentSessions,
     );
-    const fingerprint = JSON.stringify(sessions);
+    const fingerprint = JSON.stringify({ sessions, containers });
     const changed = fingerprint !== this.#fingerprint;
     if (!changed && elapsed - this.#lastPublishedAt < this.#options.heartbeatMs) return;
     this.#fingerprint = fingerprint;
     this.#lastPublishedAt = elapsed;
-    this.#snapshot = { sessions, now };
+    this.#snapshot = { sessions, containers, now };
     for (const listener of this.#listeners) listener(this.#snapshot);
   }
 }

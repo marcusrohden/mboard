@@ -3,6 +3,7 @@ import {
   DEFAULT_AGE_THRESHOLDS,
   DEFAULT_AGENT_PROMPT,
   DEFAULT_AGENT_SETTINGS,
+  DEFAULT_AGENT_START_SETTINGS,
   activateProfile,
   addAgentPrompt,
   addProfile,
@@ -114,6 +115,7 @@ function libraryOf(list: ProfileList): ProfileLibrary {
     ...profile,
     ageThresholds: { ...DEFAULT_AGE_THRESHOLDS },
     agent: { ...DEFAULT_AGENT_SETTINGS },
+    agentStart: { ...DEFAULT_AGENT_START_SETTINGS },
   }));
   return { profiles, activeId: list.activeId };
 }
@@ -175,6 +177,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
   let isSettingsRequested = options.pendingSettingsRequest ?? false;
   let agentSessions: AgentSessionsSnapshot = options.agentSessions ?? {
     sessions: [],
+    containers: [],
     now: Date.parse(options.now ?? TEST_NOW),
   };
   let agentChat: AgentChatSnapshot = options.agentChat ?? {
@@ -560,8 +563,12 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
         { path: '/Users/me/.claude', label: '~/.claude' },
         { path: '/Users/me/.claude-work', label: '~/.claude-work' },
       ],
+      folder: null as string | null,
+      configDir: null as string | null,
     })),
     pickAgentFolder: vi.fn(async (): Promise<string | null> => '/Users/me/Projects/mboard'),
+    chooseAgentStartFolder: vi.fn(async (): Promise<string | null> => '/Users/me/Projects'),
+    clearAgentStartFolder: vi.fn(async () => undefined),
     startAgent: vi.fn(async (): Promise<AgentStartResult> => ({ kind: 'started', key: '/Users/me/.claude:new' })),
 
     getAppUpdateStatus: vi.fn(async () => appUpdateStatus),

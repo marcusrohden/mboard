@@ -15,6 +15,7 @@ export const LaunchEnvVariable = {
   disableAppUpdateCheck: 'MBOARD_DISABLE_APP_UPDATE_CHECK',
   claudeConfigDirs: 'MBOARD_CLAUDE_CONFIG_DIRS',
   herdrBin: 'MBOARD_HERDR_BIN',
+  dockerBin: 'MBOARD_DOCKER_BIN',
 } as const;
 
 /**
@@ -34,6 +35,8 @@ export interface LaunchConfig {
   readonly claudeConfigDirs: readonly string[] | undefined;
   /** The Herdr command the Agents view runs, instead of the one it finds. */
   readonly herdrBin: string | undefined;
+  /** The Docker command the agents city's pool runs, instead of the one it finds. */
+  readonly dockerBin: string | undefined;
 }
 
 type LaunchEnvironment = Readonly<Record<string, string | undefined>>;
@@ -68,6 +71,7 @@ export function readLaunchConfig(env: LaunchEnvironment): LaunchConfig {
     appUpdateCheckDisabled: readFlag(env, LaunchEnvVariable.disableAppUpdateCheck),
     claudeConfigDirs: readAbsolutePaths(env, LaunchEnvVariable.claudeConfigDirs),
     herdrBin: readAbsolutePath(env, LaunchEnvVariable.herdrBin),
+    dockerBin: readAbsolutePath(env, LaunchEnvVariable.dockerBin),
   };
 }
 

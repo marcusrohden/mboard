@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CITY_STAGE_DWELL_MS,
+  agentsWaitingOnYou,
+  assignCityColours,
   cityHueIndex,
   isAwaitingBackground,
   sessionCityStage,
@@ -129,5 +131,41 @@ describe('keys and colours', () => {
       expect(cityHueIndex(key, 7)).toBeGreaterThanOrEqual(0);
       expect(cityHueIndex(key, 7)).toBeLessThan(7);
     }
+  });
+});
+
+describe('agentsWaitingOnYou', () => {
+  it('counts the sessions waiting on the person, and no others', () => {
+    const asking = session('AskUserQuestion');
+    expect(
+      agentsWaitingOnYou([
+        session('Bash'),
+        session('Bash', { status: 'waiting' }),
+        { ...asking, activity: { ...asking.activity, openQuestionId: 'toolu_q' } },
+        session('AskUserQuestion', { state: 'idle', status: 'idle' }),
+      ]),
+    ).toBe(2);
+    expect(agentsWaitingOnYou([])).toBe(0);
+  });
+});
+
+describe('assignCityColours', () => {
+  it('gives every session running at once its own colour, past the palette once it is full', () => {
+    const keys = Array.from({ length: 10 }, (_, index) => `session-${index}`);
+    const colours = assignCityColours(keys, new Map(), 7);
+    expect(new Set(colours.values()).size).toBe(10);
+    expect([...colours.values()].filter((colour) => colour < 7)).toHaveLength(7);
+  });
+
+  it('keeps a session’s colour while it runs, and gives an ended one’s colour to the next', () => {
+    const first = assignCityColours(['a', 'b', 'c'], new Map(), 3);
+    const afterEnd = assignCityColours(['a', 'c', 'd'], first, 3);
+    expect(afterEnd.get('a')).toBe(first.get('a'));
+    expect(afterEnd.get('c')).toBe(first.get('c'));
+    expect(afterEnd.get('d')).toBe(first.get('b'));
+  });
+
+  it('starts from the colour a key hashes to when it is free, so colours stay steady across launches', () => {
+    expect(assignCityColours(['solo'], new Map(), 7).get('solo')).toBe(cityHueIndex('solo', 7));
   });
 });

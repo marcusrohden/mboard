@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { agentTabLabel, configDirLabel, herdrAgentName } from './agentStart';
+import { MAX_CHAT_MESSAGE_LENGTH, hasControlCharacters } from './agentChat';
+import {
+  DEFAULT_AGENT_START_SETTINGS,
+  agentWorkspaceLabel,
+  canStartAgentFor,
+  configDirLabel,
+  firstAgentMessage,
+  herdrAgentName,
+  sanitiseAgentStartSettings,
+  taskAgentMessage,
+} from './agentStart';
+import { makeTask } from './testHelpers';
 
 describe('herdrAgentName', () => {
   it.each([
@@ -16,13 +27,13 @@ describe('herdrAgentName', () => {
   });
 });
 
-describe('agentTabLabel', () => {
+describe('agentWorkspaceLabel', () => {
   it('keeps a short folder name and cuts a long one', () => {
-    expect(agentTabLabel(' mboard ')).toBe('mboard');
-    expect(agentTabLabel('x'.repeat(50))).toBe(`${'x'.repeat(39)}…`);
-    expect(agentTabLabel('--env')).toBe('env');
-    expect(agentTabLabel('  ')).toBe('agent');
-    expect(agentTabLabel('bad\u0007name')).toBe('badname');
+    expect(agentWorkspaceLabel(' mboard ')).toBe('mboard');
+    expect(agentWorkspaceLabel('x'.repeat(50))).toBe(`${'x'.repeat(39)}…`);
+    expect(agentWorkspaceLabel('--env')).toBe('env');
+    expect(agentWorkspaceLabel('  ')).toBe('agent');
+    expect(agentWorkspaceLabel('bad\u0007name')).toBe('badname');
   });
 });
 
@@ -31,5 +42,72 @@ describe('configDirLabel', () => {
     expect(configDirLabel('/Users/me/.claude-work', '/Users/me')).toBe('~/.claude-work');
     expect(configDirLabel('/opt/claude', '/Users/me')).toBe('/opt/claude');
     expect(configDirLabel('/Users/meyer/.claude', '/Users/me')).toBe('/Users/meyer/.claude');
+  });
+});
+
+describe('sanitiseAgentStartSettings', () => {
+  it('keeps absolute folders on one line', () => {
+    expect(sanitiseAgentStartSettings({ folder: '/Users/me/Projects', configDir: '/Users/me/.claude-work' })).toEqual({
+      folder: '/Users/me/Projects',
+      configDir: '/Users/me/.claude-work',
+    });
+  });
+
+  it.each([undefined, null, 'text', { folder: 'Projects', configDir: '/a\nb' }, { folder: 42 }])(
+    'reads %j as no folder and no config',
+    (raw) => {
+      expect(sanitiseAgentStartSettings(raw)).toEqual(DEFAULT_AGENT_START_SETTINGS);
+    },
+  );
+});
+
+describe('firstAgentMessage', () => {
+  it('asks the agent to find the project in the default folder and work from its root', () => {
+    const message = firstAgentMessage('/Users/me/Projects');
+    expect(message).toContain('Ask me which project folder');
+    expect(message).toContain('/Users/me/Projects');
+    expect(message).toContain("cd into the project's root folder");
+  });
+
+  it('asks without naming a folder when there is no default one', () => {
+    expect(firstAgentMessage(null)).not.toContain(' in /');
+  });
+});
+
+describe('taskAgentMessage', () => {
+  it('adds the task’s title, project and description after the project question', () => {
+    const task = makeTask({ title: 'Fix login', project: 'Acme', description: 'Users get logged out.' });
+    const message = taskAgentMessage(task, '/Users/me/Projects');
+    expect(message.startsWith(firstAgentMessage('/Users/me/Projects'))).toBe(true);
+    expect(message).toContain('Task: Fix login');
+    expect(message).toContain('Project: Acme');
+    expect(message).toContain('Users get logged out.');
+  });
+
+  it('leaves out a project and description the task has none of', () => {
+    const message = taskAgentMessage(makeTask({ title: 'Tidy up', project: null, description: '  ' }), null);
+    expect(message).not.toContain('Project:');
+    expect(message.trimEnd().endsWith('Task: Tidy up')).toBe(true);
+  });
+
+  it('drops control characters and fits the chat’s length limit, so the message can be sent as it is', () => {
+    const task = makeTask({ title: 'Big\u0007 one', description: `${'x'.repeat(MAX_CHAT_MESSAGE_LENGTH)}` });
+    const message = taskAgentMessage(task, null);
+    expect(hasControlCharacters(message)).toBe(false);
+    expect(message.length).toBeLessThanOrEqual(MAX_CHAT_MESSAGE_LENGTH);
+    expect(message).toContain('Task: Big one');
+  });
+});
+
+describe('canStartAgentFor', () => {
+  it.each([
+    ['To do', false, true],
+    ['In progress', false, true],
+    ['Internal', false, true],
+    ['With client', false, true],
+    ['Done', false, false],
+    ['To do', true, false],
+  ] as const)('a task in %s, archived %s, can get an agent: %s', (status, isArchived, expected) => {
+    expect(canStartAgentFor(makeTask({ status, isArchived }))).toBe(expected);
   });
 });

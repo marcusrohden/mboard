@@ -108,3 +108,39 @@ export function cityHueIndex(key: string, count: number): number {
   for (let index = 0; index < key.length; index++) hash = Math.imul(hash ^ key.charCodeAt(index), 16777619);
   return (hash >>> 0) % count;
 }
+
+/** How many sessions are waiting on the person: the ones the Agents button flags. */
+export function agentsWaitingOnYou(sessions: readonly Pick<AgentSession, 'record' | 'state' | 'activity'>[]): number {
+  return sessions.filter((session) => sessionCityStage(session) === 'waiting').length;
+}
+
+/**
+ * Gives every session its own colour, as an index into a palette of `paletteSize` colours or past it, so no two
+ * sessions running at once share one. A session keeps the colour it had in `previous`; a new one takes the colour its
+ * key hashes to when that is free, else the first free one, past the palette once it is full. Sessions that ended
+ * give their colour back.
+ */
+export function assignCityColours(
+  keys: readonly string[],
+  previous: ReadonlyMap<string, number>,
+  paletteSize: number,
+): Map<string, number> {
+  const assigned = new Map<string, number>();
+  for (const key of keys) {
+    const kept = previous.get(key);
+    if (kept !== undefined) assigned.set(key, kept);
+  }
+  const taken = new Set(assigned.values());
+  for (const key of keys) {
+    if (assigned.has(key)) continue;
+    const preferred = cityHueIndex(key, paletteSize);
+    let colour = preferred;
+    if (taken.has(colour)) {
+      colour = 0;
+      while (taken.has(colour)) colour++;
+    }
+    assigned.set(key, colour);
+    taken.add(colour);
+  }
+  return assigned;
+}

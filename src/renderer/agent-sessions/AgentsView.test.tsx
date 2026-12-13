@@ -48,6 +48,7 @@ function session(overrides: Partial<AgentSession> & { name: string; pid: number;
 
 const SESSIONS: AgentSessionsSnapshot = {
   now: NOW,
+  containers: [],
   sessions: [
     session({
       name: 'Deploy the API',
@@ -103,6 +104,7 @@ describe('the Agents view', () => {
   it('says when an idle session is still waiting on background work', async () => {
     const { user } = await openAgentsView({
       now: NOW,
+      containers: [],
       sessions: [
         session({
           name: 'Deploy the API',
@@ -126,7 +128,11 @@ describe('the Agents view', () => {
   });
 
   it('shows the agents in the HQ room when asked, and remembers it', async () => {
-    const { user } = await openAgentsView({ now: NOW, sessions: [session({ name: 'Deploy the API', pid: 2001 })] });
+    const { user } = await openAgentsView({
+      now: NOW,
+      containers: [],
+      sessions: [session({ name: 'Deploy the API', pid: 2001 })],
+    });
     await user.click(screen.getByRole('button', { name: 'HQ' }));
     expect(screen.getByRole('button', { name: 'HQ' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('region', { name: 'Agents HQ' })).toBeTruthy();
@@ -149,6 +155,7 @@ describe('the Agents view', () => {
     });
     await openAgentsView({
       now: NOW,
+      containers: [],
       sessions: [
         session({ name: 'Deploy the API', pid: 2001, activity: usage(120_000) }),
         session({ name: 'Heavy', pid: 2002, activity: usage(450_000) }),
@@ -162,24 +169,26 @@ describe('the Agents view', () => {
 
   it('follows the sessions main pushes', async () => {
     const { fake } = await openAgentsView();
-    act(() => fake.pushAgentSessions({ now: NOW, sessions: [session({ name: 'Brand new', pid: 7777 })] }));
+    act(() =>
+      fake.pushAgentSessions({ now: NOW, containers: [], sessions: [session({ name: 'Brand new', pid: 7777 })] }),
+    );
     expect(await screen.findByRole('article', { name: /^Brand new,/ })).toBeTruthy();
     expect(screen.queryByRole('article', { name: /^Deploy the API,/ })).toBeNull();
   });
 
   it('says what it cannot show when nothing runs', async () => {
-    await openAgentsView({ now: NOW, sessions: [] });
+    await openAgentsView({ now: NOW, containers: [], sessions: [] });
     expect(await screen.findByText(/No Claude Code sessions are running on this Mac/)).toBeTruthy();
   });
 
-  it('is turned on and off with ⇧⌘K, and stops watching when it closes', async () => {
+  it('is turned on and off with ⇧⌘K, and keeps watching when it closes, for the Agents button’s dot', async () => {
     window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
     const { fake, user } = await renderBoard({ agentSessions: SESSIONS });
     await user.keyboard('{Meta>}{Shift>}k{/Shift}{/Meta}');
     expect(await screen.findByRole('article', { name: /^Deploy the API,/ })).toBeTruthy();
     await user.keyboard('{Meta>}{Shift>}k{/Shift}{/Meta}');
-    await waitFor(() => expect(fake.api.unwatchAgentSessions).toHaveBeenCalled());
-    expect(screen.getByRole('searchbox', { name: 'Search tasks' })).toBeTruthy();
+    expect(await screen.findByRole('searchbox', { name: 'Search tasks' })).toBeTruthy();
+    expect(fake.api.unwatchAgentSessions).not.toHaveBeenCalled();
   });
 
   it('stops watching while the window is hidden, and watches again when it shows', async () => {
@@ -331,6 +340,7 @@ describe('the agents city', () => {
     act(() =>
       fake.pushAgentSessions({
         now: NOW,
+        containers: [],
         sessions: [{ ...deploy, subagents: [{ ...subagent, state: 'done' }] }, plan],
       }),
     );
@@ -340,7 +350,9 @@ describe('the agents city', () => {
   it('closes the card of a session that leaves', async () => {
     const { fake, user } = await openAgentsView(SESSIONS, 'city');
     await user.click(cityEntry(/^Deploy the API,/));
-    act(() => fake.pushAgentSessions({ now: NOW, sessions: [session({ name: 'Brand new', pid: 7777 })] }));
+    act(() =>
+      fake.pushAgentSessions({ now: NOW, containers: [], sessions: [session({ name: 'Brand new', pid: 7777 })] }),
+    );
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Deploy the API' })).toBeNull());
   });
 });

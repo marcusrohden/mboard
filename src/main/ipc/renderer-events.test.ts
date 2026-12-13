@@ -71,7 +71,7 @@ describe('bridgeRendererEvents', () => {
     ageThresholds.emit({ nudgeFrom: 3, stallingFrom: 5, staleFrom: 8 });
     agent.emit({ ...DEFAULT_AGENT_SETTINGS, columns: ['In progress', 'Done'] });
     appUpdates.emit({ currentVersion: '0.1.0', stage: { kind: 'checking' } });
-    agentSessions.emit({ sessions: [], now: 5 });
+    agentSessions.emit({ sessions: [], containers: [], now: 5 });
     minute = 1;
     vi.advanceTimersByTime(SNAPSHOT_REFRESH_INTERVAL_MS);
 
@@ -84,7 +84,7 @@ describe('bridgeRendererEvents', () => {
       ['ageThresholds', { nudgeFrom: 3, stallingFrom: 5, staleFrom: 8 }],
       ['agentSettings', { ...DEFAULT_AGENT_SETTINGS, columns: ['In progress', 'Done'] }],
       ['appUpdateStatus', { currentVersion: '0.1.0', stage: { kind: 'checking' } }],
-      ['agentSessions', { sessions: [], now: 5 }],
+      ['agentSessions', { sessions: [], containers: [], now: 5 }],
       ['snapshot', expect.objectContaining({ now: 'minute 1' })],
     ]);
 

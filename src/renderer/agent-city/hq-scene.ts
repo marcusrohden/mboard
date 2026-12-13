@@ -135,9 +135,12 @@ export function hqPill(stage: CityStage, textWidthOf: (text: string) => number =
   return { left, top: station.pillY, right: left + width, bottom: station.pillY + PILL_HEIGHT };
 }
 
-/** The words on a station's pill: what an agent there is doing. */
+/** The idle station's name: the kitchen corner where agents with nothing to do take a break. */
+const IDLE_STATION_NAME = 'Coffee break - idle';
+
+/** The words on a station's pill: what an agent there is doing, and for the idle station its coffee break. */
 export function hqPillText(stage: CityStage): string {
-  return CITY_STAGE_WORDS[stage].toUpperCase();
+  return (stage === 'idle' ? IDLE_STATION_NAME : CITY_STAGE_WORDS[stage]).toUpperCase();
 }
 
 /**
@@ -154,6 +157,8 @@ export class HqScene implements CityScene {
   readonly anchor = 'centre';
   /** Room over a bottom-row agent's head before its labels would reach the top row's pills. */
   readonly labelSpace = 36;
+  /** The Docker pool fills the empty corner by the bottom wall, under the planning station. */
+  readonly poolArea = { left: 22, top: 232, width: 72, height: 22 };
   readonly #theme: CityTheme;
   #bounds: SceneBounds = { left: 0, right: HQ_WIDTH, top: 0, bottom: HQ_HEIGHT };
   #racks: { x: number; lights: RackLight[] }[] = [];

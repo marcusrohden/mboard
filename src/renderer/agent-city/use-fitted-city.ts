@@ -20,9 +20,10 @@ export interface CityFit {
 }
 
 /**
- * Fills `availableWidth`×`availableHeight` CSS pixels with the city, on a screen of `devicePixelRatio`. The scale is
- * the largest at which the street still fits whole, and never below 1 while the width allows it; the city then
- * grows to cover the rest, so it fills the space. Narrower than the street, it shrinks to the width instead.
+ * Fits the city into `availableWidth`×`availableHeight` CSS pixels, on a screen of `devicePixelRatio`. The scale is
+ * the largest at which the street still fits whole, and never below 1 while the width allows it; the city then grows
+ * sideways to fill the width, but keeps its own height, so the space above it is free for the agents' names and the
+ * tasks (ADR 0030). Narrower than the street, it shrinks to the width instead.
  */
 export function fitCity(availableWidth: number, availableHeight: number, devicePixelRatio = 1): CityFit {
   const sharpness = (scale: number): Pick<CityFit, 'pixelScale' | 'isUpscaled'> => {
@@ -39,13 +40,32 @@ export function fitCity(availableWidth: number, availableHeight: number, deviceP
     scale,
     ...sharpness(scale),
     width: Math.max(CITY_WIDTH, Math.floor(availableWidth / scale + EPSILON)),
-    height: Math.max(CITY_HEIGHT, Math.floor(availableHeight / scale + EPSILON)),
+    height: CITY_HEIGHT,
   };
+}
+
+/** The attribute on the content above the city, whose height the city leaves free. */
+export const CITY_TOP_CONTENT_ATTRIBUTE = 'data-city-top-content';
+/** The attribute on the area the city and the content above it share. */
+export const CITY_AREA_ATTRIBUTE = 'data-city-area';
+
+/** The content above the city in the area `box` is in, or `null` when it has none. */
+function topContentOf(box: HTMLElement): HTMLElement | null {
+  return (
+    box
+      .closest<HTMLElement>(`[${CITY_AREA_ATTRIBUTE}]`)
+      ?.querySelector<HTMLElement>(`[${CITY_TOP_CONTENT_ATTRIBUTE}]`) ?? null
+  );
 }
 
 function measure(box: HTMLElement): CityFit {
   const viewport = box.closest<HTMLElement>('[data-scroll-container]') ?? document.documentElement;
-  const availableHeight = viewport.getBoundingClientRect().bottom - box.getBoundingClientRect().top - BOTTOM_MARGIN;
+  const area = box.closest<HTMLElement>(`[${CITY_AREA_ATTRIBUTE}]`) ?? box;
+  const topContent = topContentOf(box);
+  const gap = topContent === null ? 0 : parseFloat(getComputedStyle(area).rowGap) || 0;
+  const above = (topContent?.offsetHeight ?? 0) + gap;
+  const availableHeight =
+    viewport.getBoundingClientRect().bottom - area.getBoundingClientRect().top - above - BOTTOM_MARGIN;
   return fitCity(box.clientWidth, availableHeight, window.devicePixelRatio || 1);
 }
 
@@ -75,7 +95,10 @@ function watchPixelDensity(onChange: () => void): () => void {
   return () => query?.removeEventListener('change', relisten);
 }
 
-/** Follows `fitCity` for `boxRef` as the window, the space beside the city or the screen's pixel density changes. */
+/**
+ * Follows `fitCity` for `boxRef` as the window, the space beside the city, the content above it or the screen's pixel
+ * density changes.
+ */
 export function useFittedCity(boxRef: RefObject<HTMLElement | null>): CityFit {
   const [fit, setFit] = useState<CityFit>({
     scale: 1,
@@ -94,6 +117,8 @@ export function useFittedCity(boxRef: RefObject<HTMLElement | null>): CityFit {
     };
     const observer = new ResizeObserver(update);
     observer.observe(box);
+    const topContent = topContentOf(box);
+    if (topContent !== null) observer.observe(topContent);
     window.addEventListener('resize', update);
     const stopWatchingDensity = watchPixelDensity(update);
     update();

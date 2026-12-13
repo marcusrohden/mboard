@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   EMPTY_FILTER,
+  agentsWaitingOnYou,
+  canStartAgentFor,
   columnTasks,
   describeColumns,
   filterArchivedTasks,
   isFilterActive,
   projectSuggestions,
   type FilterCriteria,
+  type TaskId,
 } from '../../domain';
 import { AgentPromptsDialog } from '../agent/AgentPromptsDialog';
-import { AgentsView } from '../agent-sessions/AgentsView';
+import { NewAgentDialog } from '../agent-chat/NewAgentDialog';
+import { AgentsView, type ChatRequest } from '../agent-sessions/AgentsView';
+import { useAgentSessions } from '../agent-sessions/use-agent-sessions';
 import { ArchivedView } from '../archived/ArchivedView';
 import { Board } from '../board/Board';
 import { useAddCommentPrompt } from '../comments/use-add-comment-prompt';
@@ -49,6 +54,13 @@ type ScreenView = 'board' | 'archived' | 'agents';
 const PROFILE_SWITCH_BLOCKED_BY_TASK = 'Close the task to switch profile.';
 /** Why profiles can't be switched while the Open agent dialog is open: its unsaved prompt belongs to this profile. */
 const PROFILE_SWITCH_BLOCKED_BY_AGENT = 'Close the Open agent dialog to switch profile.';
+/** Why profiles can't be switched while the New agent dialog is open: its folder and task are this profile's. */
+const PROFILE_SWITCH_BLOCKED_BY_NEW_AGENT = 'Close the New agent dialog to switch profile.';
+
+/** The New agent dialog while it is open: for a task, or for an agent on its own. */
+interface NewAgentRequest {
+  taskId: TaskId | null;
+}
 
 function archivedCriteria(criteria: FilterCriteria): FilterCriteria {
   return { ...EMPTY_FILTER, query: criteria.query, projects: criteria.projects };
@@ -74,6 +86,9 @@ export function BoardScreen({ boardName }: { boardName: string }) {
   const [isConfirmingArchiveAll, setIsConfirmingArchiveAll] = useState(false);
   const [editingProject, setEditingProject] = useState<string | null>(null);
   const [isAgentDialogOpen, setIsAgentDialogOpen] = useState(false);
+  const [newAgent, setNewAgent] = useState<NewAgentRequest | null>(null);
+  const [chatRequest, setChatRequest] = useState<ChatRequest | null>(null);
+  const agentSessions = useAgentSessions();
   const boardLayout = useBoardLayout();
   const notify = useToasts();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -95,9 +110,12 @@ export function BoardScreen({ boardName }: { boardName: string }) {
     searchRef.current?.focus();
     searchRef.current?.select();
   });
-  useTaskShortcuts(selection.selectedTask, tasks, commands, commentPrompt.open, deletePrompt.open);
+  useTaskShortcuts(selection.selectedTask, tasks, commands, commentPrompt.open, deletePrompt.open, (taskId) =>
+    setNewAgent({ taskId }),
+  );
   useProfileSwitchBlock(selection.selectedTask === null ? null : PROFILE_SWITCH_BLOCKED_BY_TASK);
   useProfileSwitchBlock(isAgentDialogOpen ? PROFILE_SWITCH_BLOCKED_BY_AGENT : null);
+  useProfileSwitchBlock(newAgent !== null ? PROFILE_SWITCH_BLOCKED_BY_NEW_AGENT : null);
   useProfileShortcuts();
 
   const today = snapshot?.today ?? '';
@@ -120,6 +138,31 @@ export function BoardScreen({ boardName }: { boardName: string }) {
   );
   const activeCriteria = isArchivedView ? archivedCriteria(criteria) : criteria;
   const doneCount = columnTasks(tasks, 'Done').length;
+  const inProgress = useMemo(() => columnTasks(tasks, 'In progress'), [tasks]);
+  const waitingAgents = useMemo(() => agentsWaitingOnYou(agentSessions?.sessions ?? []), [agentSessions]);
+  const newAgentTask = newAgent?.taskId == null ? null : (tasks.find((task) => task.id === newAgent.taskId) ?? null);
+
+  function startAgentFor(taskId: TaskId | null): void {
+    const task = taskId === null ? null : tasks.find((candidate) => candidate.id === taskId);
+    if (task === undefined || (task !== null && !canStartAgentFor(task))) return;
+    setNewAgent({ taskId });
+  }
+
+  /**
+   * Once the new agent has its first message: its task moves to In progress, the person is told what they need to
+   * know, and the chat opens on it in the Agents view when mboard knows its session.
+   */
+  function agentStarted(key: string | null, notice: string | null): void {
+    const task = newAgentTask;
+    setNewAgent(null);
+    if (notice !== null) notify(notice);
+    if (task !== null && task.status !== 'In progress' && canStartAgentFor(task)) {
+      void commands.moveToTopOf(task.id, 'In progress');
+    }
+    if (key === null) return;
+    setView('agents');
+    setChatRequest((current) => ({ key, sequence: (current?.sequence ?? 0) + 1 }));
+  }
   const agentColumns = agentSettings === null ? null : describeColumns(agentSettings.columns);
 
   function dismissReminders(): void {
@@ -153,6 +196,7 @@ export function BoardScreen({ boardName }: { boardName: string }) {
           projects={projectOptions}
           isArchivedView={isArchivedView}
           isAgentsView={view === 'agents'}
+          waitingAgents={waitingAgents}
           isFilterActive={isFilterActive(activeCriteria)}
           boardLayout={boardLayout.layout}
           agentColumns={agentColumns}
@@ -185,7 +229,14 @@ export function BoardScreen({ boardName }: { boardName: string }) {
           )}
           <main className={styles.main}>
             {view === 'agents' ? (
-              <AgentsView />
+              <AgentsView
+                snapshot={agentSessions}
+                inProgress={inProgress}
+                today={snapshot.today}
+                onOpenTask={openTask}
+                onNewAgent={startAgentFor}
+                chatRequest={chatRequest}
+              />
             ) : isArchivedView ? (
               <ArchivedView tasks={shownArchived} hasArchivedTasks={archivedTasks.length > 0} onOpen={openTask} />
             ) : (
@@ -201,6 +252,7 @@ export function BoardScreen({ boardName }: { boardName: string }) {
                 onComplete={(id) => void commands.moveToTopOf(id, 'Done')}
                 onComment={commentPrompt.open}
                 onDelete={deletePrompt.open}
+                onStartAgent={startAgentFor}
                 onArchiveAll={() => setIsConfirmingArchiveAll(true)}
                 onMove={commands.drop}
                 onNewTask={() => setIsNewTaskOpen(true)}
@@ -235,6 +287,14 @@ export function BoardScreen({ boardName }: { boardName: string }) {
             projects={suggestions}
             today={snapshot.today}
             onClose={() => setIsAgentDialogOpen(false)}
+          />
+        )}
+        {newAgent !== null && (newAgent.taskId === null || newAgentTask !== null) && (
+          <NewAgentDialog
+            key={newAgent.taskId ?? 'agent'}
+            task={newAgentTask}
+            onStarted={agentStarted}
+            onClose={() => setNewAgent(null)}
           />
         )}
         {movePrompt.dialog}

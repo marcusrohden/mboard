@@ -1,5 +1,6 @@
 import type { CityStage } from '../../domain';
 import type { CityTheme } from './city-theme';
+import type { PoolArea } from './docker-pool';
 
 /** A point in a scene's own pixels. */
 export interface Point {
@@ -55,6 +56,8 @@ export interface CityScene extends SceneLayout {
    * something of the scene's, or `Infinity` where there is open sky.
    */
   readonly labelSpace: number;
+  /** Where the Docker pool goes (ADR 0030): a small spot nothing else uses, such as a roof or a corner. */
+  readonly poolArea: PoolArea;
   /** Reaches out to `bounds` for the next paint. */
   resize(bounds: SceneBounds): void;
   /** Turns weather and other ambient motion on or off, as reduced motion asks. */

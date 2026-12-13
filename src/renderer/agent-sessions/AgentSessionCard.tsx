@@ -1,6 +1,7 @@
 import { CONTEXT_WARNING_SHARE, contextPercent, contextShare, isAwaitingBackground, isContextHigh } from '../../domain';
 import type { AgentSession, AgentSessionActivity, Subagent } from '../../shared/contract';
 import { Button } from '../ui/Button';
+import { TrashIcon } from '../ui/TrashIcon';
 import {
   SESSION_STATE_LABELS,
   SUBAGENT_STATE_LABELS,
@@ -24,13 +25,17 @@ interface AgentSessionCardProps {
   isOpening: boolean;
   onOpen: () => void;
   onStop: (force: boolean) => void;
+  /** Runs `/clear` in the session, for one in a terminal, which Herdr hosts. */
+  onClearContext?: () => void;
+  isClearing?: boolean;
   /** Opens the session's conversation in the chat drawer. */
   onChat?: () => void;
 }
 
 /**
- * One running agent session: its name, which opens it where it lives, its state and a Stop button, where it
- * was started, its model, uptime, tool calls, pid and folder, its latest tool call and prompt, and its subagents.
+ * One running agent session: its name, which opens it where it lives, its state, Chat and, for a terminal session,
+ * Clear context, which runs `/clear`; where it was started, its model, uptime, tool calls, pid and folder, its latest
+ * tool call and prompt, and its subagents; and in its bottom corner a bin that stops it, once confirmed.
  */
 export function AgentSessionCard({
   session,
@@ -39,6 +44,8 @@ export function AgentSessionCard({
   isOpening,
   onOpen,
   onStop,
+  onClearContext,
+  isClearing = false,
   onChat,
 }: AgentSessionCardProps) {
   const { record, activity, state } = session;
@@ -63,7 +70,17 @@ export function AgentSessionCard({
             Chat
           </Button>
         )}
-        <StopControl progress={stopProgress} name={name} onStop={onStop} />
+        {onClearContext !== undefined && record.entrypoint === 'cli' && (
+          <Button
+            variant="quiet"
+            aria-label={`Clear the context of ${name}`}
+            title="Runs /clear, so the agent starts its context afresh"
+            disabled={isClearing}
+            onClick={onClearContext}
+          >
+            {isClearing ? 'Clearing…' : 'Clear context'}
+          </Button>
+        )}
       </div>
       <div className={styles.meta}>
         <span className={styles.badge}>{entrypointLabel(record.entrypoint)}</span>
@@ -83,6 +100,9 @@ export function AgentSessionCard({
       </div>
       <ActivityLine activity={activity} now={now} />
       {session.subagents.length > 0 && <SubagentList subagents={session.subagents} now={now} />}
+      <div className={styles.cardFoot}>
+        <StopControl progress={stopProgress} name={name} onStop={onStop} />
+      </div>
     </article>
   );
 }
@@ -125,14 +145,23 @@ function StopControl({
     );
   }
   const force = progress === 'forceable';
+  if (force) {
+    return (
+      <Button variant="danger" aria-label={`Force stop ${name}`} onClick={() => onStop(true)}>
+        Force stop
+      </Button>
+    );
+  }
   return (
-    <Button
-      variant={force ? 'danger' : 'default'}
-      aria-label={`${force ? 'Force stop' : 'Stop'} ${name}`}
-      onClick={() => onStop(force)}
+    <button
+      type="button"
+      className={styles.stopIcon}
+      aria-label={`Stop ${name}`}
+      title="Stop this agent"
+      onClick={() => onStop(false)}
     >
-      {force ? 'Force stop' : 'Stop'}
-    </Button>
+      <TrashIcon />
+    </button>
   );
 }
 
