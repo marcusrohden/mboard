@@ -35,6 +35,8 @@ export interface AgentSessionActivity {
   lastEventAt: number | null;
   /** Whether the latest assistant step finished its turn. */
   turnEnded: boolean;
+  /** The id of the question the session asked the person and is still waiting on, or `null` when none is open. */
+  openQuestionId: string | null;
   /** Tool calls seen since mboard started reading the transcript. */
   toolCalls: number;
   /** Tokens in the context window at the latest reply: its input, cache writes and cache reads together. */
@@ -135,6 +137,9 @@ const TOOL_INPUT_SUMMARY_KEYS = [
 
 type TranscriptEntry = Readonly<Record<string, unknown>>;
 
+/** The tool Claude Code asks the person a question with. */
+const QUESTION_TOOL = 'AskUserQuestion';
+
 /** The activity of a transcript nothing has been read from yet. */
 export function emptyAgentSessionActivity(): AgentSessionActivity {
   return {
@@ -144,6 +149,7 @@ export function emptyAgentSessionActivity(): AgentSessionActivity {
     model: null,
     lastEventAt: null,
     turnEnded: false,
+    openQuestionId: null,
     toolCalls: 0,
     contextTokens: null,
     backgroundTasks: [],
@@ -183,6 +189,7 @@ function applyAssistant(activity: AgentSessionActivity, entry: TranscriptEntry):
   const model = stringAt(message, 'model');
   const isSynthetic = model === SYNTHETIC_MODEL || entry['isApiErrorMessage'] === true;
   const stopped = idsStoppedBy(toolUses);
+  const turnEnded = message?.['stop_reason'] === 'end_turn';
   return {
     ...activity,
     contextTokens: isSynthetic
@@ -194,7 +201,8 @@ function applyAssistant(activity: AgentSessionActivity, entry: TranscriptEntry):
     lastTool: (lastToolUse && stringAt(lastToolUse, 'name')) ?? activity.lastTool,
     lastToolSummary: lastToolUse ? summariseToolInput(lastToolUse['input']) : activity.lastToolSummary,
     toolCalls: activity.toolCalls + toolUses.length,
-    turnEnded: message?.['stop_reason'] === 'end_turn',
+    turnEnded,
+    openQuestionId: turnEnded ? null : (questionAskedIn(toolUses) ?? activity.openQuestionId),
   };
 }
 
@@ -208,7 +216,24 @@ function applyUser(activity: AgentSessionActivity, entry: TranscriptEntry): Agen
     lastEventAt: timestampOf(entry) ?? activity.lastEventAt,
     lastPrompt: prompt ?? activity.lastPrompt,
     turnEnded: prompt === null ? entry['toolEndsTurn'] === true || activity.turnEnded : false,
+    openQuestionId: prompt !== null || answers(entry, activity.openQuestionId) ? null : activity.openQuestionId,
   };
+}
+
+/** The id of the question to the person among a step's tool calls, or `null` when it asks none. */
+function questionAskedIn(toolUses: readonly TranscriptEntry[]): string | null {
+  const question = toolUses.findLast((toolUse) => toolUse['name'] === QUESTION_TOOL);
+  return stringAt(question ?? null, 'id');
+}
+
+/** Whether `entry` holds the result of the tool call `toolUseId`. */
+function answers(entry: TranscriptEntry, toolUseId: string | null): boolean {
+  if (toolUseId === null) return false;
+  const content = recordAt(entry, 'message')?.['content'];
+  return (
+    Array.isArray(content) &&
+    content.some((block) => isRecord(block) && block['type'] === 'tool_result' && block['tool_use_id'] === toolUseId)
+  );
 }
 
 /** The tokens in context, or `null` when the usage records none: a reply recording zero tokens isn't a real one. */

@@ -33,9 +33,20 @@ describe('sessionCityStage', () => {
     ['TodoWrite', 'plan'],
     ['SomeNewTool', 'plan'],
     [null, 'plan'],
-    ['AskUserQuestion', 'waiting'],
+    ['AskUserQuestion', 'plan'],
   ])('puts a working session whose latest tool is %s in %s', (tool, stage) => {
     expect(sessionCityStage(session(tool))).toBe(stage);
+  });
+
+  it('sends a session with a question open to the person', () => {
+    const asking = session('AskUserQuestion');
+    expect(sessionCityStage({ ...asking, activity: { ...asking.activity, openQuestionId: 'toolu_q' } })).toBe(
+      'waiting',
+    );
+  });
+
+  it('sends an idle session whose question was answered to idle, not to the person', () => {
+    expect(sessionCityStage(session('AskUserQuestion', { state: 'idle', status: 'idle' }))).toBe('idle');
   });
 
   it('sends a session Claude Code says is waiting to the person, whatever its tool', () => {

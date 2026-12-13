@@ -32,7 +32,7 @@ const TOOL_STAGES: Readonly<Record<string, CityStage>> = {
   EnterPlanMode: 'plan',
   ExitPlanMode: 'plan',
   Skill: 'plan',
-  AskUserQuestion: 'waiting',
+  AskUserQuestion: 'plan',
 };
 
 /** Stages an agent goes to at once, without waiting for them to hold: the ones the person most needs to see. */
@@ -55,14 +55,14 @@ export function isAwaitingBackground({
 }
 
 /**
- * A session's stage. Waiting on the person, when Claude Code says so or the session asked a question; idle when
+ * A session's stage. Waiting on the person, when Claude Code says so or a question it asked is unanswered; idle when
  * Claude is and nothing it started runs in the background; otherwise what its latest tool call does, so one
  * waiting on background work stays where it worked; and planning when it has no tool yet or one the city doesn't
  * know.
  */
 export function sessionCityStage(session: Pick<AgentSession, 'record' | 'state' | 'activity'>): CityStage {
   const { record, state, activity } = session;
-  if (record.status === 'waiting' || activity.lastTool === 'AskUserQuestion') return 'waiting';
+  if (record.status === 'waiting' || activity.openQuestionId !== null) return 'waiting';
   if (state === 'idle' && !isAwaitingBackground(session)) return 'idle';
   return toolStage(activity.lastTool) ?? 'plan';
 }
