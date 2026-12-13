@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CITY_FPS, CITY_REDUCED_FPS, CityEngine } from './city-engine';
 import type { CityAgent } from './city-walkers';
+import { createHqScene } from './hq-scene';
 import { CYBERPUNK_THEME } from './themes/cyberpunk';
 
 /** A 2D context that accepts every call and draws nothing, so the engine's drawing runs without a real canvas. */
@@ -169,5 +170,34 @@ describe('CityEngine', () => {
     expect(engine.stats().isRunning).toBe(false);
     engine.frame(0.1);
     expect(engine.stats().walkers).toBe(1);
+  });
+});
+
+describe('CityEngine in the HQ', () => {
+  const hqOptions = () => ({ ...options(), createScene: createHqScene });
+
+  it('draws the HQ, keeps its agents, and keeps nothing for one that has left', () => {
+    const engine = new CityEngine(fakeCanvas(), hqOptions());
+    engine.setReducedMotion(true);
+    engine.setAgents([session('a'), { ...session('b'), observed: 'delegate' }]);
+    engine.frame(0.5);
+    expect(engine.stats()).toMatchObject({ walkers: 2, tags: 2 });
+    engine.setAgents([session('b')]);
+    engine.frame(0.5);
+    expect(engine.stats()).toMatchObject({ walkers: 1 });
+  });
+
+  it('keeps the room in the middle of a bigger canvas, both ways', () => {
+    const canvas = fakeCanvas();
+    const engine = new CityEngine(canvas, hqOptions());
+    engine.setReducedMotion(true);
+    engine.setAgents([session('a')]);
+    engine.frame(0.5);
+    const inRoom = engine.anchorOf('a');
+
+    engine.resize(680, 370);
+    const anchor = engine.anchorOf('a');
+    expect(anchor).toEqual({ x: (inRoom?.x ?? 0) + 100, y: (inRoom?.y ?? 0) + 50 });
+    expect(engine.agentAt({ x: anchor?.x ?? 0, y: (anchor?.y ?? 0) - 8 })).toBe('a');
   });
 });

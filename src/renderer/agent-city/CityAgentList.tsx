@@ -11,6 +11,8 @@ import { CITY_STAGE_WORDS } from './city-text';
 import styles from './AgentsCity.module.css';
 
 interface CityAgentListProps {
+  /** The list's name for screen readers, after the scene it lists the agents of. */
+  label: string;
   sessions: readonly AgentSession[];
   popoverId: string;
   /** The agent whose popover is open, if any. */
@@ -31,7 +33,15 @@ export function subagentLabel(subagent: Subagent, session: AgentSession): string
  * readers reach agents the canvas only draws. Hidden until it holds focus, then shown over the city, while the
  * agent in focus is outlined on the street.
  */
-export function CityAgentList({ sessions, popoverId, openKey, entryRefs, onOpen, onFocusChange }: CityAgentListProps) {
+export function CityAgentList({
+  label,
+  sessions,
+  popoverId,
+  openKey,
+  entryRefs,
+  onOpen,
+  onFocusChange,
+}: CityAgentListProps) {
   const entries = sessions.flatMap((session) => [
     {
       key: session.key,
@@ -53,7 +63,7 @@ export function CityAgentList({ sessions, popoverId, openKey, entryRefs, onOpen,
   ]);
 
   return (
-    <ul className={styles.agentList} aria-label="Agents in the city">
+    <ul className={styles.agentList} aria-label={label}>
       {entries.map((entry) => (
         <li key={entry.key}>
           <button

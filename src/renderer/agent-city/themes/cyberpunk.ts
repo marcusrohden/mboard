@@ -34,4 +34,15 @@ export const CYBERPUNK_THEME: CityTheme = {
     waiting: { name: 'NEEDS YOU', tower: 'WAIT', neon: '#ffe600' },
     idle: { name: 'KAFE 24/7', tower: 'CAFE', neon: '#ff8a3d' },
   },
+  hq: {
+    backdrop: '#05020c',
+    floor: '#100a22',
+    floorLine: '#1a1033',
+    wall: '#24154a',
+    wallTop: '#3d2477',
+    desk: '#2b1d52',
+    deskEdge: '#4a2f8a',
+    metal: '#1a1036',
+    glow: 0.2,
+  },
 };

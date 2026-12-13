@@ -1,5 +1,5 @@
 import { cityHueIndex, settleCityStage, type CityStage, type SettledStage } from '../../domain';
-import type { Point, Waypoint, WalkerKind } from './street-scene';
+import type { Point, SceneLayout, Waypoint, WalkerKind } from './city-scene';
 
 /** One agent as the city is told about it: who it is, and the stage it is in now, or `null` once it should go. */
 export interface CityAgent {
@@ -16,7 +16,7 @@ export interface CityAgent {
   isAwaitingBackground: boolean;
 }
 
-/** An agent on the street. */
+/** An agent in the city's scene. */
 export interface Walker {
   readonly key: string;
   readonly kind: WalkerKind;
@@ -41,14 +41,6 @@ export interface Walker {
   phase: number;
 }
 
-/** Where walkers stand and how they get there. */
-export interface StreetLayout {
-  slot(stage: CityStage, index: number, kind: WalkerKind): Point;
-  entry(kind: WalkerKind): Point;
-  route(from: Point, to: Point, kind: WalkerKind): Waypoint[];
-  exit(from: Point, kind: WalkerKind): Waypoint[];
-}
-
 const SPEED = { session: 30, subagent: 46 } as const;
 const EXPRESS = 2.2;
 const PHASES = 10;
@@ -60,19 +52,19 @@ const HIT_BOX = {
 } as const;
 
 /**
- * Every agent on the street: where it is, where it's going, and which place it holds in its district. Agents
+ * Every agent in the scene: where it is, where it's going, and which place it holds in its district. Agents
  * already running when the city opens appear in their place; one that starts later walks in. One that changes
  * stage walks over once `settleCityStage` says so, and one that's gone walks out and is then forgotten, places
  * and all. With `isInstant`, agents always appear where they belong.
  */
 export class CityWalkers {
-  readonly #layout: StreetLayout;
+  readonly #layout: SceneLayout;
   readonly #walkers = new Map<string, Walker>();
   readonly #taken = new Map<string, Set<number>>();
   #isInstant: boolean;
   #hasSynced = false;
 
-  constructor(layout: StreetLayout, { isInstant = false }: { isInstant?: boolean } = {}) {
+  constructor(layout: SceneLayout, { isInstant = false }: { isInstant?: boolean } = {}) {
     this.#layout = layout;
     this.#isInstant = isInstant;
   }
@@ -120,7 +112,7 @@ export class CityWalkers {
 
   /**
    * Moves time on by `step` seconds at `now` milliseconds: settles stages, sends walkers on their way and moves
-   * them. Returns the keys of walkers that left the street.
+   * them. Returns the keys of walkers that left the scene.
    */
   advance(now: number, step: number): string[] {
     const gone: string[] = [];
@@ -133,7 +125,7 @@ export class CityWalkers {
     return gone;
   }
 
-  /** Sends walkers on their way out to the street's edges as they are now, after the city changed size. */
+  /** Sends walkers on their way out to the scene's edges as they are now, after the city changed size. */
   rerouteLeavers(): void {
     for (const walker of this.#walkers.values()) {
       if (walker.isLeaving && walker.path.length > 0) walker.path = this.#layout.exit(walker, walker.kind);

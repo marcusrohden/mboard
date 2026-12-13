@@ -3,9 +3,10 @@ import { CityWalkers, isWalking, type CityAgent, type Walker } from './city-walk
 import { CONTEXT_GAUGE_HEIGHT, ContextGauges } from './context-gauge';
 import { drawText, drawableText, textWidth } from './pixel-font';
 import { SpriteBook, type CanvasFactory, type Pose } from './pixel-sprites';
-import { CITY_HEIGHT, CITY_WIDTH, StreetScene, type Point } from './street-scene';
+import type { CityScene, CitySceneFactory, Point } from './city-scene';
+import { createStreetScene } from './street-scene';
 
-/** The canvas size and where the street sits in it: centred, and on its bottom edge. */
+/** The canvas size and where the scene sits in it: centred across, and on its bottom edge or in its middle. */
 interface Placement {
   width: number;
   height: number;
@@ -22,6 +23,8 @@ export const CITY_REDUCED_FPS = 2;
 /** What the engine needs from the page, so tests can drive it without a real clock or document. */
 export interface CityEngineOptions {
   theme: CityTheme;
+  /** Makes the scene to draw; the street when not given. */
+  createScene?: CitySceneFactory;
   createCanvas?: CanvasFactory;
   now?: () => number;
   isDocumentHidden?: () => boolean;
@@ -34,15 +37,19 @@ interface NameTag {
   signature: string;
 }
 
-/** The city's size, at least the street's, with the street centred on its bottom edge. */
-function placementFor(width: number, height: number, pixelScale: number): Placement {
-  const fittedWidth = Math.max(CITY_WIDTH, Math.floor(width));
-  const fittedHeight = Math.max(CITY_HEIGHT, Math.floor(height));
+/**
+ * The city's size, at least the scene's, with the scene centred across it and, as its anchor says, on its bottom
+ * edge or in its middle.
+ */
+function placementFor(scene: CityScene, width: number, height: number, pixelScale: number): Placement {
+  const fittedWidth = Math.max(scene.width, Math.floor(width));
+  const fittedHeight = Math.max(scene.height, Math.floor(height));
+  const spareHeight = fittedHeight - scene.height;
   return {
     width: fittedWidth,
     height: fittedHeight,
-    offsetX: Math.floor((fittedWidth - CITY_WIDTH) / 2),
-    offsetY: fittedHeight - CITY_HEIGHT,
+    offsetX: Math.floor((fittedWidth - scene.width) / 2),
+    offsetY: scene.anchor === 'bottom' ? spareHeight : Math.floor(spareHeight / 2),
     pixelScale: Math.max(1, Math.round(pixelScale)),
   };
 }
@@ -77,8 +84,8 @@ const defaultCanvasFactory: CanvasFactory = (width, height) => {
 };
 
 /**
- * Draws the agents city on one canvas, 480×270 pixels or bigger to fill the view (ADR 0024). The street sits
- * centred on its bottom edge, and the scenery reaches out to the edges. What never moves is painted once, and on
+ * Draws the agents city on one canvas, its scene's size or bigger to fill the view (ADR 0024, ADR 0028). The scene
+ * sits centred across it, on its bottom edge or in its middle as it asks, and reaches out to the edges. What never moves is painted once, and on
  * each `resize`, into a layer of its own; each frame copies it and draws the few moving things on top. Frames come from a
  * `setTimeout` at 12 a second, 2 with reduced motion, never from every display refresh. Nothing runs until
  * `start`, and it stops on `stop`, while the document is hidden, on `dispose`, and for good if a frame throws.
@@ -89,14 +96,14 @@ export class CityEngine {
   readonly #output: CanvasRenderingContext2D | null;
   #context: CanvasRenderingContext2D | null;
   #pixels: HTMLCanvasElement | null = null;
-  readonly #scene: StreetScene;
+  readonly #scene: CityScene;
   readonly #walkers: CityWalkers;
   readonly #sprites: SpriteBook;
   readonly #gauges: ContextGauges;
   readonly #tags = new Map<string, NameTag>();
   readonly #canvas: HTMLCanvasElement;
   #layer: HTMLCanvasElement | null = null;
-  #placement: Placement = { width: CITY_WIDTH, height: CITY_HEIGHT, offsetX: 0, offsetY: 0, pixelScale: 1 };
+  #placement: Placement;
   readonly #now: () => number;
   readonly #isDocumentHidden: () => boolean;
   readonly #factory: CanvasFactory;
@@ -115,23 +122,24 @@ export class CityEngine {
     this.#now = options.now ?? (() => performance.now());
     this.#isDocumentHidden = options.isDocumentHidden ?? (() => document.hidden);
     this.#onSelectedMoved = options.onSelectedMoved ?? (() => undefined);
-    this.#scene = new StreetScene(options.theme);
+    this.#scene = (options.createScene ?? createStreetScene)(options.theme);
+    this.#placement = { width: this.#scene.width, height: this.#scene.height, offsetX: 0, offsetY: 0, pixelScale: 1 };
     this.#walkers = new CityWalkers(this.#scene);
     this.#sprites = new SpriteBook(this.#factory, options.theme);
     this.#gauges = new ContextGauges(this.#factory, options.theme);
     this.#canvas = canvas;
     this.#output = canvas.getContext('2d', { alpha: false });
     this.#context = this.#output;
-    this.resize(CITY_WIDTH, CITY_HEIGHT);
+    this.resize(this.#scene.width, this.#scene.height);
   }
 
   /**
-   * Sizes the city to `width`×`height` of its own pixels, at least the street's size, and repaints the scenery.
+   * Sizes the city to `width`×`height` of its own pixels, at least the scene's size, and repaints the scenery.
    * With a `pixelScale` above 1, each frame is drawn at that size and then copied up, pixel for pixel, onto a
    * canvas that many times bigger, so CSS only ever shrinks a sharp image.
    */
   resize(width: number, height: number, pixelScale = 1): void {
-    const placement = placementFor(width, height, pixelScale);
+    const placement = placementFor(this.#scene, width, height, pixelScale);
     const isSame =
       placement.width === this.#placement.width &&
       placement.height === this.#placement.height &&
@@ -143,6 +151,7 @@ export class CityEngine {
       left: -placement.offsetX,
       right: placement.width - placement.offsetX,
       top: -placement.offsetY,
+      bottom: placement.height - placement.offsetY,
     });
     this.#walkers.rerouteLeavers();
     this.#paintLayer();
@@ -179,7 +188,7 @@ export class CityEngine {
   setReducedMotion(isReduced: boolean): void {
     this.#isReducedMotion = isReduced;
     this.#walkers.setInstant(isReduced);
-    this.#scene.setRain(!isReduced);
+    this.#scene.setMotion(!isReduced);
   }
 
   /** Outlines the agent with this key, or none, at once, and reports where it stands. */
@@ -256,7 +265,7 @@ export class CityEngine {
     context.translate(this.#placement.offsetX, this.#placement.offsetY);
     this.#scene.paintBehind(context, this.#seconds, sceneryStep);
     for (const walker of this.#walkers.inDrawingOrder()) this.#drawWalker(context, walker);
-    this.#scene.paintInFront(context, sceneryStep);
+    this.#scene.paintInFront(context, this.#seconds, sceneryStep);
     context.setTransform(1, 0, 0, 1, 0, 0);
     this.#copyUp();
   }
@@ -380,18 +389,19 @@ export class CityEngine {
 
   /**
    * Which row over the agent its gauge takes, and how tall a row is. Next to each other, places alternate between
-   * two rows; places in the line behind, in a crowd, take rows of their own. A row holds a gauge and, where tags
-   * show, a tag.
+   * two rows; places in the line behind, in a crowd, take rows of their own, as many as the scene has room for over
+   * an agent's head before they wrap. A row holds a gauge and, where tags show, a tag.
    */
   #gaugeRow(walker: Walker): { row: number; rowHeight: number } {
     const slot = Math.max(0, walker.slot);
     const isCrowded =
       walker.kind === 'subagent' ||
       (walker.district !== null && this.#walkers.crowdOf(walker.district, 'session') > UNCROWDED_DISTRICT);
-    return {
-      row: (slot % 2) + 2 * Math.floor(slot / PLACES_PER_LINE),
-      rowHeight: CONTEXT_GAUGE_HEIGHT + 1 + (isCrowded ? 0 : TAG_HEIGHT + 1),
-    };
+    const rowHeight = CONTEXT_GAUGE_HEIGHT + 1 + (isCrowded ? 0 : TAG_HEIGHT + 1);
+    const row = (slot % 2) + 2 * Math.floor(slot / PLACES_PER_LINE);
+    const fitting = Math.floor(this.#scene.labelSpace / rowHeight);
+    const rows = Math.max(2, fitting - (fitting % 2));
+    return { row: Number.isFinite(rows) ? row % rows : row, rowHeight };
   }
 
   /**

@@ -9,13 +9,14 @@ import styles from './AgentsView.module.css';
 
 const LAYOUTS: readonly { layout: AgentsLayout; label: string }[] = [
   { layout: 'city', label: 'City' },
+  { layout: 'hq', label: 'HQ' },
   { layout: 'cards', label: 'Cards' },
 ];
 
 /**
  * The Agents view: every Claude Code session running on this Mac, with its subagents, in place of the board
- * (ADR 0022). It shows them as a neon street where agents walk to what they are doing (ADR 0024), or as a grid of
- * cards, remembered between launches. A session's name opens it where it lives; Stop asks first.
+ * (ADR 0022). It shows them as a neon street (ADR 0024) or a top-down HQ room (ADR 0028), where agents walk to
+ * what they are doing, or as a grid of cards, remembered between launches. A session's name opens it where it lives; Stop asks first.
  */
 export function AgentsView() {
   const snapshot = useAgentSessions();
@@ -66,8 +67,14 @@ export function AgentsView() {
             don&apos;t show here.
           </p>
         )}
-        {layout === 'city' ? (
-          <AgentsCity sessions={snapshot.sessions} now={snapshot.now} actions={actions} onChat={openChat} />
+        {layout !== 'cards' ? (
+          <AgentsCity
+            scene={layout === 'hq' ? 'hq' : 'street'}
+            sessions={snapshot.sessions}
+            now={snapshot.now}
+            actions={actions}
+            onChat={openChat}
+          />
         ) : (
           snapshot.sessions.length > 0 && (
             <div className={styles.grid}>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
-/** How the Agents view shows sessions: as the city street, or as a grid of cards. */
-export type AgentsLayout = 'city' | 'cards';
+/** How the Agents view shows sessions: as the city street, as the top-down HQ room (ADR 0028), or as cards. */
+export type AgentsLayout = 'city' | 'hq' | 'cards';
 
 /** Where the renderer's local storage keeps the Agents view's layout, shared by every profile (ADR 0024). */
 export const AGENTS_LAYOUT_STORAGE_KEY = 'mboard.agentsLayout';
@@ -11,7 +11,7 @@ export const DEFAULT_AGENTS_LAYOUT: AgentsLayout = 'city';
 
 /** Reads a remembered layout, falling back to the city for anything mboard doesn't know. */
 export function parseAgentsLayout(stored: string | null): AgentsLayout {
-  return stored === 'city' || stored === 'cards' ? stored : DEFAULT_AGENTS_LAYOUT;
+  return stored === 'city' || stored === 'hq' || stored === 'cards' ? stored : DEFAULT_AGENTS_LAYOUT;
 }
 
 function readRememberedLayout(): AgentsLayout {
