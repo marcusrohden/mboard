@@ -28,6 +28,13 @@ interface HerdrPane {
   agent?: string | null;
 }
 
+interface HerdrListedAgent {
+  agent_session?: { value?: unknown } | null;
+  pane_id?: unknown;
+  tab_id?: unknown;
+  workspace_id?: unknown;
+}
+
 interface HerdrProcessInfo {
   shell_pid?: number | null;
   foreground_processes?: readonly { pid: number }[];
@@ -37,9 +44,9 @@ interface HerdrProcessInfo {
  * Opens a running agent session where it lives (ADR 0022, ADR 0023).
  *
  * - **A Claude app session** opens in the app, through the `claude://` link built from the id the app gave it.
- * - **A CLI session** gets its Herdr pane brought forward: the pane whose foreground processes include the
- *   session's pid, or whose shell is the session's parent. A pane Herdr can't describe, such as one that closed
- *   mid-search, is skipped rather than failing the search.
+ * - **A CLI session** gets its Herdr pane brought forward: the pane Herdr lists the session's agent in, else the pane
+ *   whose foreground processes include the session's pid, or whose shell is the session's parent. A pane Herdr can't
+ *   describe, such as one that closed mid-search, is skipped rather than failing the search.
  */
 export class AgentSessionOpener {
   readonly #options: AgentSessionOpenerOptions;
@@ -63,13 +70,27 @@ export class AgentSessionOpener {
   }
 
   async #focus(record: AgentSessionRecord): Promise<AgentSessionOpened> {
-    const pane = await this.#findPane(record.pid);
+    const pane = (await this.#findAgentPane(record.sessionId)) ?? (await this.#findPane(record.pid));
     if (pane === null) throw new Error(OpenMessage.notInHerdr(record.pid));
     const { runHerdr } = this.#options;
     await runHerdr(['workspace', 'focus', pane.workspace_id]);
     await runHerdr(['tab', 'focus', pane.tab_id]);
     await runHerdr(['agent', 'focus', pane.pane_id]).catch(() => null);
     return 'focusedInHerdr';
+  }
+
+  /** The pane Herdr lists the session's agent in, with one command, or `null` when it lists none. */
+  async #findAgentPane(sessionId: string): Promise<HerdrPane | null> {
+    const agents = listAt<HerdrListedAgent>(
+      await this.#options.runHerdr(['agent', 'list']).catch(() => null),
+      'agents',
+    );
+    const agent = agents.find((candidate) => candidate.agent_session?.value === sessionId);
+    if (agent === undefined) return null;
+    const { pane_id, tab_id, workspace_id } = agent;
+    return typeof pane_id === 'string' && typeof tab_id === 'string' && typeof workspace_id === 'string'
+      ? { pane_id, tab_id, workspace_id }
+      : null;
   }
 
   async #findPane(pid: number): Promise<HerdrPane | null> {

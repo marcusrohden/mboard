@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_AGE_THRESHOLDS,
   DEFAULT_AGENT_SETTINGS,
+  DEFAULT_AGENT_START_SETTINGS,
   LEGACY_PROFILE_ID,
   ProfileMessage,
   activeProfile,
@@ -54,6 +55,7 @@ describe('FileProfileStore', () => {
           boardPath: LEGACY_SETTINGS.boardPath,
           ageThresholds: LEGACY_SETTINGS.ageThresholds,
           agent: { terminal: 'Terminal', command: 'claude-work', columns: ['In progress', 'Done'] },
+          agentStart: { folder: null, configDir: null },
         },
       ],
       activeId: LEGACY_PROFILE_ID,
@@ -70,6 +72,7 @@ describe('FileProfileStore', () => {
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
+      agentStart: { folder: null, configDir: null },
     });
   });
 
@@ -170,6 +173,7 @@ describe('FileProfileStore', () => {
         boardPath: null,
         ageThresholds: DEFAULT_AGE_THRESHOLDS,
         agent: DEFAULT_AGENT_SETTINGS,
+        agentStart: DEFAULT_AGENT_START_SETTINGS,
       }),
     });
 

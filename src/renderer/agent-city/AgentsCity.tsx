@@ -1,15 +1,23 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
-import { subagentCityKey, subagentCityStage, type AgentSession, type Subagent } from '../../domain';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import {
+  assignCityColours,
+  subagentCityKey,
+  subagentCityStage,
+  type AgentSession,
+  type DockerContainer,
+  type Subagent,
+} from '../../domain';
 import { AgentSessionCard } from '../agent-sessions/AgentSessionCard';
 import { SUBAGENT_STATE_LABELS, sessionName } from '../agent-sessions/agent-session-text';
 import type { AgentSessionActions } from '../agent-sessions/use-agent-session-actions';
 import { useLightDismiss } from '../ui/use-light-dismiss';
 import { CityAgentList, subagentLabel } from './CityAgentList';
+import { agentHue } from './colour';
 import type { CitySceneKind } from './city-scene';
 import type { Point } from './city-scene';
 import { ACTIVE_CITY_THEME } from './themes';
 import { useCityEngine } from './use-city-engine';
-import { useFittedCity, type CityFit } from './use-fitted-city';
+import { CITY_AREA_ATTRIBUTE, CITY_TOP_CONTENT_ATTRIBUTE, useFittedCity, type CityFit } from './use-fitted-city';
 import styles from './AgentsCity.module.css';
 
 const POPOVER_ID = 'agents-city-popover';
@@ -22,9 +30,13 @@ interface AgentsCityProps {
   /** Which scene to draw: the street or the HQ room (ADR 0028). */
   scene: CitySceneKind;
   sessions: readonly AgentSession[];
+  /** The Docker containers running now, which swim in the pool (ADR 0030). */
+  containers: readonly DockerContainer[];
   now: number;
   actions: AgentSessionActions;
   onChat: (key: string) => void;
+  /** What shows under the agents' names, above the scene, such as the In progress tasks. */
+  children?: ReactNode;
 }
 
 type Selected =
@@ -60,15 +72,29 @@ function popoverPlacement(anchor: Point | undefined, { scale, width, height }: C
 
 /**
  * The Agents view as a street at night (ADR 0024) or an HQ room (ADR 0028): each session walks to where its stage is
- * done, and
- * its subagents fly there as drones. Clicking one, or choosing it in the agent list the keyboard and screen readers
- * use, shows its card, with Open and Stop for a session. The canvas is drawn by `CityEngine` outside React, so a
- * frame never re-renders.
+ * done, in a colour no other running session has, and its subagents fly there as drones. The scene sits at the
+ * bottom, its own height; above it, every agent's name in a box of its colour, then `children` (ADR 0030). Clicking an
+ * agent in the scene or its name shows its card, with Open, Clear context and Stop for a session, and brings its
+ * Herdr pane forward; clicking another while one is shown switches to it at once. The canvas is drawn by `CityEngine`
+ * outside React, so a frame never re-renders.
  */
-export function AgentsCity({ scene, sessions, now, actions, onChat }: AgentsCityProps) {
+export function AgentsCity({ scene, sessions, containers, now, actions, onChat, children }: AgentsCityProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const coloursRef = useRef<ReadonlyMap<string, number>>(new Map());
+  const theme = ACTIVE_CITY_THEME;
+  const colours = useMemo(() => {
+    const next = assignCityColours(
+      sessions.map((session) => session.key),
+      coloursRef.current,
+      theme.agent.hues.length,
+    );
+    coloursRef.current = next;
+    return next;
+  }, [sessions, theme]);
+  const hueOf = (key: string): string => agentHue(theme.agent.hues, colours.get(key) ?? 0) ?? theme.billboard.neon;
   const entryRefs = useRef(new Map<string, HTMLButtonElement>());
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
@@ -77,7 +103,9 @@ export function AgentsCity({ scene, sessions, now, actions, onChat }: AgentsCity
   const { engineRef, selectedAnchor } = useCityEngine(canvasRef, {
     scene,
     sessions,
-    theme: ACTIVE_CITY_THEME,
+    colours,
+    containers,
+    theme,
     selectedKey: selectedKey ?? focusedKey,
     size: fit,
   });
@@ -95,7 +123,7 @@ export function AgentsCity({ scene, sessions, now, actions, onChat }: AgentsCity
   useEffect(() => {
     if (isOpen) popoverRef.current?.focus();
   }, [isOpen, selectedKey]);
-  useLightDismiss(popoverRef, close);
+  useLightDismiss(popoverRef, close, [canvasRef, listRef]);
 
   function agentUnder(event: MouseEvent<HTMLCanvasElement>): string | null {
     const box = event.currentTarget.getBoundingClientRect();
@@ -107,19 +135,43 @@ export function AgentsCity({ scene, sessions, now, actions, onChat }: AgentsCity
     return engineRef.current?.agentAt(point) ?? null;
   }
 
+  function select(key: string | null): void {
+    setSelectedKey(key);
+    if (key !== null) actions.reveal(key);
+  }
+
   function pick(event: MouseEvent<HTMLCanvasElement>): void {
     setOpenedFromList(null);
-    setSelectedKey(agentUnder(event));
+    select(agentUnder(event));
   }
 
   function openFromList(key: string): void {
     setOpenedFromList(key);
-    setSelectedKey(key);
+    select(key);
   }
 
-  const theme = ACTIVE_CITY_THEME;
   return (
-    <section className={styles.city} aria-label={scene === 'hq' ? 'Agents HQ' : 'Agents city'}>
+    <section
+      className={styles.city}
+      aria-label={scene === 'hq' ? 'Agents HQ' : 'Agents city'}
+      {...{ [CITY_AREA_ATTRIBUTE]: '' }}
+    >
+      <div className={styles.top}>
+        <div className={styles.topContent} {...{ [CITY_TOP_CONTENT_ATTRIBUTE]: '' }}>
+          <CityAgentList
+            label={scene === 'hq' ? 'Agents in the HQ' : 'Agents in the city'}
+            sessions={sessions}
+            hueOf={hueOf}
+            popoverId={POPOVER_ID}
+            openKey={selectedKey}
+            entryRefs={entryRefs.current}
+            listRef={listRef}
+            onOpen={openFromList}
+            onFocusChange={setFocusedKey}
+          />
+          {children}
+        </div>
+      </div>
       <div ref={boxRef} className={styles.box}>
         <div className={styles.stage} style={{ width: fit.width * fit.scale, height: fit.height * fit.scale }}>
           <div
@@ -162,6 +214,8 @@ export function AgentsCity({ scene, sessions, now, actions, onChat }: AgentsCity
                   isOpening={actions.isOpening(selected.session.key)}
                   onOpen={() => actions.open(selected.session.key)}
                   onStop={(force) => actions.requestStop(selected.session, force)}
+                  onClearContext={() => actions.clearContext(selected.session)}
+                  isClearing={actions.isClearing(selected.session.key)}
                   onChat={() => {
                     setSelectedKey(null);
                     onChat(selected.session.key);
@@ -174,15 +228,7 @@ export function AgentsCity({ scene, sessions, now, actions, onChat }: AgentsCity
           )}
         </div>
       </div>
-      <CityAgentList
-        label={scene === 'hq' ? 'Agents in the HQ' : 'Agents in the city'}
-        sessions={sessions}
-        popoverId={POPOVER_ID}
-        openKey={selectedKey}
-        entryRefs={entryRefs.current}
-        onOpen={openFromList}
-        onFocusChange={setFocusedKey}
-      />
+      <p className="visually-hidden">{dockerPoolText(containers)}</p>
     </section>
   );
 }
@@ -200,4 +246,11 @@ function SubagentDetails({ subagent, parent }: { subagent: Subagent; parent: Age
       </p>
     </article>
   );
+}
+
+/** What the pool shows, for screen readers: the Docker containers running, by name and image. */
+export function dockerPoolText(containers: readonly DockerContainer[]): string {
+  if (containers.length === 0) return 'No Docker containers are running.';
+  const names = containers.map((container) => `${container.name} (${container.image})`).join(', ');
+  return `Docker containers running: ${names}.`;
 }

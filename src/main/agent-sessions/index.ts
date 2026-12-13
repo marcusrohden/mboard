@@ -1,6 +1,7 @@
 import type { LaunchConfig } from '../launch-config';
 import { AgentChatService } from '../agent-chat/agent-chat-service';
-import { AgentStarter } from '../agent-chat/agent-starter';
+import { AgentStarter, type AgentStartSettingsStore } from '../agent-chat/agent-starter';
+import { DockerContainers, dockerCandidates } from './docker-containers';
 import { HerdrAgents } from '../agent-chat/herdr-agents';
 import type { AgentChat, AgentSessions, AgentStarting, Clock } from '../ports';
 import { AgentSessionMonitor } from './agent-session-monitor';
@@ -13,7 +14,7 @@ import { systemProcessInspector, type ProcessInspector } from './process-inspect
 
 /** What the Agents view's service needs from the composition root. */
 export interface AgentSessionsOptions {
-  launchConfig: Pick<LaunchConfig, 'claudeConfigDirs' | 'herdrBin'>;
+  launchConfig: Pick<LaunchConfig, 'claudeConfigDirs' | 'herdrBin' | 'dockerBin'>;
   clock: Clock;
   home: string;
   /** The person's login shell, used to find Herdr when it isn't in a usual folder. */
@@ -23,6 +24,8 @@ export interface AgentSessionsOptions {
   openExternal(url: string): Promise<void>;
   /** Asks the person for the folder to start a new agent in. */
   pickAgentFolder(): Promise<string | null>;
+  /** The active profile's default folder for new agents and the config folder its last agent used (ADR 0030). */
+  agentStartSettings: AgentStartSettingsStore;
   inspector?: ProcessInspector;
 }
 
@@ -46,9 +49,14 @@ export function createAgentSessions(options: AgentSessionsOptions): {
       configDirEnv: options.claudeConfigDirEnv,
       override: options.launchConfig.claudeConfigDirs,
     });
+  const dockerBin = options.launchConfig.dockerBin;
+  const docker = new DockerContainers({
+    candidates: dockerBin === undefined ? dockerCandidates(options.home) : [dockerBin],
+  });
   const monitor = new AgentSessionMonitor({
     configDirs,
     inspector,
+    containers: () => docker.list(),
     now: () => options.clock.now().getTime(),
     elapsed: () => performance.now(),
   });
@@ -72,6 +80,7 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     configDirs,
     home: options.home,
     pickFolder: options.pickAgentFolder,
+    settings: options.agentStartSettings,
     findSession: async (sessionId) => {
       for (let waited = 0; waited < SESSION_WAIT_MS; waited += SESSION_WAIT_STEP_MS) {
         await monitor.poll();

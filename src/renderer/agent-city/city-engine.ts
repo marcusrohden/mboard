@@ -1,4 +1,6 @@
+import type { DockerContainer } from '../../domain';
 import type { CityTheme } from './city-theme';
+import { paintDockerPool } from './docker-pool';
 import { CityWalkers, isWalking, type CityAgent, type Walker } from './city-walkers';
 import { CONTEXT_GAUGE_HEIGHT, ContextGauges } from './context-gauge';
 import { drawText, drawableText, textWidth } from './pixel-font';
@@ -101,6 +103,8 @@ export class CityEngine {
   readonly #sprites: SpriteBook;
   readonly #gauges: ContextGauges;
   readonly #tags = new Map<string, NameTag>();
+  readonly #theme: CityTheme;
+  #containers: readonly DockerContainer[] = [];
   readonly #canvas: HTMLCanvasElement;
   #layer: HTMLCanvasElement | null = null;
   #placement: Placement;
@@ -122,6 +126,7 @@ export class CityEngine {
     this.#now = options.now ?? (() => performance.now());
     this.#isDocumentHidden = options.isDocumentHidden ?? (() => document.hidden);
     this.#onSelectedMoved = options.onSelectedMoved ?? (() => undefined);
+    this.#theme = options.theme;
     this.#scene = (options.createScene ?? createStreetScene)(options.theme);
     this.#placement = { width: this.#scene.width, height: this.#scene.height, offsetX: 0, offsetY: 0, pixelScale: 1 };
     this.#walkers = new CityWalkers(this.#scene);
@@ -182,6 +187,11 @@ export class CityEngine {
   /** Takes in the agents there are now. Cheap: call it with every snapshot. */
   setAgents(agents: readonly CityAgent[]): void {
     this.#walkers.sync(agents);
+  }
+
+  /** Takes in the Docker containers running now, which swim in the scene's pool. */
+  setContainers(containers: readonly DockerContainer[]): void {
+    this.#containers = containers;
   }
 
   /** Walks or jumps agents to their place, and sets the frame rate to match. */
@@ -264,6 +274,7 @@ export class CityEngine {
     context.drawImage(this.#layer, 0, 0);
     context.translate(this.#placement.offsetX, this.#placement.offsetY);
     this.#scene.paintBehind(context, this.#seconds, sceneryStep);
+    paintDockerPool(context, this.#scene.poolArea, this.#containers, this.#seconds, this.#theme);
     for (const walker of this.#walkers.inDrawingOrder()) this.#drawWalker(context, walker);
     this.#scene.paintInFront(context, this.#seconds, sceneryStep);
     context.setTransform(1, 0, 0, 1, 0, 0);

@@ -1,5 +1,5 @@
-import { useEffect, useId, useState } from 'react';
-import { MAX_CHAT_MESSAGE_LENGTH } from '../../domain';
+import { useEffect, useId, useRef, useState } from 'react';
+import { MAX_CHAT_MESSAGE_LENGTH, firstAgentMessage, taskAgentMessage, type Task } from '../../domain';
 import type { AgentConfigChoice, AgentStartResult } from '../../shared/contract';
 import { getMboardApi } from '../mboard-api';
 import { useToasts } from '../notices/ToastProvider';
@@ -12,24 +12,28 @@ import styles from './NewAgentDialog.module.css';
 export const NEW_AGENT_NOTICES: Readonly<Record<Exclude<AgentStartResult['kind'], 'started'>, string>> = {
   sent: 'Claude has your first message. Open its chat from the Agents view once it shows there.',
   unsent:
-    "Claude is running, but Herdr didn't take your first message. mboard brought its tab up in Herdr: type it there.",
+    "Claude is running, but Herdr didn't take your first message. mboard brought its workspace up in Herdr: type it there.",
   waiting:
     'Claude is asking something in Herdr before it starts. Answer it there, and mboard sends your first message once Claude is ready.',
 };
 
 interface NewAgentDialogProps {
+  /** The task the agent starts on, whose details fill the first message, or `null` for an agent on its own. */
+  task: Task | null;
   /** Called once the agent has its first message: with its session's key, or `null` when there's no chat to open yet. */
   onStarted: (key: string | null, notice: string | null) => void;
   onClose: () => void;
 }
 
 /**
- * Starts a new Claude Code agent in Herdr (ADR 0029): a folder chosen with the system's folder picker, one of the
- * Claude config folders mboard reads, and the first message, which Herdr needs before it knows the session. ⌘O
- * chooses the folder, ⌘↵ starts it, and Esc cancels, except while starting, which can't be undone. The dialog stays
- * open, saying why, when it can't start.
+ * Starts a new Claude Code agent in its own Herdr workspace (ADR 0029, ADR 0030): in the profile's default folder or
+ * one chosen with the system's folder picker, under one of the Claude config folders mboard reads, the last one used
+ * chosen first, with a first message, which Herdr needs before it knows the session. The message starts as the
+ * project question, with the task's details for an agent on a task, and the person can change it. ⌘O chooses the
+ * folder, ⌘↵ starts it, and Esc cancels, except while starting, which can't be undone. The dialog stays open, saying
+ * why, when it can't start.
  */
-export function NewAgentDialog({ onStarted, onClose }: NewAgentDialogProps) {
+export function NewAgentDialog({ task, onStarted, onClose }: NewAgentDialogProps) {
   const folderId = useId();
   const configId = useId();
   const messageId = useId();
@@ -41,15 +45,24 @@ export function NewAgentDialog({ onStarted, onClose }: NewAgentDialogProps) {
   const [message, setMessage] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
+  const taskWhenOpened = useRef(task);
 
   useEffect(() => {
     let isCurrent = true;
     getMboardApi()
       .getAgentStartChoices()
-      .then(({ configDirs }) => {
+      .then((loaded) => {
         if (!isCurrent) return;
-        setChoices(configDirs);
-        setConfigDir((current) => current || (configDirs[0]?.path ?? ''));
+        setChoices(loaded.configDirs);
+        setConfigDir((current) => current || (loaded.configDir ?? loaded.configDirs[0]?.path ?? ''));
+        setFolder((current) => current ?? loaded.folder);
+        setMessage(
+          (current) =>
+            current ||
+            (taskWhenOpened.current === null
+              ? firstAgentMessage(loaded.folder)
+              : taskAgentMessage(taskWhenOpened.current, loaded.folder)),
+        );
       })
       .catch((error: unknown) => {
         if (isCurrent) setProblem(error instanceof Error ? error.message : String(error));
@@ -79,7 +92,7 @@ export function NewAgentDialog({ onStarted, onClose }: NewAgentDialogProps) {
     setIsStarting(true);
     setProblem(null);
     try {
-      const result = await getMboardApi().startAgent({ folder, configDir, message });
+      const result = await getMboardApi().startAgent({ folder, configDir, message, taskTitle: task?.title ?? null });
       onStarted(
         result.kind === 'started' ? result.key : null,
         result.kind === 'started' ? null : NEW_AGENT_NOTICES[result.kind],
@@ -96,7 +109,9 @@ export function NewAgentDialog({ onStarted, onClose }: NewAgentDialogProps) {
       <div className={styles.form}>
         <h2 className={styles.heading}>New agent</h2>
         <p className={styles.description}>
-          Starts Claude Code in a new Herdr tab in the folder, and sends it your first message.
+          {task === null
+            ? 'Starts Claude Code in a new Herdr workspace in the folder, and sends it your first message.'
+            : `Starts Claude Code on “${task.title}” in a new Herdr workspace, and sends it your first message. The task moves to In progress.`}
         </p>
         <div className={fields.field} role="group" aria-labelledby={`${folderId}-label`} aria-describedby={folderId}>
           <span id={`${folderId}-label`} className={fields.label}>
@@ -104,7 +119,7 @@ export function NewAgentDialog({ onStarted, onClose }: NewAgentDialogProps) {
           </span>
           <div className={styles.folderRow}>
             <span id={folderId} className={styles.folder} title={folder ?? undefined}>
-              {folder ?? 'No folder chosen'}
+              {folder ?? 'No folder chosen. Set a default folder in Settings, under Agent.'}
             </span>
             <Button
               {...{ [AUTOFOCUS_ATTRIBUTE]: '' }}

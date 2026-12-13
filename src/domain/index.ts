@@ -30,3 +30,4 @@ export * from './staleness';
 export * from './taskFile';
 export * from './time';
 export * from './agentStart';
+export * from './dockerContainers';

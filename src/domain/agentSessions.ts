@@ -11,6 +11,7 @@ import {
   withoutTasks,
   type BackgroundTask,
 } from './agentBackground';
+import type { DockerContainer } from './dockerContainers';
 
 /** Claude's own busy/idle flag when it reports one. Only sessions whose process still runs are shown. */
 export type AgentSessionState = 'working' | 'idle';
@@ -97,6 +98,8 @@ export interface AgentSession {
 /** Every agent session to show, working first, and the main process's clock as epoch milliseconds. */
 export interface AgentSessionsSnapshot {
   sessions: AgentSession[];
+  /** The Docker containers running on this Mac, for the agents city's pool (ADR 0030). */
+  containers: DockerContainer[];
   now: number;
 }
 

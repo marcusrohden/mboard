@@ -25,6 +25,7 @@ const WORK_SETTINGS: BoardSettings = {
   boardPath: '/Users/me/Vault/Work board',
   ageThresholds: { nudgeFrom: 3, stallingFrom: 5, staleFrom: 8 },
   agent: { terminal: 'Terminal', command: 'claude-work', columns: ['In progress', 'Done'] },
+  agentStart: { folder: '/Users/me/Work', configDir: '/Users/me/.claude-work' },
 };
 
 function library(): ProfileLibrary {
@@ -81,6 +82,7 @@ describe('addProfile', () => {
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
+      agentStart: { folder: null, configDir: null },
     });
   });
 
@@ -168,11 +170,13 @@ describe('sanitiseBoardSettings', () => {
       boardPath: null,
       ageThresholds: WORK_SETTINGS.ageThresholds,
       agent: DEFAULT_AGENT_SETTINGS,
+      agentStart: { folder: null, configDir: null },
     });
     expect(sanitiseBoardSettings('nonsense')).toEqual({
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
+      agentStart: { folder: null, configDir: null },
     });
   });
 });

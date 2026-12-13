@@ -39,7 +39,7 @@ const EDITED_COMMENT: TaskComment = { ...COMMENT, edited: true };
 const DRAFT: AgentPromptDraft = { name: 'Standup', text: 'Summarise yesterday.' };
 const PROFILES: ProfileList = { profiles: [{ id: 'work', name: 'Work', boardPath: '/Vault/Work' }], activeId: 'work' };
 const SESSION_KEY = '/Users/me/.claude:11111111-2222-3333-4444-555555555555';
-const SESSIONS: AgentSessionsSnapshot = { sessions: [], now: 1_797_000_000_000 };
+const SESSIONS: AgentSessionsSnapshot = { sessions: [], containers: [], now: 1_797_000_000_000 };
 const NEW_TASK: NewTaskInput = {
   title: 'A',
   status: 'To do',
@@ -153,8 +153,10 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
       close: vi.fn(() => undefined),
     },
     agentStarter: {
-      choices: vi.fn(async () => ({ configDirs: [] })),
+      choices: vi.fn(async () => ({ configDirs: [], folder: null, configDir: null })),
       pickFolder: vi.fn(async () => '/Users/me/proj'),
+      chooseDefaultFolder: vi.fn(async () => '/Users/me/Projects'),
+      clearDefaultFolder: vi.fn(async () => undefined),
       start: vi.fn(async () => ({ kind: 'sent' as const })),
     },
     appUpdates,
@@ -359,14 +361,19 @@ describe('createInvokeHandlers', () => {
     }
   });
 
-  it('starts an agent only from a start request with exactly a folder, a config folder and a message', async () => {
+  it('starts an agent only from a start request with exactly a folder, a config folder, a message and a task title', async () => {
     const { dependencies } = fakeDependencies();
     const handlers = createInvokeHandlers(dependencies);
-    const request = { folder: '/Users/me/proj', configDir: '/Users/me/.claude', message: 'Fix it' };
+    const request = { folder: '/Users/me/proj', configDir: '/Users/me/.claude', message: 'Fix it', taskTitle: null };
     await handlers.startAgent(request);
     expect(dependencies.agentStarter.start).toHaveBeenCalledWith(request);
-    await expect(handlers.startAgent({ ...request, extra: 1 })).rejects.toThrow('exactly configDir, folder, message');
+    await expect(handlers.startAgent({ ...request, extra: 1 })).rejects.toThrow(
+      'exactly configDir, folder, message, taskTitle',
+    );
     await expect(handlers.startAgent({ ...request, message: 'hi \u0000' })).rejects.toThrow('control characters');
+    await handlers.startAgent({ ...request, taskTitle: 'Fix login' });
+    expect(dependencies.agentStarter.start).toHaveBeenLastCalledWith({ ...request, taskTitle: 'Fix login' });
+    await expect(handlers.startAgent({ ...request, taskTitle: 42 })).rejects.toThrow(/task title/);
   });
 
   it('watches, stops and opens agent sessions by key', async () => {

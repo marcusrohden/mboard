@@ -34,7 +34,10 @@ describe('ActiveProfileSettings', () => {
       windowBounds: { x: 1, y: 2, width: 3, height: 4 },
     };
     await writeFile(path.join(userData, SETTINGS_FILE_NAME), JSON.stringify(legacy));
-    expect(await createProfileSettings(userData).settings.read()).toEqual(legacy);
+    expect(await createProfileSettings(userData).settings.read()).toEqual({
+      ...legacy,
+      agentStart: { folder: null, configDir: null },
+    });
   });
 
   it('writes the board settings to the active profile, and the shared ones to settings.json', async () => {
@@ -52,6 +55,7 @@ describe('ActiveProfileSettings', () => {
       boardPath: '/Vault/Work',
       ageThresholds: THRESHOLDS,
       agent: AGENT,
+      agentStart: { folder: null, configDir: null },
       openAtLogin: false,
       windowBounds: { x: 1, y: 2, width: 3, height: 4 },
     });
@@ -76,6 +80,7 @@ describe('ActiveProfileSettings', () => {
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
+      agentStart: { folder: null, configDir: null },
       openAtLogin: false,
     });
     await settings.update({ boardPath: '/Vault/Personal' });

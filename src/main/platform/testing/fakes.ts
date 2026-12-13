@@ -1,4 +1,4 @@
-import { DEFAULT_AGE_THRESHOLDS, DEFAULT_AGENT_SETTINGS } from '../../../domain';
+import { DEFAULT_AGE_THRESHOLDS, DEFAULT_AGENT_SETTINGS, DEFAULT_AGENT_START_SETTINGS } from '../../../domain';
 import type { BoardSnapshot, Task } from '../../../shared/contract';
 import type { Clock, NotificationRequest, Notifier, PlatformDependencies, Settings } from '../../ports';
 import type {
@@ -77,6 +77,7 @@ export class FakeSettings {
       openAtLogin: true,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
+      agentStart: DEFAULT_AGENT_START_SETTINGS,
       ...initial,
     };
   }

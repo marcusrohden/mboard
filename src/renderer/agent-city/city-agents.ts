@@ -1,5 +1,4 @@
 import {
-  cityHueIndex,
   contextShare,
   isAwaitingBackground,
   sessionCityStage,
@@ -9,16 +8,22 @@ import {
 } from '../../domain';
 import { sessionName } from '../agent-sessions/agent-session-text';
 import type { CityTheme } from './city-theme';
+import { agentHue } from './colour';
 import type { CityAgent } from './city-walkers';
 import { drawableText } from './pixel-font';
 
 /**
- * The agents the city shows for a snapshot: each session, in a colour picked from its key, and each of its
- * subagents as a drone in the same colour. A name the pixel font can't draw falls back to the session id.
+ * The agents the city shows for a snapshot: each session, in the colour `colours` gave it (see `assignCityColours`),
+ * and each of its subagents as a drone in the same colour. A name the pixel font can't draw falls back to the session
+ * id.
  */
-export function cityAgentsOf(sessions: readonly AgentSession[], theme: CityTheme): CityAgent[] {
+export function cityAgentsOf(
+  sessions: readonly AgentSession[],
+  theme: CityTheme,
+  colours: ReadonlyMap<string, number>,
+): CityAgent[] {
   return sessions.flatMap((session) => {
-    const hue = theme.agent.hues[cityHueIndex(session.key, theme.agent.hues.length)] ?? theme.billboard.neon;
+    const hue = agentHue(theme.agent.hues, colours.get(session.key) ?? 0) ?? theme.billboard.neon;
     const name = sessionName(session);
     const sessionAgent: CityAgent = {
       key: session.key,

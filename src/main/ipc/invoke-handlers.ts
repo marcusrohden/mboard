@@ -230,6 +230,8 @@ function agentStartHandlers({ agentStarter }: InvokeHandlerDependencies) {
   return {
     getAgentStartChoices: withoutArguments(() => agentStarter.choices()),
     pickAgentFolder: withoutArguments(() => agentStarter.pickFolder()),
+    chooseAgentStartFolder: withoutArguments(() => agentStarter.chooseDefaultFolder()),
+    clearAgentStartFolder: withoutArguments(() => agentStarter.clearDefaultFolder()),
     startAgent: async (...args: unknown[]) => agentStarter.start(readAgentStartRequest(expectArguments(args, 1)[0])),
   };
 }

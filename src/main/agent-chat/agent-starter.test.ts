@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { AgentStartSettings } from '../../domain';
 import { HerdrCommandError } from '../agent-sessions/herdr';
 import { AgentStartMessage, AgentStarter, type AgentStarterOptions } from './agent-starter';
 
@@ -7,8 +8,9 @@ const FOLDER = '/Users/me/Projects/My App';
 const PERSONAL = '/Users/me/.claude-personal';
 const DEFAULT = '/Users/me/.claude';
 const SESSION = '11111111-2222-3333-4444-555555555555';
+const PROJECTS = '/Users/me/Projects';
 
-/** A Herdr that opens tab `w1:t9` with pane `w1:p9`, records every command, and answers as told. */
+/** A Herdr that opens workspace `w9` with tab `w9:t1` and pane `w9:p1`, records every command, and answers as told. */
 function fakeHerdr({
   startFails,
   sessionAfter = 2,
@@ -21,8 +23,14 @@ function fakeHerdr({
   const run = async (args: readonly string[]): Promise<unknown> => {
     commands.push([...args]);
     const [group, verb] = args;
-    if (group === 'tab' && verb === 'create') {
-      return { result: { root_pane: { pane_id: 'w1:p9' }, tab: { tab_id: 'w1:t9', workspace_id: 'w1' } } };
+    if (group === 'workspace' && verb === 'create') {
+      return {
+        result: {
+          workspace: { workspace_id: 'w9' },
+          tab: { tab_id: 'w9:t1', workspace_id: 'w9' },
+          root_pane: { pane_id: 'w9:p1' },
+        },
+      };
     }
     if (group === 'agent' && verb === 'start' && startFails !== undefined && startFails !== null) {
       throw new HerdrCommandError(startFails);
@@ -43,9 +51,28 @@ function fakeHerdr({
   return { run, commands, finishWaiting: () => resolveWait?.() };
 }
 
-function createStarter(herdr: ReturnType<typeof fakeHerdr>, overrides: Partial<AgentStarterOptions> = {}) {
+/** Agent start settings kept in memory, as the active profile would keep them. */
+function memorySettings(initial: Partial<AgentStartSettings> = {}) {
+  let saved: AgentStartSettings = { folder: null, configDir: null, ...initial };
+  return {
+    read: async () => saved,
+    update: async (patch: Partial<AgentStartSettings>) => {
+      saved = { ...saved, ...patch };
+    },
+    get saved() {
+      return saved;
+    },
+  };
+}
+
+function createStarter(
+  herdr: ReturnType<typeof fakeHerdr>,
+  overrides: Partial<AgentStarterOptions> = {},
+  settings = memorySettings(),
+) {
   const notices: string[] = [];
   const starter = new AgentStarter({
+    settings,
     runHerdr: herdr.run,
     configDirs: async () => [DEFAULT, PERSONAL],
     home: HOME,
@@ -57,36 +84,98 @@ function createStarter(herdr: ReturnType<typeof fakeHerdr>, overrides: Partial<A
     randomSuffix: () => 'ab12',
     ...overrides,
   });
-  return { starter, notices };
+  return { starter, notices, settings };
 }
 
-const request = (overrides: Partial<{ folder: string; configDir: string; message: string }> = {}) => ({
+const request = (
+  overrides: Partial<{ folder: string; configDir: string; message: string; taskTitle: string | null }> = {},
+) => ({
   folder: FOLDER,
   configDir: PERSONAL,
   message: '  Fix the build  ',
+  taskTitle: null,
   ...overrides,
 });
 
 describe('AgentStarter', () => {
-  it('offers the config folders mboard reads, as the person knows them', async () => {
-    const { starter } = createStarter(fakeHerdr());
+  it('offers the config folders mboard reads, as the person knows them, with the default folder and last config', async () => {
+    const { starter } = createStarter(fakeHerdr(), {}, memorySettings({ folder: PROJECTS, configDir: PERSONAL }));
     expect(await starter.choices()).toEqual({
       configDirs: [
         { path: DEFAULT, label: '~/.claude' },
         { path: PERSONAL, label: '~/.claude-personal' },
       ],
+      folder: PROJECTS,
+      configDir: PERSONAL,
     });
   });
 
-  it('opens a tab in the folder under the config folder, starts Claude, sends the message and returns the session', async () => {
+  it('forgets a last config folder mboard no longer reads', async () => {
+    const { starter } = createStarter(fakeHerdr(), {}, memorySettings({ configDir: '/Users/me/.claude-gone' }));
+    expect((await starter.choices()).configDir).toBeNull();
+  });
+
+  it('remembers the config folder an agent started under, for the next one', async () => {
+    const { starter, settings } = createStarter(fakeHerdr());
+    await starter.pickFolder();
+    await starter.start(request({ configDir: DEFAULT }));
+    expect(settings.saved.configDir).toBe(DEFAULT);
+  });
+
+  it('starts in the default folder from Settings without asking for it again', async () => {
+    const herdr = fakeHerdr();
+    const { starter } = createStarter(herdr, {}, memorySettings({ folder: PROJECTS }));
+    await starter.start(request({ folder: PROJECTS }));
+    expect(herdr.commands[0]?.slice(0, 4)).toEqual(['workspace', 'create', '--cwd', PROJECTS]);
+  });
+
+  it('sets the default folder with the folder picker, and clears it', async () => {
+    const { starter, settings } = createStarter(fakeHerdr(), {
+      pickFolder: async () => '/Users/me/Projects/../Projects',
+    });
+    expect(await starter.chooseDefaultFolder()).toBe(PROJECTS);
+    expect(settings.saved.folder).toBe(PROJECTS);
+    await starter.clearDefaultFolder();
+    expect(settings.saved.folder).toBeNull();
+  });
+
+  it('keeps the default folder when the person cancels the picker', async () => {
+    const { starter, settings } = createStarter(
+      fakeHerdr(),
+      { pickFolder: async () => null },
+      memorySettings({ folder: PROJECTS }),
+    );
+    expect(await starter.chooseDefaultFolder()).toBe(PROJECTS);
+    expect(settings.saved.folder).toBe(PROJECTS);
+  });
+
+  it('names the workspace of an agent started for a task after the task', async () => {
+    const herdr = fakeHerdr();
+    const { starter } = createStarter(herdr);
+    await starter.pickFolder();
+    await starter.start(request({ taskTitle: 'Fix login' }));
+    expect(herdr.commands[0]?.slice(4, 6)).toEqual(['--label', 'Fix login']);
+  });
+
+  it('opens a workspace in the folder under the config folder, starts Claude, sends the message and returns the session', async () => {
     const herdr = fakeHerdr();
     const { starter } = createStarter(herdr);
     await starter.pickFolder();
     expect(await starter.start(request())).toEqual({ kind: 'started', key: `${PERSONAL}:${SESSION}` });
     expect(herdr.commands.slice(0, 3)).toEqual([
-      ['tab', 'create', '--cwd', FOLDER, '--label', 'My App', '--no-focus', '--env', `CLAUDE_CONFIG_DIR=${PERSONAL}`],
-      ['agent', 'start', 'my-app-ab12', '--kind', 'claude', '--pane', 'w1:p9', '--timeout', '60000'],
-      ['agent', 'prompt', 'w1:p9', '--', 'Fix the build'],
+      [
+        'workspace',
+        'create',
+        '--cwd',
+        FOLDER,
+        '--label',
+        'My App',
+        '--no-focus',
+        '--env',
+        `CLAUDE_CONFIG_DIR=${PERSONAL}`,
+      ],
+      ['agent', 'start', 'my-app-ab12', '--kind', 'claude', '--pane', 'w9:p1', '--timeout', '60000'],
+      ['agent', 'prompt', 'w9:p1', '--', 'Fix the build'],
     ]);
   });
 
@@ -95,7 +184,7 @@ describe('AgentStarter', () => {
     const { starter } = createStarter(herdr);
     await starter.pickFolder();
     await starter.start(request({ configDir: DEFAULT }));
-    expect(herdr.commands[0]).toEqual(['tab', 'create', '--cwd', FOLDER, '--label', 'My App', '--no-focus']);
+    expect(herdr.commands[0]).toEqual(['workspace', 'create', '--cwd', FOLDER, '--label', 'My App', '--no-focus']);
   });
 
   it.each([
@@ -118,25 +207,25 @@ describe('AgentStarter', () => {
     await expect(starter.start(request())).rejects.toThrow(AgentStartMessage.notFolder);
   });
 
-  it('closes the tab it opened when Claude doesn’t start', async () => {
+  it('closes the workspace it opened when Claude doesn’t start', async () => {
     const herdr = fakeHerdr({ startFails: 'timeout' });
     const { starter } = createStarter(herdr);
     await starter.pickFolder();
     await expect(starter.start(request())).rejects.toThrow(AgentStartMessage.notStarted);
-    expect(herdr.commands.at(-1)).toEqual(['tab', 'close', 'w1:t9']);
+    expect(herdr.commands.at(-1)).toEqual(['workspace', 'close', 'w9']);
   });
 
-  it('shows the tab when Claude asks something first, and sends the message once Claude is ready', async () => {
+  it('shows the workspace when Claude asks something first, and sends the message once Claude is ready', async () => {
     const herdr = fakeHerdr({ startFails: 'agent_not_ready' });
     const { starter, notices } = createStarter(herdr);
     await starter.pickFolder();
     expect(await starter.start(request())).toEqual({ kind: 'waiting' });
-    expect(herdr.commands).toContainEqual(['tab', 'focus', 'w1:t9']);
+    expect(herdr.commands).toContainEqual(['workspace', 'focus', 'w9']);
     expect(herdr.commands.some((command) => command[1] === 'prompt')).toBe(false);
 
     herdr.finishWaiting();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(herdr.commands.at(-1)).toEqual(['agent', 'prompt', 'w1:p9', '--', 'Fix the build']);
+    expect(herdr.commands.at(-1)).toEqual(['agent', 'prompt', 'w9:p1', '--', 'Fix the build']);
     expect(notices).toEqual([AgentStartMessage.sentAfterWait('My App')]);
   });
 
@@ -173,13 +262,13 @@ describe('AgentStarter', () => {
     expect(notices).toEqual([AgentStartMessage.otherConfig('~/.claude')]);
   });
 
-  it('never asks for a second start once Claude runs: an untaken message shows the tab, a timed-out one counts as sent', async () => {
+  it('never asks for a second start once Claude runs: an untaken message shows the workspace, a timed-out one counts as sent', async () => {
     const refused = fakeHerdr({ promptFails: 'agent_blocked' });
     const first = createStarter(refused);
     await first.starter.pickFolder();
     expect(await first.starter.start(request())).toEqual({ kind: 'unsent' });
-    expect(refused.commands).toContainEqual(['tab', 'focus', 'w1:t9']);
-    expect(refused.commands).not.toContainEqual(['tab', 'close', 'w1:t9']);
+    expect(refused.commands).toContainEqual(['workspace', 'focus', 'w9']);
+    expect(refused.commands).not.toContainEqual(['workspace', 'close', 'w9']);
 
     const slow = createStarter(fakeHerdr({ promptFails: 'timed_out' }));
     await slow.starter.pickFolder();
@@ -213,7 +302,7 @@ describe('AgentStarter', () => {
     expect(herdr.commands[0]?.[3]).toBe(FOLDER);
   });
 
-  it('gives a folder that looks like an option a plain tab label', async () => {
+  it('gives a folder that looks like an option a plain workspace label', async () => {
     const herdr = fakeHerdr();
     const { starter } = createStarter(herdr, { pickFolder: async () => '/Users/me/--no-focus' });
     await starter.pickFolder();
@@ -221,14 +310,14 @@ describe('AgentStarter', () => {
     expect(herdr.commands[0]?.slice(4, 6)).toEqual(['--label', 'no-focus']);
   });
 
-  it('starts nothing when Herdr can’t open a tab', async () => {
+  it('starts nothing when Herdr can’t open a workspace', async () => {
     const herdr = fakeHerdr();
     const { starter } = createStarter({
       ...herdr,
-      run: async (args) => (args[0] === 'tab' ? Promise.reject(new HerdrCommandError(null)) : herdr.run(args)),
+      run: async (args) => (args[0] === 'workspace' ? Promise.reject(new HerdrCommandError(null)) : herdr.run(args)),
     });
     await starter.pickFolder();
-    await expect(starter.start(request())).rejects.toThrow(AgentStartMessage.noTab);
+    await expect(starter.start(request())).rejects.toThrow(AgentStartMessage.noWorkspace);
     expect(herdr.commands).toEqual([]);
   });
 });

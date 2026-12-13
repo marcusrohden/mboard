@@ -283,8 +283,15 @@ export interface MboardInvokeApi {
   /** Asks for the folder to start an agent in with the system's folder picker. Resolves `null` when cancelled. */
   pickAgentFolder(): Promise<string | null>;
   /**
-   * Starts Claude in a new Herdr tab in a folder `pickAgentFolder` returned, under one of the config folders, and
-   * sends it the first message. Rejects with what to fix when it can't.
+   * Asks for the active profile's default folder for new agents with the system's folder picker, and keeps it.
+   * Resolves with the default folder after: the new one, or the one there was when cancelled (ADR 0030).
+   */
+  chooseAgentStartFolder(): Promise<string | null>;
+  /** Forgets the active profile's default folder for new agents. */
+  clearAgentStartFolder(): Promise<void>;
+  /**
+   * Starts Claude in a new Herdr workspace in the default folder or one `pickAgentFolder` returned, under one of the
+   * config folders, and sends it the first message. Rejects with what to fix when it can't.
    */
   startAgent(request: AgentStartRequest): Promise<AgentStartResult>;
 
@@ -420,6 +427,8 @@ export const IPC = {
     commandAgentChat: 'chat:commandAgentChat',
     getAgentStartChoices: 'agents:getAgentStartChoices',
     pickAgentFolder: 'agents:pickAgentFolder',
+    chooseAgentStartFolder: 'agents:chooseAgentStartFolder',
+    clearAgentStartFolder: 'agents:clearAgentStartFolder',
     startAgent: 'agents:startAgent',
     getAppUpdateStatus: 'app:getAppUpdateStatus',
     checkForAppUpdate: 'app:checkForAppUpdate',

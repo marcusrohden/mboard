@@ -1,6 +1,7 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
   COLUMNS,
+  canStartAgentFor,
   dueChip,
   formatCompactDate,
   localDateOf,
@@ -14,6 +15,7 @@ import { shortcutAttributes } from '../shortcuts/shortcuts';
 import { useAgeThresholds } from '../state/age-thresholds';
 import { TASK_ID_ATTRIBUTE } from '../state/use-task-shortcuts';
 import { AgeChip } from '../ui/AgeChip';
+import { AgentIcon } from '../ui/AgentIcon';
 import { ArchiveIcon } from '../ui/ArchiveIcon';
 import { CheckIcon } from '../ui/CheckIcon';
 import { CommentIcon } from '../ui/CommentIcon';
@@ -32,13 +34,14 @@ interface TaskCardProps {
   onComplete: (id: Task['id']) => void;
   onComment: (id: Task['id']) => void;
   onDelete: (id: Task['id']) => void;
+  onStartAgent: (id: Task['id']) => void;
 }
 
 interface CardIconButtonProps {
   label: string;
   tooltip: string;
   shortcut: ShortcutId;
-  action: 'comment' | 'complete' | 'archive' | 'delete';
+  action: 'agent' | 'comment' | 'complete' | 'archive' | 'delete';
   onPress: () => void;
   children: ReactNode;
 }
@@ -71,7 +74,7 @@ function describeComments(count: number): string {
   return count === 1 ? '1 comment' : `${count} comments`;
 }
 
-type TaskCardActions = Pick<TaskCardProps, 'onArchive' | 'onComplete' | 'onComment' | 'onDelete'>;
+type TaskCardActions = Pick<TaskCardProps, 'onArchive' | 'onComplete' | 'onComment' | 'onDelete' | 'onStartAgent'>;
 
 interface TaskCardContentProps extends TaskCardActions {
   task: Task;
@@ -83,14 +86,16 @@ const PREVIEW_ACTIONS: TaskCardActions = {
   onComplete: () => undefined,
   onComment: () => undefined,
   onDelete: () => undefined,
+  onStartAgent: () => undefined,
 };
 
 /**
  * One task on the board: title, project in its colour, then the due, created and updated dates on lines of their
  * own. A due date that is today or overdue gets a coloured chip, and the updated date the age chip, whose
- * staleness tier also colours the left edge. The top right corner always shows two icon buttons: a speech bubble
- * with the comment count, which adds a comment, and a tick that completes the task (moving it to Done after the
- * move comment), or, in Done, an archive box. The bottom right corner, after the dates, always shows a bin that
+ * staleness tier also colours the left edge. The top right corner shows icon buttons: on a task not yet complete, a
+ * terminal prompt that starts an agent on it (ADR 0030); a speech bubble with the comment count, which adds a
+ * comment; and a tick that completes the task (moving it to Done after the move comment), or, in Done, an archive
+ * box. The bottom right corner, after the dates, always shows a bin that
  * deletes the task once confirmed. The whole card is the drag handle; while it is dragged it stays in its list as
  * an empty slot showing where it will land. Clicking it, or pressing Enter on it, opens the detail drawer, and
  * the task shortcuts act on it while it has focus.
@@ -105,6 +110,7 @@ export function TaskCard({
   onComplete,
   onComment,
   onDelete,
+  onStartAgent,
 }: TaskCardProps) {
   const { ref, isDragSource } = useSortableTask(task.id, index, status);
   const staleness = stalenessOf(task, today, useAgeThresholds());
@@ -136,6 +142,7 @@ export function TaskCard({
         onComplete={onComplete}
         onComment={onComment}
         onDelete={onDelete}
+        onStartAgent={onStartAgent}
       />
     </article>
   );
@@ -155,7 +162,15 @@ export function TaskCardPreview({ task, today }: Pick<TaskCardContentProps, 'tas
   );
 }
 
-function TaskCardContent({ task, today, onArchive, onComplete, onComment, onDelete }: TaskCardContentProps) {
+function TaskCardContent({
+  task,
+  today,
+  onArchive,
+  onComplete,
+  onComment,
+  onDelete,
+  onStartAgent,
+}: TaskCardContentProps) {
   const due = dueChip(task, today);
   const commentCount = task.comments.length;
   const comments = describeComments(commentCount);
@@ -165,6 +180,17 @@ function TaskCardContent({ task, today, onArchive, onComplete, onComment, onDele
       <div className={styles.top}>
         <p className={styles.title}>{task.title}</p>
         <div className={styles.actions}>
+          {canStartAgentFor(task) && (
+            <CardIconButton
+              label="Start agent"
+              tooltip="Start an agent on this task"
+              shortcut="startTaskAgent"
+              action="agent"
+              onPress={() => onStartAgent(task.id)}
+            >
+              <AgentIcon />
+            </CardIconButton>
+          )}
           <CardIconButton
             label={commentCount === 0 ? 'Add comment' : `Add comment, ${comments}`}
             tooltip={commentCount === 0 ? 'Add comment' : `${comments} · Add comment`}

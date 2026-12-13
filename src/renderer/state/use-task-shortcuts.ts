@@ -1,4 +1,4 @@
-import { COLUMNS, type Status, type Task, type TaskId } from '../../domain';
+import { COLUMNS, canStartAgentFor, type Status, type Task, type TaskId } from '../../domain';
 import { columnShortcut, type ShortcutId } from '../shortcuts/keymap';
 import { useShortcut, useShortcuts } from '../shortcuts/shortcuts';
 import type { TaskCommands } from './use-task-commands';
@@ -24,6 +24,7 @@ export function useTaskShortcuts(
   commands: TaskCommands,
   onComment: (id: TaskId) => void,
   onDelete: (id: TaskId) => void,
+  onStartAgent: (id: TaskId) => void,
 ): void {
   const target = (): Task | null => selectedTask ?? focusedTask(tasks);
 
@@ -46,6 +47,13 @@ export function useTaskShortcuts(
       () => {
         const task = target();
         if (task?.isArchived === true) void commands.restore(task.id);
+      },
+    ],
+    [
+      'startTaskAgent',
+      () => {
+        const task = target();
+        if (task !== null && canStartAgentFor(task)) onStartAgent(task.id);
       },
     ],
     [

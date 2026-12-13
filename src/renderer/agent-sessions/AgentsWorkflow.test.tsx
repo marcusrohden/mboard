@@ -1,0 +1,200 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { emptyAgentSessionActivity, firstAgentMessage } from '../../domain';
+import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
+import { buildTask } from '../testing/builders';
+import { useDomEnvironment } from '../testing/dom-environment';
+import { renderBoard } from '../testing/render-board';
+import { AGENTS_LAYOUT_STORAGE_KEY } from './use-agents-layout';
+
+useDomEnvironment();
+
+const NOW = Date.parse('2026-12-12T09:00:00.000Z');
+const PROJECTS = '/Users/me/Projects';
+
+function session(name: string, overrides: Partial<AgentSession> = {}): AgentSession {
+  return {
+    key: `/Users/me/.claude:${name}`,
+    label: name,
+    state: 'idle',
+    activity: { ...emptyAgentSessionActivity(), lastTool: 'Bash', lastEventAt: NOW - 1000 },
+    subagents: [],
+    record: {
+      configDir: '/Users/me/.claude',
+      pid: name.length + 1000,
+      sessionId: '11111111-2222-3333-4444-555555555555',
+      name,
+      cwd: `/Users/me/Projects/${name}`,
+      status: 'idle',
+      entrypoint: 'cli',
+      procStart: null,
+      startedAt: NOW - 60_000,
+      statusUpdatedAt: NOW,
+      hostSessionId: null,
+      spare: false,
+      alive: true,
+    },
+    ...overrides,
+  };
+}
+
+const snapshot = (...sessions: AgentSession[]): AgentSessionsSnapshot => ({ now: NOW, containers: [], sessions });
+
+const TASKS = () => [
+  buildTask({ title: 'Fix login', project: 'Acme', description: 'Users get logged out.', status: 'To do' }),
+  buildTask({ title: 'Ship the API', status: 'In progress' }),
+  buildTask({ title: 'All done', status: 'Done' }),
+];
+
+async function renderWithStartFolder(options: Parameters<typeof renderBoard>[0] = {}) {
+  const rendered = await renderBoard({ tasks: TASKS(), agentSessions: snapshot(), ...options });
+  rendered.fake.api.getAgentStartChoices.mockResolvedValue({
+    configDirs: [
+      { path: '/Users/me/.claude', label: '~/.claude' },
+      { path: '/Users/me/.claude-work', label: '~/.claude-work' },
+    ],
+    folder: PROJECTS,
+    configDir: '/Users/me/.claude-work',
+  });
+  return rendered;
+}
+
+function taskCard(title: string): HTMLElement {
+  return screen.getByRole('article', { name: title });
+}
+
+describe('starting an agent on a task', () => {
+  it('offers it on every task still being worked on, not on a complete one', async () => {
+    await renderWithStartFolder();
+    expect(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' })).toBeTruthy();
+    expect(within(taskCard('Ship the API')).getByRole('button', { name: 'Start agent' })).toBeTruthy();
+    expect(within(taskCard('All done')).queryByRole('button', { name: 'Start agent' })).toBeNull();
+  });
+
+  it('opens New agent with the default folder, the last config and the task in the first message, then moves the task to In progress', async () => {
+    const { fake, user } = await renderWithStartFolder();
+    await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
+    const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(message.value).toContain('Task: Fix login'));
+    expect(message.value.startsWith(firstAgentMessage(PROJECTS))).toBe(true);
+    expect(message.value).toContain('Users get logged out.');
+    expect(dialog.getByText(PROJECTS)).toBeTruthy();
+    expect((dialog.getByRole('combobox', { name: 'Claude config' }) as HTMLSelectElement).value).toBe(
+      '/Users/me/.claude-work',
+    );
+
+    await user.click(dialog.getByRole('button', { name: /^Start/ }));
+
+    expect(fake.api.startAgent).toHaveBeenCalledWith({
+      folder: PROJECTS,
+      configDir: '/Users/me/.claude-work',
+      message: message.value.trim(),
+      taskTitle: 'Fix login',
+    });
+    await waitFor(() =>
+      expect(fake.api.moveTask).toHaveBeenCalledWith('tasks/Fix login.md', 'In progress', expect.anything(), null),
+    );
+    expect(await screen.findByRole('complementary', { name: /^Chat with/ })).toBeTruthy();
+  });
+
+  it('leaves the task where it was when the person cancels', async () => {
+    const { fake, user } = await renderWithStartFolder();
+    await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
+    await user.click(dialog.getByRole('button', { name: /^Cancel/ }));
+    expect(fake.api.startAgent).not.toHaveBeenCalled();
+    expect(fake.api.moveTask).not.toHaveBeenCalled();
+  });
+
+  it('starts a plain new agent with the project question as its first message', async () => {
+    window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
+    const { user } = await renderWithStartFolder();
+    await user.click(screen.getByRole('button', { name: /^Agents/ }));
+    await user.click(await screen.findByRole('button', { name: 'New agent' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
+    const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(message.value).toBe(firstAgentMessage(PROJECTS)));
+  });
+});
+
+describe('the Agents view and its tasks', () => {
+  it('flags the Agents button while an agent waits on the person', async () => {
+    const asking = session('asking', {
+      activity: { ...emptyAgentSessionActivity(), lastTool: 'AskUserQuestion', openQuestionId: 'toolu_q' },
+    });
+    await renderBoard({ agentSessions: snapshot(asking, session('calm')) });
+    expect(screen.getByRole('button', { name: /^Agents, 1 waiting on you/ })).toBeTruthy();
+  });
+
+  it('leaves the Agents button plain when no agent waits', async () => {
+    await renderBoard({ agentSessions: snapshot(session('calm')) });
+    expect(screen.queryByRole('button', { name: /waiting on you/ })).toBeNull();
+  });
+
+  it('shows the In progress tasks above the agents, opens one, and starts an agent on one', async () => {
+    window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'city');
+    const { user } = await renderWithStartFolder({ agentSessions: snapshot(session('api')) });
+    await user.click(screen.getByRole('button', { name: /^Agents/ }));
+    const tasks = within(await screen.findByRole('region', { name: /^In progress/ }));
+    expect(tasks.queryByText('Fix login')).toBeNull();
+
+    await user.click(tasks.getByRole('button', { name: /^Ship the API/ }));
+    expect(await screen.findByRole('complementary', { name: 'Task details' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+
+    await user.click(tasks.getByRole('button', { name: 'Start an agent on Ship the API' }));
+    expect(await screen.findByRole('dialog', { name: 'New agent' })).toBeTruthy();
+  });
+});
+
+describe('the agents’ names above the city', () => {
+  async function openCity() {
+    window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'city');
+    const rendered = await renderBoard({ agentSessions: snapshot(session('api'), session('web')) });
+    await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
+    const names = within(await screen.findByRole('list', { name: 'Agents in the city' }));
+    return { ...rendered, names };
+  }
+
+  it('selects an agent from its name, brings its Herdr pane forward, and switches to another at one click', async () => {
+    const { fake, user, names } = await openCity();
+    await user.click(names.getByRole('button', { name: 'api, idle' }));
+    expect(await screen.findByRole('dialog', { name: 'api' })).toBeTruthy();
+    expect(fake.api.openAgentSession).toHaveBeenCalledWith('/Users/me/.claude:api');
+
+    await user.click(names.getByRole('button', { name: 'web, idle' }));
+    expect(await screen.findByRole('dialog', { name: 'web' })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'api' })).toBeNull();
+  });
+
+  it('clears an agent’s context from its card, and stops it from the bin', async () => {
+    const { fake, user, names } = await openCity();
+    await user.click(names.getByRole('button', { name: 'api, idle' }));
+    const popover = within(await screen.findByRole('dialog', { name: 'api' }));
+    await user.click(popover.getByRole('button', { name: 'Clear the context of api' }));
+    expect(fake.api.commandAgentChat).toHaveBeenCalledWith('/Users/me/.claude:api', 'clear');
+
+    await user.click(popover.getByRole('button', { name: 'Stop api' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /^Stop/ }));
+    expect(fake.api.stopAgentSession).toHaveBeenCalledWith('/Users/me/.claude:api', 1003, false);
+  });
+});
+
+describe('the default folder for new agents in Settings', () => {
+  it('is chosen with the folder picker and can be cleared', async () => {
+    const { fake, user } = await renderBoard();
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(await screen.findByRole('tab', { name: /^Agent/ }));
+    const section = within(screen.getByRole('region', { name: 'New agents' }));
+    expect(await section.findByText('None: each new agent asks for a folder')).toBeTruthy();
+
+    await user.click(section.getByRole('button', { name: /^Choose folder/ }));
+    expect(fake.api.chooseAgentStartFolder).toHaveBeenCalled();
+    expect(await section.findByText(PROJECTS)).toBeTruthy();
+
+    await user.click(section.getByRole('button', { name: /^Clear/ }));
+    expect(fake.api.clearAgentStartFolder).toHaveBeenCalled();
+    expect(await section.findByText('None: each new agent asks for a folder')).toBeTruthy();
+  });
+});

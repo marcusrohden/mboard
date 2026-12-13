@@ -55,7 +55,10 @@ function chat(overrides: Partial<AgentChatSnapshot> = {}): AgentChatSnapshot {
 
 async function openChat(snapshot: AgentChatSnapshot = chat()) {
   window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
-  const rendered = await renderBoard({ agentSessions: { now: NOW, sessions: [session] }, agentChat: snapshot });
+  const rendered = await renderBoard({
+    agentSessions: { now: NOW, containers: [], sessions: [session] },
+    agentChat: snapshot,
+  });
   await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
   await rendered.user.click(await screen.findByRole('button', { name: 'Chat with mboard' }));
   const drawer = await screen.findByRole('complementary', { name: 'Chat with mboard' });
@@ -195,7 +198,10 @@ describe('the chat drawer', () => {
 
   it('says so when the session can’t be followed', async () => {
     window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
-    const rendered = await renderBoard({ agentSessions: { now: NOW, sessions: [session] }, agentChat: chat() });
+    const rendered = await renderBoard({
+      agentSessions: { now: NOW, containers: [], sessions: [session] },
+      agentChat: chat(),
+    });
     rendered.fake.api.watchAgentChat.mockRejectedValue(new Error('That session has ended.'));
     await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
     await rendered.user.click(await screen.findByRole('button', { name: 'Chat with mboard' }));

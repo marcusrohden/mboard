@@ -78,6 +78,7 @@ const NAMED = {
   restoreTask: { chord: letter('R', { shift: true }), scopes: ['task'] },
   openInObsidian: { chord: letter('O'), scopes: ['task'] },
   commentOnTask: { chord: letter('C', { shift: true }), scopes: ['task'] },
+  startTaskAgent: { chord: letter('J', { shift: true }), scopes: ['task'] },
   deleteTask: { chord: { code: 'Backspace', shift: true }, scopes: ['task'] },
   toggleHistory: { chord: letter('H', { shift: true }), scopes: ['task'] },
   revertToHere: { chord: letter('U', { shift: true }), scopes: ['task'] },
@@ -101,6 +102,8 @@ const NAMED = {
   discardChanges: { chord: letter('D'), scopes: ['dialog'] },
   renameProfile: { chord: letter('E'), scopes: ['dialog'] },
   deleteProfile: { chord: { code: 'Backspace', shift: true, alt: true }, scopes: ['dialog'] },
+  chooseAgentFolder: { chord: letter('O', { alt: true }), scopes: ['dialog'] },
+  clearAgentFolder: { chord: { code: 'Backspace', alt: true }, scopes: ['dialog'] },
 
   tryAgain: { chord: letter('R'), scopes: ['screen'] },
 } as const satisfies Record<string, ShortcutDefinition>;

@@ -6,7 +6,9 @@
 }
 
 .view {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-width: 0;
   padding: var(--space-3) var(--space-4);
   overflow-y: auto;
@@ -310,4 +312,27 @@
 
 .subagentNow {
   grid-column: 2 / 5;
+}
+
+.cardFoot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.stopIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+}
+
+.stopIcon:hover {
+  border-color: var(--color-border);
+  background: var(--color-hover);
+  color: var(--color-danger);
 }

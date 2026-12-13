@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import type { AgentSession } from '../../domain';
+import type { AgentSession, DockerContainer } from '../../domain';
 import { cityAgentsOf } from './city-agents';
 import { CityEngine } from './city-engine';
 import type { CitySceneFactory, CitySceneKind } from './city-scene';
@@ -18,7 +18,8 @@ const SCENES: Readonly<Record<CitySceneKind, CitySceneFactory>> = {
 /**
  * Runs a `CityEngine` drawing `scene` on the canvas for as long as the component is mounted, starting afresh when the
  * scene changes: it follows the document's visibility
- * and the reduced-motion preference, takes in every snapshot's sessions, fills `size`, and outlines `selectedKey`. Returns the
+ * and the reduced-motion preference, takes in every snapshot's sessions, each in the colour `colours` gives it, and its
+ * Docker containers, fills `size`, and outlines `selectedKey`. Returns the
  * engine, for hit-testing, and where the selected agent stands, which changes as it walks.
  */
 export function useCityEngine(
@@ -26,12 +27,17 @@ export function useCityEngine(
   {
     scene,
     sessions,
+    colours,
+    containers,
     theme,
     selectedKey,
     size,
   }: {
     scene: CitySceneKind;
     sessions: readonly AgentSession[];
+    /** Each session's colour, as `assignCityColours` gave it. */
+    colours: ReadonlyMap<string, number>;
+    containers: readonly DockerContainer[];
     theme: CityTheme;
     selectedKey: string | null;
     size: { width: number; height: number; pixelScale: number };
@@ -64,8 +70,12 @@ export function useCityEngine(
   }, [canvasRef, theme, scene]);
 
   useEffect(() => {
-    engineRef.current?.setAgents(cityAgentsOf(sessions, theme));
-  }, [sessions, theme, scene]);
+    engineRef.current?.setAgents(cityAgentsOf(sessions, theme, colours));
+  }, [sessions, colours, theme, scene]);
+
+  useEffect(() => {
+    engineRef.current?.setContainers(containers);
+  }, [containers, scene]);
 
   useEffect(() => {
     engineRef.current?.select(selectedKey);

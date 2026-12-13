@@ -3,19 +3,27 @@ import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   MAX_CHAT_MESSAGE_LENGTH,
-  agentTabLabel,
+  agentWorkspaceLabel,
   configDirLabel,
   hasControlCharacters,
   herdrAgentName,
   type AgentStartChoices,
   type AgentStartRequest,
   type AgentStartResult,
+  type AgentStartSettings,
 } from '../../domain';
 import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError, type RunHerdr } from '../agent-sessions/herdr';
+
+/** The active profile's agent start settings: its default folder and the config folder its last agent used. */
+export interface AgentStartSettingsStore {
+  read(): Promise<AgentStartSettings>;
+  update(patch: Partial<AgentStartSettings>): Promise<void>;
+}
 
 /** What starting agents needs from the rest of main. Timings are in milliseconds. */
 export interface AgentStarterOptions {
   runHerdr: RunHerdr;
+  settings: AgentStartSettingsStore;
   /** The Claude config folders the Agents view reads, by their real paths. */
   configDirs(): Promise<string[]>;
   home: string;
@@ -51,8 +59,8 @@ export const AgentStartMessage = {
   empty: 'Write a first message for the agent.',
   tooLong: `The first message can be up to ${MAX_CHAT_MESSAGE_LENGTH.toLocaleString('en')} characters.`,
   controlCharacters: 'The first message can’t hold control characters.',
-  noTab: "Herdr didn't open a tab for the agent. Check that Herdr is running.",
-  notStarted: "Claude didn't start in Herdr, so mboard closed the tab it opened.",
+  noWorkspace: "Herdr didn't open a workspace for the agent. Check that Herdr is running.",
+  notStarted: "Claude didn't start in Herdr, so mboard closed the workspace it opened.",
   sentAfterWait: (label: string) => `mboard sent your first message to the new agent in ${label}.`,
   notReady: (label: string) =>
     `The new agent in ${label} wasn't ready within five minutes, so mboard didn't send your first message. Type it in Herdr.`,
@@ -88,20 +96,21 @@ function stringAt(value: unknown, ...keys: string[]): string | null {
   return typeof current === 'string' ? current : null;
 }
 
-/** The pane, tab and workspace of a tab Herdr opened. */
-interface OpenedTab {
-  paneId: string;
+/** The workspace Herdr opened for an agent, with its tab and pane. */
+interface OpenedWorkspace {
+  workspaceId: string;
   tabId: string;
-  workspaceId: string | null;
+  paneId: string;
 }
 
 /**
- * Starts new Claude Code agents in Herdr from the Agents view (ADR 0029). The person picks the folder with the
- * system's folder picker, which main remembers, so the renderer can't name a folder of its own; picks one of the
- * Claude config folders mboard reads; and writes the first message, since Herdr only knows a session once it has had
- * one. mboard opens a tab for the agent without taking focus, starts Claude in it, sends the message, and returns the
- * session's key for the chat to open on. If Claude asks something first, such as whether to trust the folder, mboard
- * shows that tab in Herdr and sends the message once Claude is ready.
+ * Starts new Claude Code agents in Herdr (ADR 0029, ADR 0030). The folder is the active profile's default folder, set
+ * in Settings, or one the person picks with the system's folder picker, which main remembers, so the renderer can't
+ * name a folder of its own. The config folder is one of those mboard reads, remembered for the next agent, and the
+ * first message is the person's, since Herdr only knows a session once it has had one. mboard opens a workspace for
+ * the agent without taking focus, starts Claude in it, sends the message, and returns the session's key for the chat
+ * to open on. If Claude asks something first, such as whether to trust the folder, mboard shows that workspace in
+ * Herdr and sends the message once Claude is ready.
  */
 export class AgentStarter {
   readonly #options: Required<AgentStarterOptions>;
@@ -118,17 +127,44 @@ export class AgentStarter {
     };
   }
 
-  /** The Claude config folders an agent can run under, shown as the person knows them. */
+  /**
+   * The Claude config folders an agent can run under, shown as the person knows them, with the active profile's
+   * default folder and the config folder its last agent started under, while mboard still reads it.
+   */
   async choices(): Promise<AgentStartChoices> {
-    const dirs = await this.#options.configDirs();
-    return { configDirs: dirs.map((dir) => ({ path: dir, label: configDirLabel(dir, this.#options.home) })) };
+    const [dirs, saved] = await Promise.all([this.#options.configDirs(), this.#options.settings.read()]);
+    return {
+      configDirs: dirs.map((dir) => ({ path: dir, label: configDirLabel(dir, this.#options.home) })),
+      folder: saved.folder,
+      configDir: saved.configDir !== null && dirs.includes(saved.configDir) ? saved.configDir : null,
+    };
   }
 
   /** Asks the person for the folder to start an agent in, and remembers it as one they chose. */
   async pickFolder(): Promise<string | null> {
     const folder = await this.#options.pickFolder();
     if (folder === null) return null;
+    return this.#remember(path.resolve(folder));
+  }
+
+  /**
+   * Asks the person for the folder new agents start in, with the system's folder picker, and keeps it in the active
+   * profile. Resolves with the default folder after: the new one, or the one there was when they cancel.
+   */
+  async chooseDefaultFolder(): Promise<string | null> {
+    const folder = await this.#options.pickFolder();
+    if (folder === null) return (await this.#options.settings.read()).folder;
     const resolved = path.resolve(folder);
+    await this.#options.settings.update({ folder: resolved });
+    return resolved;
+  }
+
+  /** Forgets the active profile's default folder, so new agents ask for one. */
+  async clearDefaultFolder(): Promise<void> {
+    await this.#options.settings.update({ folder: null });
+  }
+
+  #remember(resolved: string): string {
     const index = this.#picked.indexOf(resolved);
     if (index !== -1) this.#picked.splice(index, 1);
     this.#picked.push(resolved);
@@ -143,8 +179,11 @@ export class AgentStarter {
    */
   async start(request: AgentStartRequest): Promise<AgentStartResult> {
     const { folder, message } = await this.#validate(request);
-    const label = agentTabLabel(path.basename(folder));
-    const tab = await this.#openTab(folder, request.configDir, label);
+    const label = agentWorkspaceLabel(request.taskTitle ?? path.basename(folder));
+    const workspace = await this.#openWorkspace(folder, request.configDir, label);
+    await this.#options.settings.update({ configDir: request.configDir }).catch((error: unknown) => {
+      console.error('mboard could not remember the Claude config folder:', error);
+    });
     const name = herdrAgentName(path.basename(folder), this.#options.randomSuffix());
     try {
       await this.#options.runHerdr(
@@ -155,7 +194,7 @@ export class AgentStarter {
           '--kind',
           'claude',
           '--pane',
-          tab.paneId,
+          workspace.paneId,
           '--timeout',
           String(this.#options.startTimeoutMs),
         ],
@@ -163,21 +202,21 @@ export class AgentStarter {
       );
     } catch (error) {
       if (error instanceof HerdrCommandError && error.code === 'agent_not_ready') {
-        await this.#show(tab);
-        void this.#sendWhenReady(tab, message, label);
+        await this.#show(workspace);
+        void this.#sendWhenReady(workspace, message, label);
         return { kind: 'waiting' };
       }
-      await this.#options.runHerdr(['tab', 'close', tab.tabId]).catch(() => null);
+      await this.#options.runHerdr(['workspace', 'close', workspace.workspaceId]).catch(() => null);
       throw new Error(AgentStartMessage.notStarted);
     }
     try {
-      await this.#options.runHerdr(['agent', 'prompt', tab.paneId, '--', message]);
+      await this.#options.runHerdr(['agent', 'prompt', workspace.paneId, '--', message]);
     } catch (error) {
       if (isTimeout(error)) return { kind: 'sent' };
-      await this.#show(tab);
+      await this.#show(workspace);
       return { kind: 'unsent' };
     }
-    return this.#resultFor(tab.paneId, request.configDir);
+    return this.#resultFor(workspace.paneId, request.configDir);
   }
 
   /** Opens the chat on the new session once mboard knows it, saying so if it runs under another config folder. */
@@ -193,16 +232,17 @@ export class AgentStarter {
   }
 
   /**
-   * The folder as main stored it when the person picked it, and the first message trimmed, once the folder is still
-   * there and the config folder one mboard reads.
+   * The folder as main stored it, picked by the person or the default folder, and the first message trimmed, once
+   * the folder is still there and the config folder one mboard reads.
    */
   async #validate(request: AgentStartRequest): Promise<{ folder: string; message: string }> {
     const message = request.message.trim();
     if (message === '') throw new Error(AgentStartMessage.empty);
     if (message.length > MAX_CHAT_MESSAGE_LENGTH) throw new Error(AgentStartMessage.tooLong);
     if (hasControlCharacters(message)) throw new Error(AgentStartMessage.controlCharacters);
-    const folder = this.#picked.find((picked) => picked === request.folder);
-    if (folder === undefined) throw new Error(AgentStartMessage.notPicked);
+    const { folder: defaultFolder } = await this.#options.settings.read();
+    const folder = [...this.#picked, defaultFolder].find((known) => known === request.folder);
+    if (folder === undefined || folder === null) throw new Error(AgentStartMessage.notPicked);
     if (!(await this.#options.isDirectory(folder))) throw new Error(AgentStartMessage.notFolder);
     if (!(await this.#options.configDirs()).includes(request.configDir)) {
       throw new Error(AgentStartMessage.unknownConfig);
@@ -211,43 +251,54 @@ export class AgentStarter {
   }
 
   /**
-   * Opens a tab for the agent in the folder, without taking focus. It runs under the chosen config folder, named
-   * through `CLAUDE_CONFIG_DIR` unless it is `~/.claude` (by its real path), which Claude Code uses when none is named.
+   * Opens a Herdr workspace for the agent in the folder, without taking focus. It runs under the chosen config folder,
+   * named through `CLAUDE_CONFIG_DIR` unless it is `~/.claude` (by its real path), which Claude Code uses when none is
+   * named.
    */
-  async #openTab(folder: string, configDir: string, label: string): Promise<OpenedTab> {
+  async #openWorkspace(folder: string, configDir: string, label: string): Promise<OpenedWorkspace> {
     const defaultConfig = await realpath(path.join(this.#options.home, '.claude')).catch(() =>
       path.join(this.#options.home, '.claude'),
     );
     const env = configDir === defaultConfig ? [] : ['--env', `CLAUDE_CONFIG_DIR=${configDir}`];
     let reply: unknown;
     try {
-      reply = await this.#options.runHerdr(['tab', 'create', '--cwd', folder, '--label', label, '--no-focus', ...env]);
+      reply = await this.#options.runHerdr([
+        'workspace',
+        'create',
+        '--cwd',
+        folder,
+        '--label',
+        label,
+        '--no-focus',
+        ...env,
+      ]);
     } catch (error) {
       if (error instanceof HerdrNotFoundError) throw error;
-      throw new Error(AgentStartMessage.noTab);
+      throw new Error(AgentStartMessage.noWorkspace);
     }
-    const paneId = stringAt(reply, 'result', 'root_pane', 'pane_id');
+    const workspaceId = stringAt(reply, 'result', 'workspace', 'workspace_id');
     const tabId = stringAt(reply, 'result', 'tab', 'tab_id');
-    if (paneId === null || tabId === null) throw new Error(AgentStartMessage.noTab);
-    return { paneId, tabId, workspaceId: stringAt(reply, 'result', 'tab', 'workspace_id') };
+    const paneId = stringAt(reply, 'result', 'root_pane', 'pane_id');
+    if (workspaceId === null || tabId === null || paneId === null) throw new Error(AgentStartMessage.noWorkspace);
+    return { workspaceId, tabId, paneId };
   }
 
-  /** Brings the agent's tab to the front in Herdr, so the person can answer what Claude asks there. */
-  async #show(tab: OpenedTab): Promise<void> {
+  /** Brings the agent's workspace to the front in Herdr, so the person can answer what Claude asks there. */
+  async #show(workspace: OpenedWorkspace): Promise<void> {
     const { runHerdr } = this.#options;
-    if (tab.workspaceId !== null) await runHerdr(['workspace', 'focus', tab.workspaceId]).catch(() => null);
-    await runHerdr(['tab', 'focus', tab.tabId]).catch(() => null);
+    await runHerdr(['workspace', 'focus', workspace.workspaceId]).catch(() => null);
+    await runHerdr(['tab', 'focus', workspace.tabId]).catch(() => null);
   }
 
   /**
    * Waits for Claude to be ready after the person answered it, then sends the first message, and says how it went:
    * sent, not ready in time, or lost track of. A wait mboard quits during ends unsaid.
    */
-  async #sendWhenReady(tab: OpenedTab, message: string, label: string): Promise<void> {
+  async #sendWhenReady(workspace: OpenedWorkspace, message: string, label: string): Promise<void> {
     const { runHerdr, readyTimeoutMs, onNotice } = this.#options;
     try {
       await runHerdr(
-        ['agent', 'wait', tab.paneId, '--until', 'idle', '--until', 'done', '--timeout', String(readyTimeoutMs)],
+        ['agent', 'wait', workspace.paneId, '--until', 'idle', '--until', 'done', '--timeout', String(readyTimeoutMs)],
         { timeoutMs: readyTimeoutMs + HERDR_SLACK_MS },
       );
     } catch (error) {
@@ -255,7 +306,7 @@ export class AgentStarter {
       return;
     }
     try {
-      await runHerdr(['agent', 'prompt', tab.paneId, '--', message]);
+      await runHerdr(['agent', 'prompt', workspace.paneId, '--', message]);
       onNotice(AgentStartMessage.sentAfterWait(label));
     } catch (error) {
       onNotice(isTimeout(error) ? AgentStartMessage.sentAfterWait(label) : AgentStartMessage.lostTrack(label));

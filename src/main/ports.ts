@@ -375,10 +375,13 @@ export interface AgentSessions {
   close(): void;
 }
 
-/** Starts new agents in Herdr from the Agents view (ADR 0029). */
+/** Starts new agents in Herdr from the Agents view and from tasks (ADR 0029, ADR 0030). */
 export interface AgentStarting {
   choices(): Promise<AgentStartChoices>;
   pickFolder(): Promise<string | null>;
+  /** Asks for the active profile's default folder for new agents, and resolves with the default folder after. */
+  chooseDefaultFolder(): Promise<string | null>;
+  clearDefaultFolder(): Promise<void>;
   /** @throws Error with a user-presentable message when the agent can't be started. */
   start(request: AgentStartRequest): Promise<AgentStartResult>;
 }

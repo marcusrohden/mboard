@@ -13,6 +13,7 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { AgeColoursSection } from './AgeColoursSection';
 import { AgentSection } from './AgentSection';
+import { NewAgentsSection } from './NewAgentsSection';
 import { ProfilesSection } from './ProfilesSection';
 import styles from './SettingsDialog.module.css';
 import { SettingsRow, SettingsSection } from './SettingsSection';
@@ -229,6 +230,7 @@ export function SettingsDialog({ appState, onAppState, onClose }: SettingsDialog
         <TabPanel tab="agent" selected={selected} idFor={idFor}>
           <ProfileNote />
           <AgentSection key={activeProfileId ?? 'loading'} />
+          <NewAgentsSection key={`new-agents-${activeProfileId ?? 'loading'}`} />
         </TabPanel>
         <TabPanel tab="updates" selected={selected} idFor={idFor}>
           <AppUpdatesSection />

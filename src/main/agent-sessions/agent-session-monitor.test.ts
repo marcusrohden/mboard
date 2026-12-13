@@ -57,6 +57,29 @@ async function seedBusySession(): Promise<string> {
 }
 
 describe('AgentSessionMonitor', () => {
+  it('carries the running Docker containers, and none when reading them fails', async () => {
+    const container = { id: 'abc123', name: 'postgres', image: 'postgres:16' };
+    const withDocker = new AgentSessionMonitor({
+      configDirs: async () => [config.root],
+      inspector: fakeProcesses({}),
+      containers: async () => [container],
+      now: () => clock.now,
+      elapsed: () => clock.elapsed,
+    });
+    expect((await withDocker.watch()).containers).toEqual([container]);
+    withDocker.unwatch();
+
+    const failing = new AgentSessionMonitor({
+      configDirs: async () => [config.root],
+      inspector: fakeProcesses({}),
+      containers: async () => Promise.reject(new Error('daemon down')),
+      now: () => clock.now,
+      elapsed: () => clock.elapsed,
+    });
+    expect((await failing.watch()).containers).toEqual([]);
+    failing.unwatch();
+  });
+
   it('builds a session with its activity and running subagent', async () => {
     await seedBusySession();
     const monitor = createMonitor();
