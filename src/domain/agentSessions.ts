@@ -28,6 +28,10 @@ export interface AgentSessionActivity {
   turnEnded: boolean;
   /** Tool calls seen since mboard started reading the transcript. */
   toolCalls: number;
+  /** Tokens in the context window at the latest reply: its input, cache writes and cache reads together. */
+  contextTokens: number | null;
+  /** Tool calls started in the background whose completion notice hasn't arrived, oldest first. */
+  backgroundTasks: string[];
 }
 
 /** One `sessions/<pid>.json` record, as Claude Code wrote it, and whether its process still runs. */
@@ -71,6 +75,8 @@ export interface Subagent {
 /** One agent session as the Agents view shows it. `key` is `<configDir>:<sessionId>`. */
 export interface AgentSession {
   key: string;
+  /** What the views call it: its project folder's name, or the Claude app's chat title (`labelAgentSessions`). */
+  label: string;
   record: AgentSessionRecord;
   state: AgentSessionState;
   activity: AgentSessionActivity;
@@ -87,6 +93,8 @@ export interface AgentSessionsSnapshot {
 export type AgentSessionOpened = 'openedInClaude' | 'focusedInHerdr';
 
 const SUMMARY_MAX_LENGTH = 140;
+const MAX_BACKGROUND_TASKS = 32;
+const TASK_NOTIFICATION_TOOL_USE = /<tool-use-id>([^<\s]+)<\/tool-use-id>/g;
 const UNKNOWN_STATUS_ACTIVE_WINDOW_MS = 30_000;
 const START_TIME_TOLERANCE_MS = 1000;
 const STATE_ORDER: Readonly<Record<AgentSessionState, number>> = { working: 0, idle: 1 };
@@ -125,6 +133,8 @@ export function emptyAgentSessionActivity(): AgentSessionActivity {
     lastEventAt: null,
     turnEnded: false,
     toolCalls: 0,
+    contextTokens: null,
+    backgroundTasks: [],
   };
 }
 
@@ -144,7 +154,11 @@ export function foldAgentSessionActivity(
 
 function applyEntry(activity: AgentSessionActivity, entry: TranscriptEntry): AgentSessionActivity {
   if (entry['type'] === 'assistant') return applyAssistant(activity, entry);
-  if (entry['type'] === 'user') return applyUser(activity, entry);
+  if (entry['type'] === 'user')
+    return finishBackgroundTasks(applyUser(activity, entry), JSON.stringify(entry['message'] ?? ''));
+  if (entry['type'] === 'queue-operation' && typeof entry['content'] === 'string') {
+    return finishBackgroundTasks(activity, entry['content']);
+  }
   if (entry['type'] === 'last-prompt' && typeof entry['lastPrompt'] === 'string') {
     return { ...activity, lastPrompt: cleanPrompt(entry['lastPrompt']) ?? activity.lastPrompt };
   }
@@ -155,8 +169,17 @@ function applyAssistant(activity: AgentSessionActivity, entry: TranscriptEntry):
   const message = recordAt(entry, 'message');
   const toolUses = contentBlocks(message).filter((block) => block['type'] === 'tool_use');
   const lastToolUse = toolUses.at(-1);
+  const started = toolUses
+    .filter((block) => recordAt(block, 'input')?.['run_in_background'] === true)
+    .map((block) => stringAt(block, 'id'))
+    .filter((id): id is string => id !== null);
   return {
     ...activity,
+    contextTokens: contextTokensOf(recordAt(message ?? {}, 'usage')) ?? activity.contextTokens,
+    backgroundTasks:
+      started.length === 0
+        ? activity.backgroundTasks
+        : [...activity.backgroundTasks, ...started].slice(-MAX_BACKGROUND_TASKS),
     model: stringAt(message, 'model') ?? activity.model,
     lastEventAt: timestampOf(entry) ?? activity.lastEventAt,
     lastTool: (lastToolUse && stringAt(lastToolUse, 'name')) ?? activity.lastTool,
@@ -174,6 +197,24 @@ function applyUser(activity: AgentSessionActivity, entry: TranscriptEntry): Agen
     lastPrompt: prompt ?? activity.lastPrompt,
     turnEnded: prompt === null ? entry['toolEndsTurn'] === true || activity.turnEnded : false,
   };
+}
+
+function contextTokensOf(usage: TranscriptEntry | null): number | null {
+  if (usage === null) return null;
+  const counts = ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].map((key) => usage[key]);
+  if (!counts.some((count) => typeof count === 'number')) return null;
+  return counts.reduce<number>((sum, count) => sum + (typeof count === 'number' ? count : 0), 0);
+}
+
+/**
+ * Drops the background tasks a completion notice in `text` names: Claude Code reports each finished one as a
+ * `<task-notification>` carrying its tool call's id and a status.
+ */
+function finishBackgroundTasks(activity: AgentSessionActivity, text: string): AgentSessionActivity {
+  if (activity.backgroundTasks.length === 0 || !text.includes('task-notification')) return activity;
+  const finished = new Set([...text.matchAll(TASK_NOTIFICATION_TOOL_USE)].map((match) => match[1]));
+  if (finished.size === 0) return activity;
+  return { ...activity, backgroundTasks: activity.backgroundTasks.filter((id) => !finished.has(id)) };
 }
 
 /** The most telling field of a tool call's input, on one line, or `null` when it has none. */
@@ -263,6 +304,31 @@ export function isUnusedSpare({ record, activity }: Pick<AgentSession, 'record' 
   const usedSinceStart =
     activity.lastEventAt !== null && record.startedAt !== null && activity.lastEventAt >= record.startedAt;
   return !usedSinceStart;
+}
+
+/**
+ * Names sessions by their project folder, such as `mboard`, so the person can tell which agent is which. A Claude
+ * app session runs in a scratch folder, so it keeps its chat title. Sessions that would share a name get the start
+ * of their session id after it, such as `mboard #3172`.
+ */
+export function labelAgentSessions<Session extends Pick<AgentSession, 'record'>>(
+  sessions: readonly Session[],
+): (Session & { label: string })[] {
+  const bases = sessions.map(({ record }) => baseLabel(record));
+  const counts = new Map<string, number>();
+  for (const base of bases) counts.set(base, (counts.get(base) ?? 0) + 1);
+  return sessions.map((session, index) => {
+    const base = bases[index] ?? session.record.sessionId.slice(0, 8);
+    const label = (counts.get(base) ?? 0) > 1 ? `${base} #${session.record.sessionId.slice(0, 4)}` : base;
+    return { ...session, label };
+  });
+}
+
+function baseLabel(record: Pick<AgentSessionRecord, 'cwd' | 'name' | 'sessionId' | 'entrypoint'>): string {
+  const fallback = record.name ?? record.sessionId.slice(0, 8);
+  if (record.entrypoint === 'claude-desktop' || record.cwd === null) return fallback;
+  const folder = record.cwd.replace(/\/+$/, '').split('/').at(-1);
+  return folder === undefined || folder === '' ? fallback : folder;
 }
 
 /**

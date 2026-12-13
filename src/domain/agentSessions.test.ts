@@ -8,6 +8,7 @@ import {
   emptyAgentSessionActivity,
   foldAgentSessionActivity,
   isUnusedSpare,
+  labelAgentSessions,
   oneRecordPerSession,
   subagentState,
   summariseToolInput,
@@ -177,6 +178,7 @@ describe('oneRecordPerSession', () => {
 describe('compareAgentSessions', () => {
   const session = (state: AgentSession['state'], startedAt: number, lastEventAt = 0): AgentSession => ({
     key: `${state}${startedAt}`,
+    label: `${state}${startedAt}`,
     record: record({ startedAt, statusUpdatedAt: 0 }),
     state,
     activity: { ...emptyAgentSessionActivity(), lastEventAt },
@@ -223,5 +225,91 @@ describe('names and links', () => {
     );
     expect(claudeAppSessionLink('local_../../evil')).toBeNull();
     expect(claudeAppSessionLink(null)).toBeNull();
+  });
+});
+
+describe('foldAgentSessionActivity: context and background work', () => {
+  const reply = (usage: unknown, content: unknown[] = []) => ({
+    type: 'assistant',
+    timestamp: at(0),
+    message: { model: 'claude-opus-5-5', content, usage },
+  });
+  const backgroundBash = (id: string) => ({
+    type: 'tool_use',
+    id,
+    name: 'Bash',
+    input: { command: 'pnpm build', run_in_background: true },
+  });
+  const notice = (id: string, status = 'completed') =>
+    `<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>${status}</status>\n</task-notification>`;
+
+  it('keeps the tokens in context at the latest reply', () => {
+    const activity = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      reply({
+        input_tokens: 2,
+        cache_creation_input_tokens: 1000,
+        cache_read_input_tokens: 50_000,
+        output_tokens: 300,
+      }),
+      reply({ input_tokens: 1, cache_creation_input_tokens: 500, cache_read_input_tokens: 51_000, output_tokens: 10 }),
+    ]);
+    expect(activity.contextTokens).toBe(51_501);
+  });
+
+  it('keeps the last count when a reply records no usage', () => {
+    const first = foldAgentSessionActivity(emptyAgentSessionActivity(), [reply({ input_tokens: 10 })]);
+    expect(foldAgentSessionActivity(first, [reply(undefined)]).contextTokens).toBe(10);
+  });
+
+  it('tracks background tasks until their completion notice, queued or delivered', () => {
+    const started = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      reply({ input_tokens: 1 }, [backgroundBash('toolu_a'), backgroundBash('toolu_b')]),
+      reply({ input_tokens: 1 }, [{ type: 'tool_use', id: 'toolu_c', name: 'Bash', input: { command: 'ls' } }]),
+    ]);
+    expect(started.backgroundTasks).toEqual(['toolu_a', 'toolu_b']);
+
+    const one = foldAgentSessionActivity(started, [
+      { type: 'queue-operation', operation: 'enqueue', content: notice('toolu_a') },
+    ]);
+    expect(one.backgroundTasks).toEqual(['toolu_b']);
+    const none = foldAgentSessionActivity(one, [
+      { type: 'user', timestamp: at(1000), message: { role: 'user', content: notice('toolu_b', 'killed') } },
+    ]);
+    expect(none.backgroundTasks).toEqual([]);
+  });
+});
+
+describe('labelAgentSessions', () => {
+  const labelled = (...overrides: Partial<AgentSessionRecord>[]) =>
+    labelAgentSessions(overrides.map((override) => ({ record: record(override) }))).map((session) => session.label);
+
+  it('names a session by its project folder', () => {
+    expect(labelled({ cwd: '/Users/me/Projects/mboard', name: 'Fix build' })).toEqual(['mboard']);
+    expect(labelled({ cwd: '/Users/me/Projects/3D_Models/' })).toEqual(['3D_Models']);
+  });
+
+  it("keeps a Claude app session's chat title, since it runs in a scratch folder", () => {
+    expect(labelled({ entrypoint: 'claude-desktop', cwd: '/tmp/scratch/abc', name: 'Plan the release' })).toEqual([
+      'Plan the release',
+    ]);
+  });
+
+  it('tells sessions in the same folder apart by the start of their id', () => {
+    expect(
+      labelled(
+        { cwd: '/p/mboard', sessionId: '31721893-0000-0000-0000-000000000000' },
+        { cwd: '/p/mboard', sessionId: 'cb20df96-0000-0000-0000-000000000000' },
+        { cwd: '/p/rag' },
+      ),
+    ).toEqual(['mboard #3172', 'mboard #cb20', 'rag']);
+  });
+
+  it('falls back to the name, then the id, without a folder', () => {
+    expect(
+      labelled(
+        { cwd: null, name: 'Fix build' },
+        { cwd: null, name: null, sessionId: 'abcdef12-0000-0000-0000-000000000000' },
+      ),
+    ).toEqual(['Fix build', 'abcdef12']);
   });
 });

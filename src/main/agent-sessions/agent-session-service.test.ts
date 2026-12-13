@@ -10,6 +10,7 @@ const KEY = '/Users/me/.claude:11111111-2222-3333-4444-555555555555';
 function sessionWith(overrides: Partial<AgentSession> = {}): AgentSession {
   return {
     key: KEY,
+    label: 'proj',
     state: 'working',
     activity: emptyAgentSessionActivity(),
     subagents: [],

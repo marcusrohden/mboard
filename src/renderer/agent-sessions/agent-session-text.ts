@@ -61,9 +61,9 @@ export function shortModel(model: string | null): string | null {
   return model === null ? null : model.replace(/^claude-/, '');
 }
 
-/** A session's name, or the start of its id when it has none. */
-export function sessionName(session: Pick<AgentSession, 'record'>): string {
-  return session.record.name ?? session.record.sessionId.slice(0, 8);
+/** What a session is called: its label, its project folder's name or the Claude app's chat title. */
+export function sessionName(session: Pick<AgentSession, 'label'>): string {
+  return session.label;
 }
 
 /** What opening a session does, as a button's title, or `null` when it can't be opened from the Agents view. */

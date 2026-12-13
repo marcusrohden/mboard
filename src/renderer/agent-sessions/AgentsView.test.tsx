@@ -15,6 +15,7 @@ function session(overrides: Partial<AgentSession> & { name: string; pid: number;
   const { name, pid, entrypoint = 'cli', ...rest } = overrides;
   return {
     key: `/Users/me/.claude:${name}`,
+    label: name,
     state: 'working',
     activity: {
       ...emptyAgentSessionActivity(),

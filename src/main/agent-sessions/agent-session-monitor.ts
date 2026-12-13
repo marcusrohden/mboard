@@ -5,6 +5,7 @@ import {
   emptyAgentSessionActivity,
   foldAgentSessionActivity,
   isUnusedSpare,
+  labelAgentSessions,
   oneRecordPerSession,
   type AgentSession,
   type AgentSessionActivity,
@@ -16,6 +17,9 @@ import { readSessionRecords } from './session-records';
 import { SubagentScanner } from './subagent-scanner';
 import { TranscriptLocator, type TranscriptLocation } from './transcript-locator';
 import { TranscriptTail } from './transcript-tail';
+
+/** A session as the monitor keeps it, before it is named among the others. */
+type UnlabelledSession = Omit<AgentSession, 'label'>;
 
 /** How the monitor reads time, finds config folders and polls. Timings are in milliseconds. */
 export interface AgentSessionMonitorOptions {
@@ -60,7 +64,7 @@ export class AgentSessionMonitor {
   readonly #tail = new TranscriptTail();
   readonly #scanner = new SubagentScanner(this.#tail);
   readonly #locator: TranscriptLocator;
-  readonly #sessions = new Map<string, AgentSession>();
+  readonly #sessions = new Map<string, UnlabelledSession>();
   readonly #activities = new Map<string, AgentSessionActivity>();
   readonly #locations = new Map<string, TranscriptLocation>();
   readonly #listeners = new Set<(snapshot: AgentSessionsSnapshot) => void>();
@@ -84,7 +88,7 @@ export class AgentSessionMonitor {
 
   /** The session with this key as last seen. */
   session(key: string): AgentSession | undefined {
-    return this.#sessions.get(key);
+    return this.#snapshot.sessions.find((session) => session.key === key);
   }
 
   onChange(listener: (snapshot: AgentSessionsSnapshot) => void): () => void {
@@ -159,7 +163,7 @@ export class AgentSessionMonitor {
     this.#publish(now, this.#options.elapsed());
   }
 
-  async #build(key: string, record: AgentSessionRecord, now: number): Promise<AgentSession> {
+  async #build(key: string, record: AgentSessionRecord, now: number): Promise<UnlabelledSession> {
     const previous = this.#sessions.get(key);
     const location = await this.#locator.locate(record.configDir, record.sessionId, record.cwd);
     if (location !== null) this.#locations.set(key, location);
@@ -193,7 +197,7 @@ export class AgentSessionMonitor {
     for (const [key, session] of this.#sessions) if (!running.has(key)) this.#release(key, session);
   }
 
-  #release(key: string, session: AgentSession): void {
+  #release(key: string, session: UnlabelledSession): void {
     this.#sessions.delete(key);
     this.#locator.forget(session.record.configDir, session.record.sessionId);
     const location = this.#locations.get(key);
@@ -205,9 +209,9 @@ export class AgentSessionMonitor {
   }
 
   #publish(now: number, elapsed: number): void {
-    const sessions = [...this.#sessions.values()]
-      .filter((session) => !isUnusedSpare(session))
-      .sort(compareAgentSessions);
+    const sessions = labelAgentSessions([...this.#sessions.values()].filter((session) => !isUnusedSpare(session))).sort(
+      compareAgentSessions,
+    );
     const fingerprint = JSON.stringify(sessions);
     const changed = fingerprint !== this.#fingerprint;
     if (!changed && elapsed - this.#lastPublishedAt < this.#options.heartbeatMs) return;
