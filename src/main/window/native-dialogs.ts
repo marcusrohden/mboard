@@ -30,7 +30,8 @@ export function createNativeDialogs(
 
   const pickFolder = async (options: OpenDialogOptions): Promise<string | null> => {
     const window = currentWindow();
-    const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options);
+    const result =
+      window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options);
     return result.canceled ? null : (result.filePaths[0] ?? null);
   };
 

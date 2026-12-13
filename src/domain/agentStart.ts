@@ -23,7 +23,10 @@ export function herdrAgentName(folderName: string, suffix: string): string {
     .replace(/^[^a-z]+/, '')
     .replace(/-+$/, '');
   const base = slug === '' ? 'agent' : slug;
-  const tail = `-${suffix.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, SUFFIX_LENGTH)}`;
+  const tail = `-${suffix
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .slice(0, SUFFIX_LENGTH)}`;
   const name = `${base.slice(0, HERDR_NAME_MAX_LENGTH - tail.length).replace(/-+$/, '')}${tail}`;
   return HERDR_NAME.test(name) ? name : `agent${tail}`;
 }
