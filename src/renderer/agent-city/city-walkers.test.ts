@@ -91,6 +91,20 @@ describe('CityWalkers', () => {
     expect({ x: walkers.get('a')?.x, y: walkers.get('a')?.y }).toEqual(scene.slot('idle', 0, 'session'));
   });
 
+  it('sends walkers on their way out to the new edge when the city grows', () => {
+    const growing = new StreetScene(CYBERPUNK_THEME);
+    const walkers = new CityWalkers(growing);
+    walkers.sync([agent('a', 'plan'), agent('s/1', 'research', 'subagent')]);
+    walkers.advance(0, 0.1);
+    walkers.sync([]);
+    walkers.advance(100, 0.1);
+
+    growing.resize({ left: -500, right: 980, top: -300 });
+    walkers.rerouteLeavers();
+    expect(walkers.get('a')?.path.at(-1)).toEqual({ x: 994, y: 234 });
+    expect(walkers.get('s/1')?.path.at(-1)?.y).toBe(-312);
+  });
+
   it('walks a session that is gone off to the right, then forgets it', () => {
     const walkers = new CityWalkers(scene);
     walkers.sync([agent('a', 'plan')]);

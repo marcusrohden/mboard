@@ -4,7 +4,10 @@ import { CITY_STAGE_WORDS } from './city-text';
 import { mix, seededRandom, toRgb } from './colour';
 import { drawNeonText, drawText, textWidth } from './pixel-font';
 
-/** The city's size in its own pixels. The canvas is scaled up from this by CSS. */
+/**
+ * The street's own size in pixels: the six shops, the pavement and the road. The city is at least this big, and
+ * grows to fill the view, the street kept centred and on the ground (ADR 0025).
+ */
 export const CITY_WIDTH = 480;
 export const CITY_HEIGHT = 270;
 
@@ -33,6 +36,9 @@ const SHOP_HEIGHT = 38;
 const SIGN_TOP = 167;
 const STREET_TOP = 224;
 const ROAD_TOP = 240;
+const SKY_BOTTOM = 230;
+const RAIN_DRIFT = 0.15;
+const PUDDLES_PER_STREET = 9;
 const BUILDING_HEIGHTS = [150, 172, 138, 184, 128, 160] as const;
 
 interface Car {
@@ -50,14 +56,22 @@ interface RainDrop {
   speed: number;
 }
 
+/** How far the canvas reaches around the street, in the street's own pixels: left of 0, right of it, above 0. */
+export interface SceneBounds {
+  left: number;
+  right: number;
+  top: number;
+}
+
 function districtLeft(stage: CityStage): number {
   return CITY_STAGES.indexOf(stage) * DISTRICT_WIDTH;
 }
 
 /**
- * The neon street: six shops side by side, one per stage, each with its name and status on a sign. Everything
- * that never moves is painted once by `paintStatic`; `paintBehind` and `paintInFront` add the few moving pixels
- * each frame, around the agents.
+ * The neon street: six shops side by side, one per stage, each with its name and status on a sign. It works in
+ * the street's own pixels, 480×270; on a bigger canvas the sky, skyline, road, traffic and rain reach out to
+ * `bounds` around it. Everything that never moves is painted once by `paintStatic`; `paintBehind` and
+ * `paintInFront` add the few moving pixels each frame, around the agents.
  */
 export class StreetScene {
   readonly #theme: CityTheme;
@@ -70,10 +84,18 @@ export class StreetScene {
     { x: 471, y: 261, speed: -48, width: 16, height: 5, trail: false },
   ];
   #rain: RainDrop[] = [];
+  #isRaining = true;
+  #bounds: SceneBounds = { left: 0, right: CITY_WIDTH, top: 0 };
   readonly #towerSigns: { x: number; y: number; width: number; height: number }[] = [];
 
   constructor(theme: CityTheme) {
     this.#theme = theme;
+  }
+
+  /** Reaches out to `bounds` for the next paint. */
+  resize(bounds: SceneBounds): void {
+    this.#bounds = bounds;
+    this.#matchRainToArea();
   }
 
   /** Where an agent of `kind` stands, or hovers, as the `index`th in `stage`'s district. */
@@ -87,7 +109,8 @@ export class StreetScene {
 
   /** Where a new agent comes into view: walking in from the left, or flying in high. */
   entry(kind: WalkerKind): Point {
-    return kind === 'subagent' ? { x: -10, y: 150 } : { x: -12, y: PAVEMENT_Y };
+    const left = this.#bounds.left;
+    return kind === 'subagent' ? { x: left - 10, y: 150 } : { x: left - 12, y: PAVEMENT_Y };
   }
 
   /** The way from `from` to `to`: along the pavement for a session, straight for a drone. */
@@ -98,27 +121,37 @@ export class StreetScene {
 
   /** The way out of view: off to the right for a session, up and away for a drone. */
   exit(from: Point, kind: WalkerKind): Waypoint[] {
-    if (kind === 'subagent') return [{ x: from.x, y: -12 }];
+    if (kind === 'subagent') return [{ x: from.x, y: this.#bounds.top - 12 }];
     return [
       { x: from.x, y: PAVEMENT_Y },
-      { x: CITY_WIDTH + 14, y: PAVEMENT_Y },
+      { x: this.#bounds.right + 14, y: PAVEMENT_Y },
     ];
   }
 
   /** Sets how many raindrops fall: none when motion is reduced. */
   setRain(isFalling: boolean): void {
-    const random = seededRandom(3);
-    const drops = isFalling ? this.#theme.rain.drops : 0;
-    this.#rain = Array.from({ length: drops }, () => ({
-      x: random() * CITY_WIDTH,
-      y: random() * CITY_HEIGHT,
-      speed: 160 + random() * 80,
-    }));
+    this.#isRaining = isFalling;
+    this.#matchRainToArea();
+  }
+
+  /** Keeps as many drops as the sky's area calls for: those already falling stay, new ones are added at random. */
+  #matchRainToArea(): void {
+    const { left, right, top } = this.#bounds;
+    const share = ((right - left) * (ROAD_TOP - top)) / (CITY_WIDTH * ROAD_TOP);
+    const wanted = this.#isRaining ? Math.round(this.#theme.rain.drops * share) : 0;
+    if (this.#rain.length > wanted) this.#rain.length = wanted;
+    while (this.#rain.length < wanted) {
+      this.#rain.push({
+        x: left + Math.random() * (right - left),
+        y: top + Math.random() * (ROAD_TOP - top),
+        speed: 160 + Math.random() * 80,
+      });
+    }
   }
 
   /** Paints everything that never moves. */
   paintStatic(context: CanvasRenderingContext2D): void {
-    this.#paintSky(context, 230);
+    this.#paintSky(context);
     this.#paintSkyline(context, 11, this.#theme.skyline.far, 60, 150, this.#theme.building.litShare * 0.5);
     this.#paintBillboard(context, 300, 70);
     this.#paintSkyline(context, 29, this.#theme.skyline.mid, 40, 110, this.#theme.building.litShare);
@@ -147,40 +180,46 @@ export class StreetScene {
     context.globalAlpha = 0.45;
     for (const drop of this.#rain) {
       drop.y += drop.speed * step;
-      drop.x -= drop.speed * step * 0.15;
+      drop.x -= drop.speed * step * RAIN_DRIFT;
       if (drop.y > ROAD_TOP) {
-        drop.y = -4;
-        drop.x = Math.random() * (CITY_WIDTH + 40);
+        const { left, right, top } = this.#bounds;
+        drop.y = top - 4;
+        drop.x = left + Math.random() * (right - left + RAIN_DRIFT * (ROAD_TOP - top) + 4);
       }
       context.fillRect(Math.round(drop.x), Math.round(drop.y), 1, 3);
     }
     context.globalAlpha = 1;
   }
 
-  #paintSky(context: CanvasRenderingContext2D, height: number): void {
-    const image = context.createImageData(CITY_WIDTH, height);
+  #paintSky(context: CanvasRenderingContext2D): void {
+    const { left, right, top } = this.#bounds;
+    const width = right - left;
+    const height = SKY_BOTTOM - top;
+    const image = context.createImageData(width, height);
     const bands = this.#theme.sky.map(toRgb);
     const bayer = [0, 2, 3, 1];
     for (let y = 0; y < height; y++) {
       const position = (y / height) * (bands.length - 1);
       const band = Math.min(bands.length - 2, Math.floor(position));
       const blend = position - band;
-      for (let x = 0; x < CITY_WIDTH; x++) {
+      for (let x = 0; x < width; x++) {
         const threshold = (bayer[(x & 1) + (y & 1) * 2] ?? 0) + 0.5;
         const colour = (blend * 4 > threshold ? bands[band + 1] : bands[band]) ?? [0, 0, 0];
-        const offset = (y * CITY_WIDTH + x) * 4;
+        const offset = (y * width + x) * 4;
         image.data[offset] = colour[0];
         image.data[offset + 1] = colour[1];
         image.data[offset + 2] = colour[2];
         image.data[offset + 3] = 255;
       }
     }
-    context.putImageData(image, 0, 0);
+    const transform = context.getTransform();
+    context.putImageData(image, left + transform.e, top + transform.f);
     if (this.#theme.stars) {
       const random = seededRandom(7);
-      for (let star = 0; star < 60; star++) {
+      const stars = Math.round((60 * width * height) / (CITY_WIDTH * SKY_BOTTOM));
+      for (let star = 0; star < stars; star++) {
         context.fillStyle = random() > 0.8 ? '#ffffff' : '#8a7ab8';
-        context.fillRect(Math.floor(random() * CITY_WIDTH), Math.floor(random() * height * 0.6), 1, 1);
+        context.fillRect(left + Math.floor(random() * width), top + Math.floor(random() * height * 0.6), 1, 1);
       }
     }
     this.#paintDisc(context, 410, 38, 18, this.#theme.moon.halo);
@@ -210,25 +249,49 @@ export class StreetScene {
     maxHeight: number,
     litShare: number,
   ): void {
-    const random = seededRandom(seed);
-    const { windowsLit } = this.#theme.building;
-    for (let x = -5; x < CITY_WIDTH; ) {
-      const width = 10 + Math.floor(random() * 24);
-      const height = minHeight + Math.floor(random() * (maxHeight - minHeight));
-      context.fillStyle = colour;
-      context.fillRect(x, STREET_TOP + 1 - height, width, height);
-      if (random() > 0.6) context.fillRect(x + (width >> 1), STREET_TOP + 1 - height - 6, 1, 6);
-      context.globalAlpha = 0.55;
-      for (let windowY = STREET_TOP + 4 - height; windowY < STREET_TOP - 1; windowY += 4) {
-        for (let windowX = x + 2; windowX < x + width - 2; windowX += 3) {
-          if (random() >= litShare) continue;
-          context.fillStyle = windowsLit[Math.floor(random() * windowsLit.length)] ?? colour;
-          context.fillRect(windowX, windowY, 1, 1);
-        }
-      }
-      context.globalAlpha = 1;
-      x += width + Math.floor(random() * 3);
+    const towers = { colour, minHeight, maxHeight, litShare };
+    const rightward = seededRandom(seed);
+    for (let x = -5; x < this.#bounds.right; ) x += this.#paintSkylineTower(context, x, rightward, towers);
+    const leftward = seededRandom(seed + 1000);
+    for (let x = -5; x > this.#bounds.left; ) {
+      const width = 10 + Math.floor(leftward() * 24);
+      x -= width + Math.floor(leftward() * 3);
+      this.#paintSkylineTower(context, x, seededRandom(seed * 31 + x), towers, width);
     }
+  }
+
+  /**
+   * Paints one background tower whose left edge is at `x`, and returns how far the next one starts. Towers grow
+   * outward from the street's left edge in a fixed order, so resizing the city never reshuffles the skyline.
+   */
+  #paintSkylineTower(
+    context: CanvasRenderingContext2D,
+    x: number,
+    random: () => number,
+    {
+      colour,
+      minHeight,
+      maxHeight,
+      litShare,
+    }: { colour: string; minHeight: number; maxHeight: number; litShare: number },
+    fixedWidth?: number,
+  ): number {
+    const { windowsLit } = this.#theme.building;
+    const width = fixedWidth ?? 10 + Math.floor(random() * 24);
+    const height = minHeight + Math.floor(random() * (maxHeight - minHeight));
+    context.fillStyle = colour;
+    context.fillRect(x, STREET_TOP + 1 - height, width, height);
+    if (random() > 0.6) context.fillRect(x + (width >> 1), STREET_TOP + 1 - height - 6, 1, 6);
+    context.globalAlpha = 0.55;
+    for (let windowY = STREET_TOP + 4 - height; windowY < STREET_TOP - 1; windowY += 4) {
+      for (let windowX = x + 2; windowX < x + width - 2; windowX += 3) {
+        if (random() >= litShare) continue;
+        context.fillStyle = windowsLit[Math.floor(random() * windowsLit.length)] ?? colour;
+        context.fillRect(windowX, windowY, 1, 1);
+      }
+    }
+    context.globalAlpha = 1;
+    return width + Math.floor(random() * 3);
   }
 
   #paintBillboard(context: CanvasRenderingContext2D, x: number, y: number): void {
@@ -376,24 +439,30 @@ export class StreetScene {
 
   #paintStreet(context: CanvasRenderingContext2D): void {
     const { street } = this.#theme;
+    const { left, right } = this.#bounds;
+    const width = right - left;
+    const firstTile = left - (((left % 12) + 12) % 12);
+    const firstDash = left - (((left % 16) + 16) % 16);
     context.fillStyle = street.sidewalk;
-    context.fillRect(0, STREET_TOP, CITY_WIDTH, ROAD_TOP - STREET_TOP);
+    context.fillRect(left, STREET_TOP, width, ROAD_TOP - STREET_TOP);
     context.fillStyle = mix(street.sidewalk, '#000000', 0.3);
-    for (let x = 0; x < CITY_WIDTH; x += 12) context.fillRect(x, STREET_TOP, 1, ROAD_TOP - STREET_TOP);
+    for (let x = firstTile; x < right; x += 12) context.fillRect(x, STREET_TOP, 1, ROAD_TOP - STREET_TOP);
     context.fillStyle = street.road;
-    context.fillRect(0, ROAD_TOP, CITY_WIDTH, CITY_HEIGHT - ROAD_TOP);
+    context.fillRect(left, ROAD_TOP, width, CITY_HEIGHT - ROAD_TOP);
     context.fillStyle = street.roadLine;
-    for (let x = 0; x < CITY_WIDTH; x += 16) context.fillRect(x, 255, 8, 1);
-    const random = seededRandom(5);
+    for (let x = firstDash; x < right; x += 16) context.fillRect(x, 255, 8, 1);
     context.globalAlpha = 0.25;
-    for (let puddle = 0; puddle < 9; puddle++) {
-      context.fillStyle = random() > 0.5 ? street.puddle : street.roadLine;
-      context.fillRect(
-        Math.floor(random() * CITY_WIDTH),
-        244 + Math.floor(random() * 22),
-        10 + Math.floor(random() * 14),
-        1,
-      );
+    for (let tile = Math.floor(left / CITY_WIDTH); tile * CITY_WIDTH < right; tile++) {
+      const random = seededRandom(5 + tile * 31);
+      for (let puddle = 0; puddle < PUDDLES_PER_STREET; puddle++) {
+        context.fillStyle = random() > 0.5 ? street.puddle : street.roadLine;
+        context.fillRect(
+          tile * CITY_WIDTH + Math.floor(random() * CITY_WIDTH),
+          244 + Math.floor(random() * 22),
+          10 + Math.floor(random() * 14),
+          1,
+        );
+      }
     }
     context.globalAlpha = 1;
   }
@@ -402,8 +471,8 @@ export class StreetScene {
     const { traffic } = this.#theme;
     for (const car of cars) {
       car.x += car.speed * step;
-      if (car.speed > 0 && car.x > CITY_WIDTH + 20) car.x = -20;
-      if (car.speed < 0 && car.x < -20) car.x = CITY_WIDTH + 20;
+      if (car.speed > 0 && car.x > this.#bounds.right + 20) car.x = this.#bounds.left - 20;
+      if (car.speed < 0 && car.x < this.#bounds.left - 20) car.x = this.#bounds.right + 20;
       const x = Math.round(car.x);
       const isGoingRight = car.speed > 0;
       context.fillStyle = traffic.body;
