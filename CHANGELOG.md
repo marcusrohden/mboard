@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.24.0](https://github.com/marcusrohden/mboard/compare/v0.23.0...v0.24.0) (2026-12-13)
+
+### Features
+
+* chat with agents in Herdr from the Agents view ([#57](https://github.com/marcusrohden/mboard/pull/57)) ([5672d68](https://github.com/marcusrohden/mboard/commit/5672d6807aa1f2628e4214bb28f3dc93900a6c31))
+
 ## [0.23.0](https://github.com/marcusrohden/mboard/compare/v0.22.0...v0.23.0) (2026-12-13)
 
 ### Features
