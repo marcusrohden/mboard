@@ -1,4 +1,4 @@
-import { settleCityStage, type CityStage, type SettledStage } from '../../domain';
+import { cityHueIndex, settleCityStage, type CityStage, type SettledStage } from '../../domain';
 import type { Point, Waypoint, WalkerKind } from './street-scene';
 
 /** One agent as the city is told about it: who it is, and the stage it is in now, or `null` once it should go. */
@@ -29,6 +29,8 @@ export interface Walker {
   settled: SettledStage;
   observed: CityStage | null;
   isLeaving: boolean;
+  /** Whether it appears in its place rather than walking there: true for agents already running when the city opens. */
+  arrivesInPlace: boolean;
   /** Offsets its animation from the others', so a crowd doesn't move in step. */
   phase: number;
 }
@@ -43,30 +45,49 @@ export interface StreetLayout {
 
 const SPEED = { session: 30, subagent: 46 } as const;
 const EXPRESS = 2.2;
+const PHASES = 10;
+
+/** How far from its feet an agent can be clicked: half its width, its height above, a little below. */
+const HIT_BOX = {
+  session: { halfWidth: 7, above: 18, below: 3 },
+  subagent: { halfWidth: 7, above: 9, below: 3 },
+} as const;
 
 /**
- * Every agent on the street: where it is, where it's going, and which place it holds in its district. A new agent
- * walks in, one that changes stage walks over once the new stage has held (`settleCityStage`), and one that's gone
- * walks out and is then forgotten, places and all. With `isInstant`, agents appear where they belong at once.
+ * Every agent on the street: where it is, where it's going, and which place it holds in its district. Agents
+ * already running when the city opens appear in their place; one that starts later walks in. One that changes
+ * stage walks over once `settleCityStage` says so, and one that's gone walks out and is then forgotten, places
+ * and all. With `isInstant`, agents always appear where they belong.
  */
 export class CityWalkers {
   readonly #layout: StreetLayout;
   readonly #walkers = new Map<string, Walker>();
   readonly #taken = new Map<string, Set<number>>();
   #isInstant: boolean;
+  #hasSynced = false;
 
   constructor(layout: StreetLayout, { isInstant = false }: { isInstant?: boolean } = {}) {
     this.#layout = layout;
     this.#isInstant = isInstant;
   }
 
+  /** Makes agents jump rather than walk; any on their way arrive at once. */
   setInstant(isInstant: boolean): void {
     this.#isInstant = isInstant;
+    if (!isInstant) return;
+    for (const walker of this.#walkers.values()) {
+      const end = walker.path.at(-1);
+      if (end === undefined) continue;
+      walker.x = end.x;
+      walker.y = end.y;
+      walker.path = [];
+    }
   }
 
   /**
-   * Takes in the agents there are now. One not seen before joins, unless it is already done; one no longer listed,
-   * or whose stage is `null`, leaves.
+   * Takes in the agents there are now. One not seen before joins, unless it is already done: in its place on the
+   * first call, walking in after. One no longer listed, or whose stage is `null`, leaves; one on its way out that is
+   * listed again turns back.
    */
   sync(agents: readonly CityAgent[]): void {
     const listed = new Set<string>();
@@ -74,14 +95,19 @@ export class CityWalkers {
       listed.add(agent.key);
       const walker = this.#walkers.get(agent.key);
       if (walker === undefined) {
-        if (agent.observed !== null) this.#join(agent);
+        if (agent.observed !== null) this.#join(agent, !this.#hasSynced);
         continue;
       }
       walker.name = agent.name;
       walker.hue = agent.hue;
       walker.observed = agent.observed;
+      if (walker.isLeaving && agent.observed !== null) {
+        walker.isLeaving = false;
+        walker.path = [];
+      }
     }
     for (const walker of this.#walkers.values()) if (!listed.has(walker.key)) walker.observed = null;
+    this.#hasSynced = true;
   }
 
   /**
@@ -126,12 +152,16 @@ export class CityWalkers {
       .reverse()
       .find((walker) => {
         if (walker.isLeaving) return false;
-        const height = walker.kind === 'subagent' ? 9 : 18;
-        return Math.abs(point.x - walker.x) <= 7 && point.y >= walker.y - height && point.y <= walker.y + 3;
+        const box = HIT_BOX[walker.kind];
+        return (
+          Math.abs(point.x - walker.x) <= box.halfWidth &&
+          point.y >= walker.y - box.above &&
+          point.y <= walker.y + box.below
+        );
       });
   }
 
-  #join(agent: CityAgent): void {
+  #join(agent: CityAgent, arrivesInPlace: boolean): void {
     const entry = this.#layout.entry(agent.kind);
     const stage = agent.observed ?? 'idle';
     this.#walkers.set(agent.key, {
@@ -149,7 +179,8 @@ export class CityWalkers {
       settled: { stage, pending: null, pendingSince: null },
       observed: agent.observed,
       isLeaving: false,
-      phase: (this.#walkers.size * 7) % 10,
+      arrivesInPlace,
+      phase: cityHueIndex(agent.key, PHASES),
     });
   }
 
@@ -169,7 +200,8 @@ export class CityWalkers {
     const target = this.#layout.slot(stage, slot, walker.kind);
     walker.district = stage;
     walker.slot = slot;
-    if (this.#isInstant) {
+    if (this.#isInstant || walker.arrivesInPlace) {
+      walker.arrivesInPlace = false;
       walker.x = target.x;
       walker.y = target.y;
       walker.path = [];

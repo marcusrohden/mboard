@@ -1,5 +1,5 @@
 import { cleanup } from '@testing-library/react';
-import { afterEach, beforeEach } from 'vitest';
+import { afterEach, beforeEach, vi } from 'vitest';
 
 class ResizeObserverStub {
   observe(): void {}
@@ -17,7 +17,7 @@ export function useDomEnvironment(): void {
   beforeEach(() => {
     globalThis.ResizeObserver ??= ResizeObserverStub;
     Element.prototype.scrollIntoView ??= () => undefined;
-    HTMLCanvasElement.prototype.getContext = () => null;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
       value: (query: string) => ({
@@ -30,6 +30,7 @@ export function useDomEnvironment(): void {
   });
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
     window.localStorage.clear();
     delete (window as { mboard?: unknown }).mboard;
   });

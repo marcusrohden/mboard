@@ -61,9 +61,11 @@ function districtLeft(stage: CityStage): number {
  */
 export class StreetScene {
   readonly #theme: CityTheme;
-  readonly #cars: Car[] = [
+  readonly #flyingCars: Car[] = [
     { x: 0, y: 58, speed: 46, width: 10, height: 3, trail: true },
     { x: 157, y: 92, speed: -30, width: 8, height: 3, trail: true },
+  ];
+  readonly #roadCars: Car[] = [
     { x: 314, y: 248, speed: 60, width: 16, height: 5, trail: false },
     { x: 471, y: 261, speed: -48, width: 16, height: 5, trail: false },
   ];
@@ -127,7 +129,7 @@ export class StreetScene {
 
   /** Paints the moving pixels that agents walk in front of: flying traffic, shop effects, flickering signs. */
   paintBehind(context: CanvasRenderingContext2D, seconds: number, step: number): void {
-    this.#paintCars(context, this.#cars.slice(0, 2), step);
+    this.#paintCars(context, this.#flyingCars, step);
     CITY_STAGES.forEach((stage) => this.#paintShopEffect(context, stage, districtLeft(stage) + 20, 194, seconds));
     const frame = Math.floor(seconds * 12);
     this.#towerSigns.forEach((sign, index) => {
@@ -140,7 +142,7 @@ export class StreetScene {
 
   /** Paints what passes in front of agents: road traffic and rain. */
   paintInFront(context: CanvasRenderingContext2D, step: number): void {
-    this.#paintCars(context, this.#cars.slice(2), step);
+    this.#paintCars(context, this.#roadCars, step);
     context.fillStyle = this.#theme.rain.colour;
     context.globalAlpha = 0.45;
     for (const drop of this.#rain) {

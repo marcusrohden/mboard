@@ -29,7 +29,7 @@ export function AgentsView() {
   }
 
   return (
-    <div className={styles.view}>
+    <div className={styles.view} data-scroll-container>
       <div className={styles.toolbar}>
         <div className={styles.layouts} role="group" aria-label="Show agents as">
           {LAYOUTS.map((option) => (

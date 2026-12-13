@@ -10,7 +10,7 @@ export type CityStage = 'research' | 'execute' | 'delegate' | 'plan' | 'waiting'
 /** The districts along the street, left to right. */
 export const CITY_STAGES: readonly CityStage[] = ['research', 'execute', 'delegate', 'plan', 'waiting', 'idle'];
 
-/** How long a new stage must hold before an agent walks to it, so a burst of tool calls doesn't send it to and fro. */
+/** How long an agent must be doing something else before it walks away, so a burst of tool calls doesn't send it to and fro. */
 export const CITY_STAGE_DWELL_MS = 4000;
 
 const TOOL_STAGES: Readonly<Record<string, CityStage>> = {
@@ -64,7 +64,7 @@ export function subagentCityStage({ state, activity }: Pick<Subagent, 'state' | 
   return toolStage(activity.lastTool) ?? 'research';
 }
 
-/** Where an agent is headed, and since when the stage it would go to next has held. */
+/** Where an agent is headed, the stage it would go to next, and since when it has been doing something else. */
 export interface SettledStage {
   stage: CityStage;
   pending: CityStage | null;
@@ -72,18 +72,19 @@ export interface SettledStage {
 }
 
 /**
- * Moves an agent to a new stage only once it has held for `CITY_STAGE_DWELL_MS`, or at once for waiting and idle.
- * A stage that changes again before then starts the wait over; one that returns to the current stage cancels it.
+ * Moves an agent once it has been doing something other than its current stage for `CITY_STAGE_DWELL_MS`, to the
+ * stage it is in by then, however often that changed meanwhile. Going to or leaving waiting or idle is at once:
+ * those are the changes the person most needs to see. Coming back to the current stage cancels the move.
  */
 export function settleCityStage(current: SettledStage, observed: CityStage, now: number): SettledStage {
   if (observed === current.stage) return { stage: current.stage, pending: null, pendingSince: null };
-  if (URGENT_STAGES.has(observed)) return { stage: observed, pending: null, pendingSince: null };
-  if (observed !== current.pending || current.pendingSince === null) {
-    return { stage: current.stage, pending: observed, pendingSince: now };
+  if (URGENT_STAGES.has(observed) || URGENT_STAGES.has(current.stage)) {
+    return { stage: observed, pending: null, pendingSince: null };
   }
-  return now - current.pendingSince >= CITY_STAGE_DWELL_MS
+  const awaySince = current.pendingSince ?? now;
+  return now - awaySince >= CITY_STAGE_DWELL_MS
     ? { stage: observed, pending: null, pendingSince: null }
-    : current;
+    : { stage: current.stage, pending: observed, pendingSince: awaySince };
 }
 
 /** The key that names a subagent in the city: its session's key and its own id. */

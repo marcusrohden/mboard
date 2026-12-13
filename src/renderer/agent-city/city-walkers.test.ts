@@ -21,8 +21,16 @@ function walkUntilStill(walkers: CityWalkers, now = 0): number {
 }
 
 describe('CityWalkers', () => {
+  it('shows the agents already running when the city opens in their place', () => {
+    const walkers = new CityWalkers(scene);
+    walkers.sync([agent('a', 'waiting')]);
+    walkers.advance(0, 0.1);
+    expect({ x: walkers.get('a')?.x, y: walkers.get('a')?.y }).toEqual(scene.slot('waiting', 0, 'session'));
+  });
+
   it('walks a new agent in from the left along the pavement to its place', () => {
     const walkers = new CityWalkers(scene);
+    walkers.sync([]);
     walkers.sync([agent('a', 'execute')]);
     walkers.advance(0, 0.1);
     const walker = walkers.get('a');
@@ -61,6 +69,26 @@ describe('CityWalkers', () => {
     walkers.sync([agent('a', 'waiting')]);
     walkers.advance(1000 + CITY_STAGE_DWELL_MS + 100, 0.1);
     expect(walkers.get('a')?.district).toBe('waiting');
+  });
+
+  it('turns back a session that is listed again on its way out', () => {
+    const walkers = new CityWalkers(scene);
+    walkers.sync([agent('a', 'plan')]);
+    walkers.advance(0, 0.1);
+    walkers.sync([]);
+    walkers.advance(100, 0.1);
+    walkers.sync([agent('a', 'plan')]);
+    walkUntilStill(walkers, 200);
+    expect(walkers.get('a')).toMatchObject({ isLeaving: false, district: 'plan' });
+  });
+
+  it('brings walkers on their way straight to their place when motion is reduced', () => {
+    const walkers = new CityWalkers(scene);
+    walkers.sync([]);
+    walkers.sync([agent('a', 'idle')]);
+    walkers.advance(0, 0.1);
+    walkers.setInstant(true);
+    expect({ x: walkers.get('a')?.x, y: walkers.get('a')?.y }).toEqual(scene.slot('idle', 0, 'session'));
   });
 
   it('walks a session that is gone off to the right, then forgets it', () => {

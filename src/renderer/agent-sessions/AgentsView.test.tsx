@@ -249,6 +249,33 @@ describe('the agents city', () => {
     expect(screen.queryByRole('dialog', { name: 'Explore of Deploy the API' })).toBeNull();
   });
 
+  it('moves focus into the card, and back to its entry when it closes', async () => {
+    const { user } = await openAgentsView(SESSIONS, 'city');
+    const entry = cityEntry(/^Deploy the API,/);
+    await user.click(entry);
+    expect(entry.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Deploy the API' }));
+
+    await user.keyboard('{Escape}');
+    expect(document.activeElement).toBe(entry);
+    expect(entry.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('closes the card of a subagent once it is done', async () => {
+    const { fake, user } = await openAgentsView(SESSIONS, 'city');
+    await user.click(cityEntry(/^Explore of Deploy the API,/));
+    const [deploy, plan] = SESSIONS.sessions;
+    const subagent = deploy?.subagents[0];
+    if (deploy === undefined || plan === undefined || subagent === undefined) throw new Error('fixture changed');
+    act(() =>
+      fake.pushAgentSessions({
+        now: NOW,
+        sessions: [{ ...deploy, subagents: [{ ...subagent, state: 'done' }] }, plan],
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Explore of Deploy the API' })).toBeNull());
+  });
+
   it('closes the card of a session that leaves', async () => {
     const { fake, user } = await openAgentsView(SESSIONS, 'city');
     await user.click(cityEntry(/^Deploy the API,/));

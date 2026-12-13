@@ -4,8 +4,9 @@ import { drawText, drawableText, textWidth } from './pixel-font';
 import { SpriteBook, type CanvasFactory, type Pose } from './pixel-sprites';
 import { CITY_HEIGHT, CITY_WIDTH, StreetScene, type Point } from './street-scene';
 
-/** Frames a second while agents move, and while motion is reduced. Pixel art reads well at a low rate. */
+/** Frames a second while the city shows. Pixel art reads well at a low rate. */
 export const CITY_FPS = 12;
+/** Frames a second with reduced motion, when nothing moves but agents changing place. */
 export const CITY_REDUCED_FPS = 2;
 
 /** What the engine needs from the page, so tests can drive it without a real clock or document. */
@@ -14,6 +15,13 @@ export interface CityEngineOptions {
   createCanvas?: CanvasFactory;
   now?: () => number;
   isDocumentHidden?: () => boolean;
+  /** Told where the selected agent stands whenever that changes, in the city's own pixels. */
+  onSelectedMoved?: (point: Point | undefined) => void;
+}
+
+interface NameTag {
+  canvas: HTMLCanvasElement;
+  signature: string;
 }
 
 const defaultCanvasFactory: CanvasFactory = (width, height) => {
@@ -27,30 +35,34 @@ const defaultCanvasFactory: CanvasFactory = (width, height) => {
  * Draws the agents city on one canvas of 480×270 pixels (ADR 0024). The street that never moves is painted once
  * into a layer of its own; each frame copies it and draws the few moving things on top. Frames come from a
  * `setTimeout` at 12 a second, 2 with reduced motion, never from every display refresh. Nothing runs until
- * `start`, and it stops on `stop`, while the document is hidden, and on `dispose`. Where the canvas can't be drawn
- * on, as in tests, it keeps track of agents and draws nothing.
+ * `start`, and it stops on `stop`, while the document is hidden, on `dispose`, and for good if a frame throws.
+ * With reduced motion the scenery holds still and agents jump to their place. Where the canvas can't be drawn on,
+ * as in tests, it keeps track of agents and draws nothing.
  */
 export class CityEngine {
   readonly #context: CanvasRenderingContext2D | null;
   readonly #scene: StreetScene;
   readonly #walkers: CityWalkers;
   readonly #sprites: SpriteBook;
-  readonly #tags = new Map<string, HTMLCanvasElement>();
+  readonly #tags = new Map<string, NameTag>();
   readonly #layer: HTMLCanvasElement | null;
   readonly #now: () => number;
   readonly #isDocumentHidden: () => boolean;
   readonly #factory: CanvasFactory;
+  readonly #onSelectedMoved: (point: Point | undefined) => void;
   #isReducedMotion = false;
   #isWanted = false;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #lastFrameAt = 0;
   #seconds = 0;
   #selectedKey: string | null = null;
+  #selectedAnchor: Point | undefined;
 
   constructor(canvas: HTMLCanvasElement, options: CityEngineOptions) {
     this.#factory = options.createCanvas ?? defaultCanvasFactory;
     this.#now = options.now ?? (() => performance.now());
     this.#isDocumentHidden = options.isDocumentHidden ?? (() => document.hidden);
+    this.#onSelectedMoved = options.onSelectedMoved ?? (() => undefined);
     this.#scene = new StreetScene(options.theme);
     this.#walkers = new CityWalkers(this.#scene);
     this.#sprites = new SpriteBook(this.#factory, options.theme);
@@ -74,9 +86,12 @@ export class CityEngine {
     this.#scene.setRain(!isReduced);
   }
 
-  /** Outlines the agent with this key, or none. */
+  /** Outlines the agent with this key, or none, at once, and reports where it stands. */
   select(key: string | null): void {
     this.#selectedKey = key;
+    this.#selectedAnchor = undefined;
+    this.#reportSelectedAnchor();
+    if (this.#timer !== null) this.frame(0);
   }
 
   /** Runs frames until `stop`, pausing while the document is hidden. */
@@ -123,14 +138,27 @@ export class CityEngine {
 
   /** Moves time on by `step` seconds and draws one frame. `start` calls it on a timer; tests call it directly. */
   frame(step: number): void {
-    this.#seconds += step;
+    const sceneryStep = this.#isReducedMotion ? 0 : step;
+    this.#seconds += sceneryStep;
     for (const key of this.#walkers.advance(this.#now(), step)) this.#tags.delete(key);
+    this.#reportSelectedAnchor();
     const context = this.#context;
     if (context === null || this.#layer === null) return;
     context.drawImage(this.#layer, 0, 0);
-    this.#scene.paintBehind(context, this.#seconds, step);
+    this.#scene.paintBehind(context, this.#seconds, sceneryStep);
     for (const walker of this.#walkers.inDrawingOrder()) this.#drawWalker(context, walker);
-    this.#scene.paintInFront(context, step);
+    this.#scene.paintInFront(context, sceneryStep);
+  }
+
+  #reportSelectedAnchor(): void {
+    const anchor = this.#selectedKey === null ? undefined : this.#walkers.anchorOf(this.#selectedKey);
+    const previous = this.#selectedAnchor;
+    const isUnchanged =
+      anchor === previous ||
+      (anchor !== undefined && previous !== undefined && anchor.x === previous.x && anchor.y === previous.y);
+    if (isUnchanged) return;
+    this.#selectedAnchor = anchor;
+    this.#onSelectedMoved(anchor);
   }
 
   #resume(): void {
@@ -150,8 +178,14 @@ export class CityEngine {
       const now = this.#now();
       const step = Math.min(0.5, (now - this.#lastFrameAt) / 1000);
       this.#lastFrameAt = now;
+      try {
+        this.frame(step);
+      } catch (error) {
+        console.error('mboard stopped drawing the agents city after an error:', error);
+        this.stop();
+        return;
+      }
       this.#schedule();
-      this.frame(step);
     }, interval);
   }
 
@@ -204,7 +238,7 @@ export class CityEngine {
   }
 
   #drawLabel(context: CanvasRenderingContext2D, walker: Walker, spriteTop: number): void {
-    const tag = this.#tagOf(walker);
+    const tag = this.#tagOf(walker)?.canvas;
     const icon = walker.district === null ? undefined : this.#sprites.icon(walker.district);
     if (tag === undefined || icon === undefined) return;
     const left = Math.round(walker.x - (tag.width + icon.width + 1) / 2);
@@ -214,9 +248,9 @@ export class CityEngine {
     if (!isBlinkedOff) context.drawImage(icon, left + tag.width + 1, top);
   }
 
-  #tagOf(walker: Walker): HTMLCanvasElement | undefined {
+  #tagOf(walker: Walker): NameTag | undefined {
     const cached = this.#tags.get(walker.key);
-    if (cached !== undefined && cached.dataset['label'] === walker.name + walker.hue) return cached;
+    if (cached !== undefined && cached.signature === walker.name + walker.hue) return cached;
     const label = drawableText(walker.name).slice(0, 12);
     const canvas = this.#factory(Math.max(textWidth(label), 1) + 4, 9);
     const context = canvas?.getContext('2d');
@@ -224,8 +258,8 @@ export class CityEngine {
     context.fillStyle = 'rgba(5, 2, 10, 0.75)';
     context.fillRect(0, 0, canvas.width, canvas.height);
     drawText(context, label, 2, 2, walker.hue);
-    canvas.dataset['label'] = walker.name + walker.hue;
-    this.#tags.set(walker.key, canvas);
-    return canvas;
+    const tag = { canvas, signature: walker.name + walker.hue };
+    this.#tags.set(walker.key, tag);
+    return tag;
   }
 }

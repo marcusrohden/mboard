@@ -68,16 +68,24 @@ describe('settleCityStage', () => {
     expect(settleCityStage(first, 'execute', T0 + CITY_STAGE_DWELL_MS)).toEqual(settled('execute'));
   });
 
-  it('starts the wait over when the stage changes again, and cancels it when the old one returns', () => {
-    const first = settleCityStage(settled('research'), 'execute', T0);
-    const second = settleCityStage(first, 'plan', T0 + 3000);
-    expect(second).toEqual({ stage: 'research', pending: 'plan', pendingSince: T0 + 3000 });
-    expect(settleCityStage(second, 'research', T0 + 3500)).toEqual(settled('research'));
+  it('keeps counting while the agent flits between other stages, then goes to the latest', () => {
+    const first = settleCityStage(settled('plan'), 'research', T0);
+    const second = settleCityStage(first, 'execute', T0 + 1500);
+    expect(second).toEqual({ stage: 'plan', pending: 'execute', pendingSince: T0 });
+    const third = settleCityStage(second, 'research', T0 + 3000);
+    expect(settleCityStage(third, 'execute', T0 + CITY_STAGE_DWELL_MS)).toEqual(settled('execute'));
   });
 
-  it('goes to waiting and idle at once', () => {
+  it('cancels the move when the agent comes back to its stage', () => {
+    const first = settleCityStage(settled('research'), 'execute', T0);
+    expect(settleCityStage(first, 'research', T0 + 3500)).toEqual(settled('research'));
+  });
+
+  it('goes to and leaves waiting and idle at once', () => {
     expect(settleCityStage(settled('execute'), 'waiting', T0)).toEqual(settled('waiting'));
     expect(settleCityStage(settled('execute'), 'idle', T0)).toEqual(settled('idle'));
+    expect(settleCityStage(settled('waiting'), 'execute', T0)).toEqual(settled('execute'));
+    expect(settleCityStage(settled('idle'), 'research', T0)).toEqual(settled('research'));
   });
 });
 

@@ -97,6 +97,34 @@ describe('CityEngine', () => {
     expect(engine.stats()).toMatchObject({ walkers: 1, tags: 1 });
   });
 
+  it('stops for good, and says so, when a frame throws', () => {
+    const engine = new CityEngine(fakeCanvas(), options());
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.spyOn(engine, 'frame').mockImplementation(() => {
+      throw new Error('boom');
+    });
+    engine.start();
+    vi.advanceTimersByTime(1000);
+    expect(engine.frame).toHaveBeenCalledOnce();
+    expect(error).toHaveBeenCalledOnce();
+    expect(engine.stats().isRunning).toBe(false);
+  });
+
+  it('reports where the selected agent stands, and again when it moves', () => {
+    const moved = vi.fn();
+    const engine = new CityEngine(fakeCanvas(), { ...options(), onSelectedMoved: moved });
+    engine.setReducedMotion(true);
+    engine.setAgents([session('a')]);
+    engine.frame(0.5);
+    engine.select('a');
+    expect(moved).toHaveBeenLastCalledWith(engine.anchorOf('a'));
+
+    engine.setAgents([{ ...session('a'), observed: 'waiting' }]);
+    engine.frame(0.5);
+    expect(moved).toHaveBeenCalledTimes(2);
+    expect(moved).toHaveBeenLastCalledWith(engine.anchorOf('a'));
+  });
+
   it('tracks agents without running where the canvas cannot be drawn on', () => {
     const engine = new CityEngine(fakeCanvas(false), options());
     engine.setAgents([session('a')]);
