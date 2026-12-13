@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.21.0](https://github.com/marcusrohden/mboard/compare/v0.20.1...v0.21.0) (2026-12-13)
+
+### Features
+
+* show the Agents view as a pixel-art city ([#54](https://github.com/marcusrohden/mboard/pull/54)) ([c456276](https://github.com/marcusrohden/mboard/commit/c4562769ae4752ff8ac0cc2ddf0f5a21c1795783))
+
 ## [0.20.1](https://github.com/marcusrohden/mboard/compare/v0.20.0...v0.20.1) (2026-12-13)
 
 ### Bug Fixes
