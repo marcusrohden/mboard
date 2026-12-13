@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.27.0](https://github.com/marcusrohden/mboard/compare/v0.26.2...v0.27.0) (2026-12-13)
+
+### Features
+
+* start agents from tasks, and an Agents view to work from ([#63](https://github.com/marcusrohden/mboard/pull/63)) ([e103a01](https://github.com/marcusrohden/mboard/commit/e103a01beb1828e381605cd5d47b85c56742933c))
+
 ## [0.26.2](https://github.com/marcusrohden/mboard/compare/v0.26.1...v0.26.2) (2026-12-13)
 
 ### Bug Fixes
