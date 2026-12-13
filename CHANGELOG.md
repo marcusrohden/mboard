@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.26.2](https://github.com/marcusrohden/mboard/compare/v0.26.1...v0.26.2) (2026-12-13)
+
+### Bug Fixes
+
+* stop sending agents with an answered question to the waiting room ([#62](https://github.com/marcusrohden/mboard/pull/62)) ([ec86a08](https://github.com/marcusrohden/mboard/commit/ec86a086487563bf7c5829b1f3909332c86b9ed4))
+
 ## [0.26.1](https://github.com/marcusrohden/mboard/compare/v0.26.0...v0.26.1) (2026-12-13)
 
 ### Bug Fixes
