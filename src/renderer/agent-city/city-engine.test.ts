@@ -31,6 +31,7 @@ const session = (key: string): CityAgent => ({
   name: key,
   hue: '#00f0ff',
   observed: 'plan',
+  context: 0.1,
 });
 
 let clock = 0;

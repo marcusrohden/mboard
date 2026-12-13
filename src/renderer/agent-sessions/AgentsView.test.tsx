@@ -100,6 +100,25 @@ describe('the Agents view', () => {
     expect(within(deploy.getByRole('region', { name: 'Subagents' })).getByText('Find callers')).toBeTruthy();
   });
 
+  it('shows how much context each session has used, flagged past 30%', async () => {
+    const usage = (contextTokens: number) => ({
+      ...emptyAgentSessionActivity(),
+      model: 'claude-opus-5-5',
+      contextTokens,
+    });
+    await openAgentsView({
+      now: NOW,
+      sessions: [
+        session({ name: 'Deploy the API', pid: 2001, activity: usage(120_000) }),
+        session({ name: 'Heavy', pid: 2002, activity: usage(450_000) }),
+      ],
+    });
+    expect(within(card('Deploy the API')).getByText('12% context').getAttribute('data-high')).toBe('false');
+    const heavy = within(card('Heavy')).getByText(/45% context/);
+    expect(heavy.getAttribute('data-high')).toBe('true');
+    expect(heavy.getAttribute('title')).toBe('Context is past 30% of the window');
+  });
+
   it('follows the sessions main pushes', async () => {
     const { fake } = await openAgentsView();
     act(() => fake.pushAgentSessions({ now: NOW, sessions: [session({ name: 'Brand new', pid: 7777 })] }));

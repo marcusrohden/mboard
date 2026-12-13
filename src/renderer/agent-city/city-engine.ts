@@ -1,5 +1,6 @@
 import type { CityTheme } from './city-theme';
 import { CityWalkers, isWalking, type CityAgent, type Walker } from './city-walkers';
+import { CONTEXT_GAUGE_HEIGHT, ContextGauges } from './context-gauge';
 import { drawText, drawableText, textWidth } from './pixel-font';
 import { SpriteBook, type CanvasFactory, type Pose } from './pixel-sprites';
 import { CITY_HEIGHT, CITY_WIDTH, StreetScene, type Point } from './street-scene';
@@ -77,6 +78,7 @@ export class CityEngine {
   readonly #scene: StreetScene;
   readonly #walkers: CityWalkers;
   readonly #sprites: SpriteBook;
+  readonly #gauges: ContextGauges;
   readonly #tags = new Map<string, NameTag>();
   readonly #canvas: HTMLCanvasElement;
   #layer: HTMLCanvasElement | null = null;
@@ -101,6 +103,7 @@ export class CityEngine {
     this.#scene = new StreetScene(options.theme);
     this.#walkers = new CityWalkers(this.#scene);
     this.#sprites = new SpriteBook(this.#factory, options.theme);
+    this.#gauges = new ContextGauges(this.#factory, options.theme);
     this.#canvas = canvas;
     this.#output = canvas.getContext('2d', { alpha: false });
     this.#context = this.#output;
@@ -208,10 +211,11 @@ export class CityEngine {
   }
 
   /** How much is kept, for checking that memory stays flat. */
-  stats(): { walkers: number; tags: number; spriteHues: number; isRunning: boolean } {
+  stats(): { walkers: number; tags: number; gauges: number; spriteHues: number; isRunning: boolean } {
     return {
       walkers: this.#walkers.size,
       tags: this.#tags.size,
+      gauges: this.#gauges.size,
       spriteHues: this.#sprites.size,
       isRunning: this.#timer !== null,
     };
@@ -328,17 +332,32 @@ export class CityEngine {
       context.strokeStyle = '#ffffff';
       context.strokeRect(x - 1.5, y - 1.5, sprite.width + 3, sprite.height + 3);
     }
+    const gaugeTop = this.#drawContextGauge(context, walker, y);
     if (walker.kind === 'session' && !isWalkingNow && walker.district !== null && !walker.isLeaving) {
-      this.#drawLabel(context, walker, y);
+      this.#drawLabel(context, walker, gaugeTop);
     }
   }
 
-  #drawLabel(context: CanvasRenderingContext2D, walker: Walker, spriteTop: number): void {
+  /**
+   * Draws the agent's context gauge over its head, a row higher for every other place in a district so neighbours'
+   * gauges don't overlap, and returns the top of what it drew.
+   */
+  #drawContextGauge(context: CanvasRenderingContext2D, walker: Walker, spriteTop: number): number {
+    if (walker.context === null || walker.isLeaving) return spriteTop;
+    const gauge = this.#gauges.gauge(walker.context);
+    if (gauge === undefined) return spriteTop;
+    const row = walker.kind === 'session' ? Math.max(0, walker.slot) % 2 : 0;
+    const top = spriteTop - CONTEXT_GAUGE_HEIGHT - 1 - row * (CONTEXT_GAUGE_HEIGHT + 1);
+    context.drawImage(gauge, Math.round(walker.x - gauge.width / 2), top);
+    return top;
+  }
+
+  #drawLabel(context: CanvasRenderingContext2D, walker: Walker, aboveTop: number): void {
     const tag = this.#tagOf(walker)?.canvas;
     const icon = walker.district === null ? undefined : this.#sprites.icon(walker.district);
     if (tag === undefined || icon === undefined) return;
     const left = Math.round(walker.x - (tag.width + icon.width + 1) / 2);
-    const top = spriteTop - 10 - (walker.slot % 2) * 10;
+    const top = aboveTop - 10;
     context.drawImage(tag, left, top);
     const isBlinkedOff = walker.district === 'waiting' && Math.floor(this.#seconds * 3) % 2 === 1;
     if (!isBlinkedOff) context.drawImage(icon, left + tag.width + 1, top);

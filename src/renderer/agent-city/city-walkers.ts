@@ -10,6 +10,8 @@ export interface CityAgent {
   name: string;
   hue: string;
   observed: CityStage | null;
+  /** The share of its context window it has used, from 0 to 1, or `null` before its first reply. */
+  context: number | null;
 }
 
 /** An agent on the street. */
@@ -19,6 +21,7 @@ export interface Walker {
   readonly sessionKey: string;
   name: string;
   hue: string;
+  context: number | null;
   x: number;
   y: number;
   path: Waypoint[];
@@ -100,6 +103,7 @@ export class CityWalkers {
       }
       walker.name = agent.name;
       walker.hue = agent.hue;
+      walker.context = agent.context;
       walker.observed = agent.observed;
       if (walker.isLeaving && agent.observed !== null) {
         walker.isLeaving = false;
@@ -177,6 +181,7 @@ export class CityWalkers {
       sessionKey: agent.sessionKey,
       name: agent.name,
       hue: agent.hue,
+      context: agent.context,
       x: entry.x,
       y: entry.y,
       path: [],

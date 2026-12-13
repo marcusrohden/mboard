@@ -32,5 +32,7 @@ export interface CityTheme {
   /** The frame around the canvas: its border and glow, and whether scanlines and a vignette sit over it. */
   frame: { border: string; glow: string; scanlines: boolean };
   agent: { hues: readonly string[]; coatBase: string; skin: string };
+  /** The context bar over each agent: its track, its fill, and its fill and warning sign once context is high. */
+  context: { track: string; fill: string; high: string };
   districts: Readonly<Record<CityStage, CityDistrictLook>>;
 }

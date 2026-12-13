@@ -25,6 +25,7 @@ export const CYBERPUNK_THEME: CityTheme = {
     coatBase: '#1a1033',
     skin: '#f2c6a0',
   },
+  context: { track: '#2b1d52', fill: '#4dffd2', high: '#ff2e88' },
   districts: {
     research: { name: 'DATA ARCHIVE', tower: 'NET', neon: '#00f0ff' },
     execute: { name: 'EXEC FORGE', tower: 'RUN', neon: '#ff2e88' },
