@@ -104,6 +104,42 @@ describe('foldAgentSessionActivity', () => {
     expect(foldAgentSessionActivity(ended, [typed('again', 1000)]).turnEnded).toBe(false);
   });
 
+  describe('the question the session asked the person', () => {
+    const question = (id: string, offsetMs = 0) => ({
+      type: 'assistant',
+      timestamp: at(offsetMs),
+      message: {
+        stop_reason: 'tool_use',
+        content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: {} }],
+      },
+    });
+    const answer = (id: string, offsetMs = 0) =>
+      typed([{ type: 'tool_result', tool_use_id: id, content: 'Yes' }], offsetMs);
+    const reply = (offsetMs = 0) => ({
+      type: 'assistant',
+      timestamp: at(offsetMs),
+      message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] },
+    });
+    const asked = foldAgentSessionActivity(emptyAgentSessionActivity(), [question('toolu_q')]);
+
+    it('stays open until it is answered', () => {
+      expect(asked.openQuestionId).toBe('toolu_q');
+      const otherResult = typed([{ type: 'tool_result', tool_use_id: 'toolu_other', content: 'ok' }], 500);
+      expect(foldAgentSessionActivity(asked, [otherResult]).openQuestionId).toBe('toolu_q');
+      expect(foldAgentSessionActivity(asked, [answer('toolu_q', 1000)]).openQuestionId).toBeNull();
+    });
+
+    it('closes once the turn ends with a reply, though the question was the latest tool call', () => {
+      const answered = foldAgentSessionActivity(asked, [answer('toolu_q', 1000), reply(2000)]);
+      expect(answered.lastTool).toBe('AskUserQuestion');
+      expect(answered.openQuestionId).toBeNull();
+    });
+
+    it('closes when the person types something else instead', () => {
+      expect(foldAgentSessionActivity(asked, [typed('never mind', 1000)]).openQuestionId).toBeNull();
+    });
+  });
+
   it('skips entries it cannot read', () => {
     const activity = foldAgentSessionActivity(emptyAgentSessionActivity(), [null, 'text', 42, { type: 'cost-state' }]);
     expect(activity).toEqual(emptyAgentSessionActivity());
