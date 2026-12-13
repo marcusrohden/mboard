@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.25.0](https://github.com/marcusrohden/mboard/compare/v0.24.0...v0.25.0) (2026-12-13)
+
+### Features
+
+* an HQ room beside the agents city street ([#58](https://github.com/marcusrohden/mboard/pull/58)) ([831e6d1](https://github.com/marcusrohden/mboard/commit/831e6d1bc98bbeb91050d391f4e9a6b2b714daf4))
+
 ## [0.24.0](https://github.com/marcusrohden/mboard/compare/v0.23.0...v0.24.0) (2026-12-13)
 
 ### Features
