@@ -46,7 +46,11 @@ describe('sessionCityStage', () => {
     const waitingOnBuild = {
       state: 'idle' as const,
       record: { status: 'idle' } as never,
-      activity: { ...emptyAgentSessionActivity(), lastTool: 'Bash', backgroundTasks: ['toolu_1'] },
+      activity: {
+        ...emptyAgentSessionActivity(),
+        lastTool: 'Bash',
+        backgroundTasks: [{ toolUseId: 'toolu_1', taskId: 'b1', outputPath: null, startedAt: 0 }],
+      },
     };
     expect(isAwaitingBackground(waitingOnBuild)).toBe(true);
     expect(sessionCityStage(waitingOnBuild)).toBe('execute');

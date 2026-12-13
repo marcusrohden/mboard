@@ -1,4 +1,5 @@
 export * from './agent';
+export * from './agentBackground';
 export * from './agentCity';
 export * from './agentContext';
 export * from './agentPrompts';

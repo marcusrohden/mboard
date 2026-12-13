@@ -1,4 +1,4 @@
-import { appendFile, rm } from 'node:fs/promises';
+import { appendFile, rm, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -181,6 +181,32 @@ describe('AgentSessionMonitor', () => {
       monitor.snapshot().sessions[0]?.subagents.map((subagent) => [subagent.id, subagent.state]) ?? [],
     );
     expect(states).toEqual({ abc: 'running', 'done-new': 'done', stuck: 'quiet' });
+  });
+
+  it('counts background work until it reports back, or until its output stands still too long', async () => {
+    await config.addSession({ pid: 4242, sessionId: SESSION_ID, name: 'Fix build', status: 'idle', procStart: START });
+    const output = path.join(config.root, 'build.output');
+    await writeFile(output, 'building…');
+    await config.writeTranscript(SESSION_ID, [
+      {
+        type: 'user',
+        timestamp: new Date(clock.now).toISOString(),
+        toolUseResult: { backgroundTaskId: 'b1', backgroundOutputPath: output },
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'started' }] },
+      },
+    ]);
+    const monitor = createMonitor();
+    await monitor.poll();
+    expect(monitor.snapshot().sessions[0]?.activity.backgroundTasks).toHaveLength(1);
+
+    clock.now += 20 * 60_000;
+    await utimes(output, (clock.now - 60_000) / 1000, (clock.now - 60_000) / 1000);
+    await monitor.poll();
+    expect(monitor.snapshot().sessions[0]?.activity.backgroundTasks, 'output still changing').toHaveLength(1);
+
+    clock.now += 20 * 60_000;
+    await monitor.poll();
+    expect(monitor.snapshot().sessions[0]?.activity.backgroundTasks, 'output silent for 20 minutes').toHaveLength(0);
   });
 
   describe('spare processes the Claude app started ahead of time', () => {

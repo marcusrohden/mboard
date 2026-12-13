@@ -108,7 +108,11 @@ describe('the Agents view', () => {
           name: 'Deploy the API',
           pid: 2001,
           state: 'idle',
-          activity: { ...emptyAgentSessionActivity(), lastTool: 'Bash', backgroundTasks: ['toolu_1'] },
+          activity: {
+            ...emptyAgentSessionActivity(),
+            lastTool: 'Bash',
+            backgroundTasks: [{ toolUseId: 'toolu_1', taskId: 'b1', outputPath: null, startedAt: 0 }],
+          },
         }),
       ],
     });

@@ -229,19 +229,23 @@ describe('names and links', () => {
 });
 
 describe('foldAgentSessionActivity: context and background work', () => {
-  const reply = (usage: unknown, content: unknown[] = []) => ({
+  const reply = (usage: unknown, content: unknown[] = [], model = 'claude-opus-5-5') => ({
     type: 'assistant',
     timestamp: at(0),
-    message: { model: 'claude-opus-5-5', content, usage },
+    message: { model, content, usage },
   });
-  const backgroundBash = (id: string) => ({
-    type: 'tool_use',
-    id,
-    name: 'Bash',
-    input: { command: 'pnpm build', run_in_background: true },
+  const toolResult = (toolUseId: string, toolUseResult: unknown, offsetMs = 0) => ({
+    type: 'user',
+    timestamp: at(offsetMs),
+    toolUseResult,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'ok' }] },
   });
-  const notice = (id: string, status = 'completed') =>
-    `<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>${status}</status>\n</task-notification>`;
+  const commandStarted = (toolUseId: string, taskId: string) =>
+    toolResult(toolUseId, { stdout: '', backgroundTaskId: taskId, backgroundOutputPath: `/tmp/${taskId}.output` }, 500);
+  const agentStarted = (toolUseId: string, agentId: string) =>
+    toolResult(toolUseId, { isAsync: true, status: 'async_launched', agentId, outputFile: `/tmp/${agentId}.output` });
+  const notice = (toolUseId: string, taskId: string, status = 'completed') =>
+    `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>${toolUseId}</tool-use-id>\n<status>${status}</status>\n</task-notification>`;
 
   it('keeps the tokens in context at the latest reply', () => {
     const activity = foldAgentSessionActivity(emptyAgentSessionActivity(), [
@@ -256,26 +260,65 @@ describe('foldAgentSessionActivity: context and background work', () => {
     expect(activity.contextTokens).toBe(51_501);
   });
 
-  it('keeps the last count when a reply records no usage', () => {
+  it('ignores replies that record no tokens, such as rate-limit notices, and their model', () => {
     const first = foldAgentSessionActivity(emptyAgentSessionActivity(), [reply({ input_tokens: 10 })]);
-    expect(foldAgentSessionActivity(first, [reply(undefined)]).contextTokens).toBe(10);
+    const after = foldAgentSessionActivity(first, [
+      reply(undefined),
+      reply({ input_tokens: 0, cache_read_input_tokens: 0 }, [], '<synthetic>'),
+    ]);
+    expect(after).toMatchObject({ contextTokens: 10, model: 'claude-opus-5-5' });
   });
 
-  it('tracks background tasks until their completion notice, queued or delivered', () => {
-    const started = foldAgentSessionActivity(emptyAgentSessionActivity(), [
-      reply({ input_tokens: 1 }, [backgroundBash('toolu_a'), backgroundBash('toolu_b')]),
-      reply({ input_tokens: 1 }, [{ type: 'tool_use', id: 'toolu_c', name: 'Bash', input: { command: 'ls' } }]),
-    ]);
-    expect(started.backgroundTasks).toEqual(['toolu_a', 'toolu_b']);
+  it('forgets the count at a compaction, until the next reply', () => {
+    const first = foldAgentSessionActivity(emptyAgentSessionActivity(), [reply({ input_tokens: 900_000 })]);
+    expect(foldAgentSessionActivity(first, [{ type: 'system', subtype: 'compact_boundary' }]).contextTokens).toBeNull();
+  });
 
-    const one = foldAgentSessionActivity(started, [
-      { type: 'queue-operation', operation: 'enqueue', content: notice('toolu_a') },
+  it('starts tracking background work from what the tool result reports, however it was asked for', () => {
+    const activity = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      commandStarted('toolu_a', 'bwz6'),
+      agentStarted('toolu_b', 'afbb'),
+      toolResult('toolu_c', { stdout: 'done' }),
     ]);
-    expect(one.backgroundTasks).toEqual(['toolu_b']);
-    const none = foldAgentSessionActivity(one, [
-      { type: 'user', timestamp: at(1000), message: { role: 'user', content: notice('toolu_b', 'killed') } },
+    expect(activity.backgroundTasks).toEqual([
+      { toolUseId: 'toolu_a', taskId: 'bwz6', outputPath: '/tmp/bwz6.output', startedAt: T0 + 500 },
+      { toolUseId: 'toolu_b', taskId: 'afbb', outputPath: '/tmp/afbb.output', startedAt: T0 },
     ]);
-    expect(none.backgroundTasks).toEqual([]);
+  });
+
+  it('ends a task on its notice, queued or delivered, and on a TaskStop', () => {
+    const started = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      commandStarted('toolu_a', 'ba'),
+      commandStarted('toolu_b', 'bb'),
+      commandStarted('toolu_c', 'bc'),
+    ]);
+    const after = foldAgentSessionActivity(started, [
+      { type: 'queue-operation', operation: 'enqueue', content: notice('toolu_a', 'ba') },
+      { type: 'user', timestamp: at(1000), message: { role: 'user', content: notice('toolu_b', 'bb', 'killed') } },
+      reply({ input_tokens: 1 }, [{ type: 'tool_use', id: 'toolu_d', name: 'TaskStop', input: { task_id: 'bc' } }]),
+    ]);
+    expect(after.backgroundTasks).toEqual([]);
+  });
+
+  it('never ends a task because a tool result merely shows a notice', () => {
+    const started = foldAgentSessionActivity(emptyAgentSessionActivity(), [commandStarted('toolu_a', 'ba')]);
+    const after = foldAgentSessionActivity(started, [
+      {
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 'toolu_x', content: notice('toolu_a', 'ba') }],
+        },
+      },
+    ]);
+    expect(after.backgroundTasks).toHaveLength(1);
+  });
+
+  it('keeps at most the latest 32 tasks', () => {
+    const many = Array.from({ length: 40 }, (_, index) => commandStarted(`toolu_${index}`, `b${index}`));
+    const activity = foldAgentSessionActivity(emptyAgentSessionActivity(), many);
+    expect(activity.backgroundTasks).toHaveLength(32);
+    expect(activity.backgroundTasks[0]?.toolUseId).toBe('toolu_8');
   });
 });
 

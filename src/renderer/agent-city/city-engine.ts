@@ -55,6 +55,20 @@ function resized(canvas: HTMLCanvasElement | null, width: number, height: number
   return canvas;
 }
 
+const TAG_HEIGHT = 9;
+const UNCROWDED_DISTRICT = 2;
+const PLACES_PER_LINE = 4;
+const TAG_MAX_CHARACTERS = 14;
+const ID_SUFFIX = / #\w+$/;
+
+/** An agent's name as its tag shows it: shortened to fit, keeping the `#id` that tells two in one folder apart. */
+function tagLabel(name: string): string {
+  const drawable = drawableText(name);
+  if (drawable.length <= TAG_MAX_CHARACTERS) return drawable;
+  const suffix = ID_SUFFIX.exec(drawable)?.[0] ?? '';
+  return drawable.slice(0, TAG_MAX_CHARACTERS - suffix.length) + suffix;
+}
+
 const defaultCanvasFactory: CanvasFactory = (width, height) => {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -93,6 +107,7 @@ export class CityEngine {
   #lastFrameAt = 0;
   #seconds = 0;
   #selectedKey: string | null = null;
+  #hoveredKey: string | null = null;
   #selectedAnchor: Point | undefined;
 
   constructor(canvas: HTMLCanvasElement, options: CityEngineOptions) {
@@ -195,6 +210,13 @@ export class CityEngine {
   dispose(): void {
     this.stop();
     this.#tags.clear();
+  }
+
+  /** Shows the name tag of the agent under the pointer, or none, even in a crowded district. */
+  hover(key: string | null): void {
+    if (key === this.#hoveredKey) return;
+    this.#hoveredKey = key;
+    if (this.#timer !== null) this.frame(0);
   }
 
   /** The agent drawn at `point`, in the canvas's own pixels. */
@@ -334,21 +356,19 @@ export class CityEngine {
       context.strokeRect(x - 1.5, y - 1.5, sprite.width + 3, sprite.height + 3);
     }
     const gaugeTop = this.#drawContextGauge(context, walker, y);
-    if (walker.kind === 'session' && !isWalkingNow && walker.district !== null && !walker.isLeaving) {
-      this.#drawLabel(context, walker, gaugeTop);
-    }
+    if (this.#showsTag(walker, isWalkingNow)) this.#drawLabel(context, walker, gaugeTop);
   }
 
   /**
-   * Draws the agent's context gauge over its head, a row higher for every other place in a district so neighbours'
-   * gauges don't overlap, and returns the top of what it drew.
+   * Draws the agent's context gauge over its head, and returns the top of what it drew. Every other place in a
+   * district is a row higher, by a gauge and a name tag together, so neighbours' gauges and tags never overlap.
    */
   #drawContextGauge(context: CanvasRenderingContext2D, walker: Walker, spriteTop: number): number {
     if (walker.context === null || walker.isLeaving) return spriteTop;
     const gauge = this.#gauges.gauge(walker.context);
     if (gauge === undefined) return spriteTop;
-    const row = walker.kind === 'session' ? Math.max(0, walker.slot) % 2 : 0;
-    const top = spriteTop - CONTEXT_GAUGE_HEIGHT - 1 - row * (CONTEXT_GAUGE_HEIGHT + 1);
+    const { row, rowHeight } = this.#gaugeRow(walker);
+    const top = spriteTop - CONTEXT_GAUGE_HEIGHT - 1 - row * rowHeight;
     const left = Math.round(walker.x - gauge.width / 2);
     context.drawImage(gauge, left, top);
     const hourglass = walker.isAwaitingBackground ? this.#gauges.hourglass() : undefined;
@@ -358,12 +378,38 @@ export class CityEngine {
     return top;
   }
 
+  /**
+   * Which row over the agent its gauge takes, and how tall a row is. Next to each other, places alternate between
+   * two rows; places in the line behind, in a crowd, take rows of their own. A row holds a gauge and, where tags
+   * show, a tag.
+   */
+  #gaugeRow(walker: Walker): { row: number; rowHeight: number } {
+    const slot = Math.max(0, walker.slot);
+    const isCrowded =
+      walker.kind === 'subagent' ||
+      (walker.district !== null && this.#walkers.crowdOf(walker.district, 'session') > UNCROWDED_DISTRICT);
+    return {
+      row: (slot % 2) + 2 * Math.floor(slot / PLACES_PER_LINE),
+      rowHeight: CONTEXT_GAUGE_HEIGHT + 1 + (isCrowded ? 0 : TAG_HEIGHT + 1),
+    };
+  }
+
+  /**
+   * Whether a session at work shows its name tag: always where its district holds two sessions at most, and
+   * otherwise only while it is pointed at or selected, since tags in a crowd would cover one another.
+   */
+  #showsTag(walker: Walker, isWalkingNow: boolean): boolean {
+    if (walker.kind !== 'session' || isWalkingNow || walker.district === null || walker.isLeaving) return false;
+    if (walker.key === this.#selectedKey || walker.key === this.#hoveredKey) return true;
+    return this.#walkers.crowdOf(walker.district, 'session') <= UNCROWDED_DISTRICT;
+  }
+
   #drawLabel(context: CanvasRenderingContext2D, walker: Walker, aboveTop: number): void {
     const tag = this.#tagOf(walker)?.canvas;
     const icon = walker.district === null ? undefined : this.#sprites.icon(walker.district);
     if (tag === undefined || icon === undefined) return;
     const left = Math.round(walker.x - (tag.width + icon.width + 1) / 2);
-    const top = aboveTop - 10;
+    const top = aboveTop - TAG_HEIGHT - 1;
     context.drawImage(tag, left, top);
     const isBlinkedOff = walker.district === 'waiting' && Math.floor(this.#seconds * 3) % 2 === 1;
     if (!isBlinkedOff) context.drawImage(icon, left + tag.width + 1, top);
@@ -372,8 +418,8 @@ export class CityEngine {
   #tagOf(walker: Walker): NameTag | undefined {
     const cached = this.#tags.get(walker.key);
     if (cached !== undefined && cached.signature === walker.name + walker.hue) return cached;
-    const label = drawableText(walker.name).slice(0, 12);
-    const canvas = this.#factory(Math.max(textWidth(label), 1) + 4, 9);
+    const label = tagLabel(walker.name);
+    const canvas = this.#factory(Math.max(textWidth(label), 1) + 4, TAG_HEIGHT);
     const context = canvas?.getContext('2d');
     if (!canvas || !context) return undefined;
     context.fillStyle = 'rgba(5, 2, 10, 0.75)';

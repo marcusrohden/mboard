@@ -24,6 +24,18 @@ describe('TranscriptTail', () => {
     expect(await tail.readNew(file)).toEqual([]);
   });
 
+  it('says when a read started afresh: the first one, a gap too big to read whole, or a file that shrank', async () => {
+    const tail = new TranscriptTail();
+    await writeFile(file, '{"n":1}\n');
+    expect((await tail.read(file))?.restarted).toBe(true);
+    await appendFile(file, '{"n":2}\n');
+    expect(await tail.read(file)).toEqual({ entries: [{ n: 2 }], restarted: false });
+    await appendFile(file, `${JSON.stringify({ pad: 'x'.repeat(600 * 1024) })}\n{"n":3}\n`);
+    expect(await tail.read(file)).toEqual({ entries: [{ n: 3 }], restarted: true });
+    await writeFile(file, '{"n":4}\n');
+    expect(await tail.read(file)).toEqual({ entries: [{ n: 4 }], restarted: true });
+  });
+
   it('keeps an unfinished line, and a character split across reads, until the line ends', async () => {
     const tail = new TranscriptTail();
     const line = Buffer.from('{"text":"héllo"}\n');

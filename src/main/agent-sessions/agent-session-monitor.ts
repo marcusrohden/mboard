@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import {
   agentSessionKey,
   agentSessionState,
@@ -7,6 +8,7 @@ import {
   isUnusedSpare,
   labelAgentSessions,
   oneRecordPerSession,
+  runningBackgroundTasks,
   type AgentSession,
   type AgentSessionActivity,
   type AgentSessionRecord,
@@ -171,7 +173,7 @@ export class AgentSessionMonitor {
     const activity =
       location === null
         ? (previous?.activity ?? emptyAgentSessionActivity())
-        : await this.#refreshActivity(location.transcript);
+        : await this.#refreshActivity(location.transcript, now);
     const subagents =
       location === null
         ? []
@@ -184,12 +186,29 @@ export class AgentSessionMonitor {
     return { key, record, state: agentSessionState(record, activity, now), activity, subagents };
   }
 
-  async #refreshActivity(transcript: string): Promise<AgentSessionActivity> {
+  /**
+   * Folds what was appended to the transcript into its activity. A read that started afresh may have skipped the
+   * notices that ended background tasks, so those are forgotten first; any started in what was read come back.
+   * Tasks whose output has stood still too long stop counting.
+   */
+  async #refreshActivity(transcript: string, now: number): Promise<AgentSessionActivity> {
     const previous = this.#activities.get(transcript) ?? emptyAgentSessionActivity();
-    const entries = await this.#tail.readNew(transcript);
-    const next = entries === null ? previous : foldAgentSessionActivity(previous, entries);
+    const read = await this.#tail.read(transcript);
+    const folded =
+      read === null
+        ? previous
+        : foldAgentSessionActivity(read.restarted ? { ...previous, backgroundTasks: [] } : previous, read.entries);
+    const next = await this.#withRunningBackgroundTasks(folded, now);
     this.#activities.set(transcript, next);
     return next;
+  }
+
+  async #withRunningBackgroundTasks(activity: AgentSessionActivity, now: number): Promise<AgentSessionActivity> {
+    if (activity.backgroundTasks.length === 0) return activity;
+    const paths = activity.backgroundTasks.flatMap((task) => (task.outputPath === null ? [] : [task.outputPath]));
+    const modified = new Map(await Promise.all(paths.map(async (path) => [path, await modifiedAt(path)] as const)));
+    const running = runningBackgroundTasks(activity.backgroundTasks, now, (path) => modified.get(path) ?? null);
+    return running.length === activity.backgroundTasks.length ? activity : { ...activity, backgroundTasks: running };
   }
 
   /** Lets go of every session whose process no longer runs, so it leaves the view in this same poll. */
@@ -219,5 +238,13 @@ export class AgentSessionMonitor {
     this.#lastPublishedAt = elapsed;
     this.#snapshot = { sessions, now };
     for (const listener of this.#listeners) listener(this.#snapshot);
+  }
+}
+
+async function modifiedAt(path: string): Promise<number | null> {
+  try {
+    return (await stat(path)).mtimeMs;
+  } catch {
+    return null;
   }
 }

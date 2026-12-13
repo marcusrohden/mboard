@@ -3,6 +3,15 @@
  * of its config folders (ADR 0022). These are the pure rules; main reads the files and the processes.
  */
 
+import {
+  MAX_BACKGROUND_TASKS,
+  backgroundTaskStartedBy,
+  idsFinishedBy,
+  idsStoppedBy,
+  withoutTasks,
+  type BackgroundTask,
+} from './agentBackground';
+
 /** Claude's own busy/idle flag when it reports one. Only sessions whose process still runs are shown. */
 export type AgentSessionState = 'working' | 'idle';
 
@@ -30,8 +39,8 @@ export interface AgentSessionActivity {
   toolCalls: number;
   /** Tokens in the context window at the latest reply: its input, cache writes and cache reads together. */
   contextTokens: number | null;
-  /** Tool calls started in the background whose completion notice hasn't arrived, oldest first. */
-  backgroundTasks: string[];
+  /** Work started in the background that hasn't reported back, oldest first. */
+  backgroundTasks: BackgroundTask[];
 }
 
 /** One `sessions/<pid>.json` record, as Claude Code wrote it, and whether its process still runs. */
@@ -93,8 +102,7 @@ export interface AgentSessionsSnapshot {
 export type AgentSessionOpened = 'openedInClaude' | 'focusedInHerdr';
 
 const SUMMARY_MAX_LENGTH = 140;
-const MAX_BACKGROUND_TASKS = 32;
-const TASK_NOTIFICATION_TOOL_USE = /<tool-use-id>([^<\s]+)<\/tool-use-id>/g;
+const SYNTHETIC_MODEL = '<synthetic>';
 const UNKNOWN_STATUS_ACTIVE_WINDOW_MS = 30_000;
 const START_TIME_TOLERANCE_MS = 1000;
 const STATE_ORDER: Readonly<Record<AgentSessionState, number>> = { working: 0, idle: 1 };
@@ -154,11 +162,10 @@ export function foldAgentSessionActivity(
 
 function applyEntry(activity: AgentSessionActivity, entry: TranscriptEntry): AgentSessionActivity {
   if (entry['type'] === 'assistant') return applyAssistant(activity, entry);
-  if (entry['type'] === 'user')
-    return finishBackgroundTasks(applyUser(activity, entry), JSON.stringify(entry['message'] ?? ''));
-  if (entry['type'] === 'queue-operation' && typeof entry['content'] === 'string') {
-    return finishBackgroundTasks(activity, entry['content']);
-  }
+  if (entry['type'] === 'user') return finishBackgroundTasks(applyUser(activity, entry), entry);
+  if (entry['type'] === 'queue-operation') return finishBackgroundTasks(activity, entry);
+  if (entry['type'] === 'system' && entry['subtype'] === 'compact_boundary')
+    return { ...activity, contextTokens: null };
   if (entry['type'] === 'last-prompt' && typeof entry['lastPrompt'] === 'string') {
     return { ...activity, lastPrompt: cleanPrompt(entry['lastPrompt']) ?? activity.lastPrompt };
   }
@@ -169,18 +176,16 @@ function applyAssistant(activity: AgentSessionActivity, entry: TranscriptEntry):
   const message = recordAt(entry, 'message');
   const toolUses = contentBlocks(message).filter((block) => block['type'] === 'tool_use');
   const lastToolUse = toolUses.at(-1);
-  const started = toolUses
-    .filter((block) => recordAt(block, 'input')?.['run_in_background'] === true)
-    .map((block) => stringAt(block, 'id'))
-    .filter((id): id is string => id !== null);
+  const model = stringAt(message, 'model');
+  const isSynthetic = model === SYNTHETIC_MODEL || entry['isApiErrorMessage'] === true;
+  const stopped = idsStoppedBy(toolUses);
   return {
     ...activity,
-    contextTokens: contextTokensOf(recordAt(message ?? {}, 'usage')) ?? activity.contextTokens,
-    backgroundTasks:
-      started.length === 0
-        ? activity.backgroundTasks
-        : [...activity.backgroundTasks, ...started].slice(-MAX_BACKGROUND_TASKS),
-    model: stringAt(message, 'model') ?? activity.model,
+    contextTokens: isSynthetic
+      ? activity.contextTokens
+      : (contextTokensOf(recordAt(message ?? {}, 'usage')) ?? activity.contextTokens),
+    backgroundTasks: withoutTasks(activity.backgroundTasks, stopped),
+    model: isSynthetic ? activity.model : (model ?? activity.model),
     lastEventAt: timestampOf(entry) ?? activity.lastEventAt,
     lastTool: (lastToolUse && stringAt(lastToolUse, 'name')) ?? activity.lastTool,
     lastToolSummary: lastToolUse ? summariseToolInput(lastToolUse['input']) : activity.lastToolSummary,
@@ -191,30 +196,32 @@ function applyAssistant(activity: AgentSessionActivity, entry: TranscriptEntry):
 
 function applyUser(activity: AgentSessionActivity, entry: TranscriptEntry): AgentSessionActivity {
   const prompt = typedPrompt(entry);
+  const started = backgroundTaskStartedBy(entry, timestampOf(entry));
   return {
     ...activity,
+    backgroundTasks:
+      started === null ? activity.backgroundTasks : [...activity.backgroundTasks, started].slice(-MAX_BACKGROUND_TASKS),
     lastEventAt: timestampOf(entry) ?? activity.lastEventAt,
     lastPrompt: prompt ?? activity.lastPrompt,
     turnEnded: prompt === null ? entry['toolEndsTurn'] === true || activity.turnEnded : false,
   };
 }
 
+/** The tokens in context, or `null` when the usage records none: a reply recording zero tokens isn't a real one. */
 function contextTokensOf(usage: TranscriptEntry | null): number | null {
   if (usage === null) return null;
   const counts = ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].map((key) => usage[key]);
-  if (!counts.some((count) => typeof count === 'number')) return null;
-  return counts.reduce<number>((sum, count) => sum + (typeof count === 'number' ? count : 0), 0);
+  const total = counts.reduce<number>((sum, count) => sum + (typeof count === 'number' ? count : 0), 0);
+  return total > 0 ? total : null;
 }
 
-/**
- * Drops the background tasks a completion notice in `text` names: Claude Code reports each finished one as a
- * `<task-notification>` carrying its tool call's id and a status.
- */
-function finishBackgroundTasks(activity: AgentSessionActivity, text: string): AgentSessionActivity {
-  if (activity.backgroundTasks.length === 0 || !text.includes('task-notification')) return activity;
-  const finished = new Set([...text.matchAll(TASK_NOTIFICATION_TOOL_USE)].map((match) => match[1]));
-  if (finished.size === 0) return activity;
-  return { ...activity, backgroundTasks: activity.backgroundTasks.filter((id) => !finished.has(id)) };
+/** Drops the background tasks a completion notice in `entry` names. */
+function finishBackgroundTasks(activity: AgentSessionActivity, entry: TranscriptEntry): AgentSessionActivity {
+  if (activity.backgroundTasks.length === 0) return activity;
+  const finished = idsFinishedBy(entry);
+  return finished.size === 0
+    ? activity
+    : { ...activity, backgroundTasks: withoutTasks(activity.backgroundTasks, finished) };
 }
 
 /** The most telling field of a tool call's input, on one line, or `null` when it has none. */
@@ -314,11 +321,10 @@ export function isUnusedSpare({ record, activity }: Pick<AgentSession, 'record' 
 export function labelAgentSessions<Session extends Pick<AgentSession, 'record'>>(
   sessions: readonly Session[],
 ): (Session & { label: string })[] {
-  const bases = sessions.map(({ record }) => baseLabel(record));
   const counts = new Map<string, number>();
-  for (const base of bases) counts.set(base, (counts.get(base) ?? 0) + 1);
-  return sessions.map((session, index) => {
-    const base = bases[index] ?? session.record.sessionId.slice(0, 8);
+  for (const { record } of sessions) counts.set(baseLabel(record), (counts.get(baseLabel(record)) ?? 0) + 1);
+  return sessions.map((session) => {
+    const base = baseLabel(session.record);
     const label = (counts.get(base) ?? 0) > 1 ? `${base} #${session.record.sessionId.slice(0, 4)}` : base;
     return { ...session, label };
   });

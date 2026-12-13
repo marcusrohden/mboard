@@ -50,6 +50,7 @@ const GLYPHS: Readonly<Record<string, string>> = {
   ')': '010001001001010',
   '>': '100010001010100',
   '%': '101001010100101',
+  '#': '101111101111101',
 };
 
 /** Height of a line of text, in pixels. */

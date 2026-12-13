@@ -1,4 +1,4 @@
-import { contextShare, isAwaitingBackground, isContextHigh } from '../../domain';
+import { CONTEXT_WARNING_SHARE, contextPercent, contextShare, isAwaitingBackground, isContextHigh } from '../../domain';
 import type { AgentSession, AgentSessionActivity, Subagent } from '../../shared/contract';
 import { Button } from '../ui/Button';
 import {
@@ -81,14 +81,14 @@ function ContextUse({ activity }: { activity: AgentSessionActivity }) {
     <span
       className={styles.context}
       data-high={isHigh}
-      title={isHigh ? 'Context is past 30% of the window' : undefined}
+      title={isHigh ? `Context is past ${Math.round(CONTEXT_WARNING_SHARE * 100)}% of the window` : undefined}
     >
       {isHigh && (
         <span className={styles.warning} aria-hidden="true">
           !
         </span>
       )}
-      {`${Math.round(share * 100)}% context`}
+      {`${contextPercent(share)}% context`}
     </span>
   );
 }

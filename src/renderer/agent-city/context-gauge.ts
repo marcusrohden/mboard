@@ -1,4 +1,4 @@
-import { CONTEXT_WARNING_SHARE } from '../../domain';
+import { contextPercent, isShareHigh } from '../../domain';
 import type { CityTheme } from './city-theme';
 import { mix } from './colour';
 import { GLYPH_HEIGHT, drawText, textWidth } from './pixel-font';
@@ -15,8 +15,8 @@ const HOURGLASS = ['11111', '01110', '00100', '01110', '11111'];
 export const CONTEXT_GAUGE_HEIGHT = GLYPH_HEIGHT + PADDING * 2;
 
 /**
- * The context gauge drawn over each agent (ADR 0026): a bar and the percentage of its context window used. Past
- * `CONTEXT_WARNING_SHARE` the bar turns to the theme's warning colour and a warning sign stands beside it. Each
+ * The context gauge drawn over each agent (ADR 0026): a bar and the percentage of its context window used. Once
+ * `isShareHigh` the bar turns to the theme's warning colour and a warning sign stands beside it. Each
  * gauge is drawn once per whole percentage and reused, so the cache holds at most 101.
  */
 export class ContextGauges {
@@ -24,6 +24,7 @@ export class ContextGauges {
   readonly #theme: CityTheme;
   readonly #byPercent = new Map<number, HTMLCanvasElement>();
   #hourglass: HTMLCanvasElement | undefined;
+  #cannotDraw = false;
 
   constructor(factory: CanvasFactory, theme: CityTheme) {
     this.#factory = factory;
@@ -32,20 +33,24 @@ export class ContextGauges {
 
   /** The gauge for `share`, from 0 to 1, or `undefined` where canvases can't be drawn on. */
   gauge(share: number): HTMLCanvasElement | undefined {
-    const percent = Math.round(Math.min(1, Math.max(0, share)) * 100);
-    if (!this.#byPercent.has(percent)) {
-      const gauge = this.#paint(percent, share > CONTEXT_WARNING_SHARE);
-      if (gauge !== null) this.#byPercent.set(percent, gauge);
+    const percent = contextPercent(share);
+    if (!this.#byPercent.has(percent) && !this.#cannotDraw) {
+      const gauge = this.#paint(percent, isShareHigh(share));
+      if (gauge === null) this.#cannotDraw = true;
+      else this.#byPercent.set(percent, gauge);
     }
     return this.#byPercent.get(percent);
   }
 
   /** The hourglass shown beside the gauge of an agent waiting on background work, drawn once. */
   hourglass(): HTMLCanvasElement | undefined {
-    if (this.#hourglass === undefined) {
+    if (this.#hourglass === undefined && !this.#cannotDraw) {
       const canvas = this.#factory(WARNING_SIGN_WIDTH + PADDING * 2, CONTEXT_GAUGE_HEIGHT);
       const context = canvas?.getContext('2d');
-      if (!canvas || !context) return undefined;
+      if (!canvas || !context) {
+        this.#cannotDraw = true;
+        return undefined;
+      }
       context.fillStyle = 'rgba(5, 2, 10, 0.75)';
       context.fillRect(0, 0, canvas.width, canvas.height);
       this.#paintBitmap(context, HOURGLASS, PADDING, PADDING, mix(this.#theme.context.fill, '#ffffff', 0.35));

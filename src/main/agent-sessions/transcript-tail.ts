@@ -21,6 +21,14 @@ export class TranscriptTail {
 
   /** The entries appended since the last read, or `null` when the file is gone. Lines that aren't JSON are skipped. */
   async readNew(file: string): Promise<unknown[] | null> {
+    return (await this.read(file))?.entries ?? null;
+  }
+
+  /**
+   * Like `readNew`, and says whether this read started afresh: the first read, a gap too big to read whole, or a
+   * file that shrank. Whatever was folded from earlier reads may then have missed entries in between.
+   */
+  async read(file: string): Promise<{ entries: unknown[]; restarted: boolean } | null> {
     let size: number;
     try {
       size = (await stat(file)).size;
@@ -29,8 +37,10 @@ export class TranscriptTail {
       return null;
     }
 
-    const { start, pending, skipFirstLine } = readPlan(this.#files.get(file), size);
-    if (start >= size) return [];
+    const tracked = this.#files.get(file);
+    const { start, pending, skipFirstLine } = readPlan(tracked, size);
+    const restarted = tracked === undefined || start !== tracked.offset;
+    if (start >= size) return { entries: [], restarted };
 
     const bytes = Buffer.concat([pending, await readRange(file, start, size)]);
     const lastNewline = bytes.lastIndexOf(NEWLINE);
@@ -38,7 +48,7 @@ export class TranscriptTail {
     this.#files.set(file, { offset: size, pending: Buffer.from(bytes.subarray(lastNewline + 1)) });
 
     const lines = complete.toString('utf8').split('\n');
-    return parseLines(skipFirstLine ? lines.slice(1) : lines);
+    return { entries: parseLines(skipFirstLine ? lines.slice(1) : lines), restarted };
   }
 
   forget(file: string): void {
