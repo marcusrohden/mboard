@@ -171,7 +171,7 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
-  it('shows the conversation, read only, when Herdr is missing or not answering', async () => {
+  it('shows the conversation, read only, as not in Herdr when Herdr isn’t installed', async () => {
     const fake = fakeHerdr();
     fake.failures.list = new HerdrNotFoundError();
     fake.failures.get = new HerdrNotFoundError();
@@ -179,7 +179,7 @@ describe('AgentChatService', () => {
     const snapshot = await chat.watch(KEY());
     expect(snapshot).toMatchObject({
       status: null,
-      isHerdrAnswering: false,
+      isHerdrAnswering: true,
       entries: [{ kind: 'you', text: 'build the thing' }],
     });
     await expect(chat.send(KEY(), 'hi')).rejects.toBeInstanceOf(HerdrNotFoundError);
@@ -190,7 +190,7 @@ describe('AgentChatService', () => {
     const fake = fakeHerdr();
     fake.failures.list = new HerdrCommandError(HERDR_TIMED_OUT);
     const chat = createService(fake);
-    await chat.watch(KEY());
+    expect((await chat.watch(KEY())).isHerdrAnswering).toBe(false);
     await chat.poll();
     expect(fake.calls.list).toBe(1);
     delete fake.failures.list;
@@ -255,15 +255,25 @@ describe('AgentChatService', () => {
   it('shows the terminal while blocked, and answers with one key, only while blocked', async () => {
     const fake = fakeHerdr('blocked');
     const chat = createService(fake);
-    expect((await chat.watch(KEY())).screen).toContain('Do you want to proceed?');
-    await expect(chat.answer(KEY(), ['1', 'enter'])).rejects.toThrow(ChatMessage.oneKey);
-    await chat.answer(KEY(), ['1']);
-    await expect(chat.answer(KEY(), ['1'])).rejects.toThrow(ChatMessage.screenUnchanged);
-    fake.terminal.screen = 'Run this command?\n❯ 1. Yes\n  2. No';
-    await chat.answer(KEY(), ['2']);
+    const shown = (await chat.watch(KEY())).screen ?? '';
+    expect(shown).toContain('Do you want to proceed?');
+    await expect(chat.answer(KEY(), ['1', 'enter'], shown)).rejects.toThrow(ChatMessage.oneKey);
+    await chat.answer(KEY(), ['up'], `${shown}  \n\n`);
+    await chat.answer(KEY(), ['up'], shown);
     fake.pane.status = 'idle';
-    await expect(chat.answer(KEY(), ['2'])).rejects.toThrow(ChatMessage.notBlocked);
-    expect(fake.pressed).toEqual([['1'], ['2']]);
+    await expect(chat.answer(KEY(), ['2'], shown)).rejects.toThrow(ChatMessage.notBlocked);
+    expect(fake.pressed).toEqual([['up'], ['up']]);
+    chat.close();
+  });
+
+  it('presses an answer key only while the terminal shows what the person saw, but Esc always', async () => {
+    const fake = fakeHerdr('blocked');
+    const chat = createService(fake);
+    const shown = (await chat.watch(KEY())).screen ?? '';
+    fake.terminal.screen = 'Run rm -rf build?\n❯ 1. Yes\n  2. No';
+    await expect(chat.answer(KEY(), ['1'], shown)).rejects.toThrow(ChatMessage.screenChanged);
+    await chat.answer(KEY(), ['esc'], shown);
+    expect(fake.pressed).toEqual([['esc']]);
     chat.close();
   });
 
@@ -368,7 +378,7 @@ describe('AgentChatService handoff', () => {
     ['an interrupt', prompt('[Request interrupted by user]')],
     ['an API error', { ...reply('API Error: overloaded'), isApiErrorMessage: true }],
     ['a message typed in the terminal', prompt('actually, wait')],
-  ])('stops, clearing nothing, on %s', async (_case, entry) => {
+  ])('stops, clearing nothing, on %s', async (name, entry) => {
     const fake = fakeHerdr();
     const chat = createService(fake);
     await chat.command(KEY(), 'handoff');
@@ -376,7 +386,7 @@ describe('AgentChatService handoff', () => {
     await appendFile(transcript, line(reply('ok')));
     await chat.stepHandoffs();
     expect(fake.typed).toEqual([HANDOFF_PROMPT]);
-    expect(notices).toEqual([HandoffMessage.stopped]);
+    expect(notices).toEqual([name === 'an API error' ? HandoffMessage.failedTurn : HandoffMessage.stopped]);
     chat.close();
   });
 
@@ -393,9 +403,46 @@ describe('AgentChatService handoff', () => {
     fake.pane.status = 'idle';
     await chat.command(KEY(), 'handoff');
     fake.pane.status = 'blocked';
-    await chat.answer(KEY(), ['esc']);
+    await chat.answer(KEY(), ['esc'], '');
     expect(notices).toEqual([HandoffMessage.stopped, HandoffMessage.stopped]);
     expect(fake.typed).toEqual([HANDOFF_PROMPT, HANDOFF_PROMPT]);
+    chat.close();
+  });
+
+  it('does nothing more for a handoff stopped while one of its steps waited on Herdr', async () => {
+    const fake = fakeHerdr();
+    const chat = createService(fake);
+    await chat.command(KEY(), 'handoff');
+    fake.pane.status = 'working';
+    await chat.stepHandoffs();
+    await appendFile(transcript, line(reply('the note')));
+    let answer = (): void => undefined;
+    const reading = fake.herdr.get;
+    fake.herdr.get = (paneId) =>
+      new Promise((resolve) => {
+        answer = () => void reading(paneId).then(resolve);
+      });
+    const step = chat.stepHandoffs();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    fake.herdr.get = reading;
+    await chat.interrupt(KEY());
+    fake.pane.status = 'idle';
+    answer();
+    await step;
+    expect(fake.typed).toEqual([HANDOFF_PROMPT]);
+    expect(notices).toEqual([HandoffMessage.stopped]);
+
+    await chat.command(KEY(), 'handoff');
+    expect((await chat.watch(KEY())).handoff).toBe('writing');
+    chat.close();
+  });
+
+  it('clears nothing when Claude’s note is too long to send on', async () => {
+    const fake = fakeHerdr();
+    const chat = createService(fake);
+    await clearWithNote(chat, fake, 'x'.repeat(20_000));
+    expect(fake.typed).toEqual([HANDOFF_PROMPT]);
+    expect(notices).toEqual([HandoffMessage.tooLong]);
     chat.close();
   });
 
@@ -508,7 +555,8 @@ describe('AgentChatService handoff', () => {
     fake.failures.prompt = new HerdrCommandError(null);
     await chat.stepHandoffs();
     expect(notices).toEqual([HandoffMessage.noteFailed]);
-    expect((await chat.watch(KEY())).unsentNote).toBe(continuationPrompt('the note'));
+    expect((await chat.watch(KEY())).unsentNote).toBeNull();
+    expect((await chat.watch(NEXT_KEY())).unsentNote).toBe(continuationPrompt('the note'));
     chat.close();
   });
 

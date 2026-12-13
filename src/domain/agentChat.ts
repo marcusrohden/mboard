@@ -143,25 +143,30 @@ export function foldChat(previous: readonly ChatEntry[], entries: readonly unkno
 
 /**
  * How far the reading of a handoff note has got: `waiting` for the ask, Claude `writing`, its turn ended with the
- * note `written`, or `abandoned` when the turn was interrupted, failed, or the person sent something else.
+ * note `written` (more blocks of that last message may follow), the note `final` once anything else follows it,
+ * `abandoned` when the turn was interrupted or the person sent something else, or `failed` when the turn ended in a
+ * reply Claude Code wrote itself, such as an API error or a usage limit.
  */
-export type HandoffNoteState = 'waiting' | 'writing' | 'written' | 'abandoned';
+export type HandoffNoteState = 'waiting' | 'writing' | 'written' | 'final' | 'abandoned' | 'failed';
 
-/** A handoff note as read so far: its state, and Claude's text since its last tool call. */
+/** A handoff note as read so far: its state, Claude's text since its last tool call, and the message that ended it. */
 export interface HandoffNoteReading {
   state: HandoffNoteState;
   parts: readonly string[];
+  /** The id of the message that ended Claude's turn, whose later blocks still belong to the note. */
+  endedBy: string | null;
 }
 
-export const NO_HANDOFF_NOTE: HandoffNoteReading = { state: 'waiting', parts: [] };
+export const NO_HANDOFF_NOTE: HandoffNoteReading = { state: 'waiting', parts: [], endedBy: null };
 
 const SYNTHETIC_MODEL = '<synthetic>';
+const TOOL_CALLS = new Set(['tool_use', 'server_tool_use']);
 
 const normalised = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /** Whether an entry is the note Claude Code leaves when the person interrupts a turn. */
 function isInterruptNote(entry: Entry): boolean {
-  if (entry['type'] !== 'user' || entry['isSidechain'] === true) return false;
+  if (entry['type'] !== 'user') return false;
   return INTERRUPTED.test(withoutPastedText(textOfBlocks(blocksOf(entry))).trim());
 }
 
@@ -171,25 +176,49 @@ function isSyntheticReply(entry: Entry): boolean {
   return entry['isApiErrorMessage'] === true || (isRecord(message) && message['model'] === SYNTHETIC_MODEL);
 }
 
+function messageIdOf(entry: Entry): string | null {
+  const message = entry['message'];
+  return isRecord(message) && typeof message['id'] === 'string' ? message['id'] : null;
+}
+
+/** Whether an entry hands Claude something new to work on: anything from the person or the harness but a tool result. */
+function isNewInput(entry: Entry): boolean {
+  if (entry['type'] === 'attachment') return true;
+  if (entry['type'] !== 'user') return false;
+  return !blocksOf(entry).some((block) => block['type'] === 'tool_result');
+}
+
 function readReply(reading: HandoffNoteReading, entry: Entry): HandoffNoteReading {
-  if (isSyntheticReply(entry)) return { state: 'abandoned', parts: [] };
+  if (isSyntheticReply(entry)) return { state: 'failed', parts: [], endedBy: null };
   let parts = [...reading.parts];
   for (const block of blocksOf(entry)) {
-    if (block['type'] === 'tool_use') parts = [];
+    if (typeof block['type'] === 'string' && TOOL_CALLS.has(block['type'])) parts = [];
     if (block['type'] === 'text' && typeof block['text'] === 'string' && block['text'].trim() !== '') {
       parts.push(block['text'].trim());
     }
   }
   const message = entry['message'];
   const hasEndedTurn = isRecord(message) && message['stop_reason'] === 'end_turn';
-  return { state: hasEndedTurn ? 'written' : 'writing', parts };
+  if (!hasEndedTurn) return { state: 'writing', parts, endedBy: null };
+  return { state: 'written', parts, endedBy: reading.endedBy ?? messageIdOf(entry) };
+}
+
+/** Reads one entry once the turn has ended: blocks of the same last message still count, anything else ends it. */
+function readAfterTurn(reading: HandoffNoteReading, entry: Entry): HandoffNoteReading {
+  const isSameMessage =
+    entry['type'] === 'assistant' && reading.endedBy !== null && messageIdOf(entry) === reading.endedBy;
+  if (isSameMessage) return readReply(reading, entry);
+  if (entry['type'] === 'assistant' || isNewInput(entry)) return { ...reading, state: 'final' };
+  return reading;
 }
 
 /**
  * Reads newly appended transcript entries, oldest first, for Claude's handoff note: what Claude says after the
  * person's message that is exactly `ask`, from its last tool call to the end of its turn, so a preamble before it
- * looked around is left out. An interrupt, a reply Claude Code wrote itself (an API error), or any other message
- * from the person abandons the note. A later sight of the ask starts it again. Pure: returns a new reading.
+ * looked around is left out. Claude Code writes a message one block per entry, so the blocks of the message that
+ * ended the turn all count; whatever follows them, such as a turn a background task's notice starts, doesn't. An
+ * interrupt or any other message from the person while Claude writes abandons the note, and a reply Claude Code
+ * wrote itself fails it. A later sight of the ask starts it again. Pure: returns a new reading.
  */
 export function readHandoffNote(
   reading: HandoffNoteReading,
@@ -202,11 +231,13 @@ export function readHandoffNote(
     if (!isRecord(entry) || entry['isSidechain'] === true) continue;
     const sent = sentMessageOf(entry);
     if (sent !== null && normalised(sent) === target) {
-      next = { state: 'writing', parts: [] };
-    } else if (next.state === 'waiting' || next.state === 'abandoned') {
+      next = { state: 'writing', parts: [], endedBy: null };
+    } else if (next.state === 'written') {
+      next = readAfterTurn(next, entry);
+    } else if (next.state !== 'writing') {
       continue;
     } else if (sent !== null || isInterruptNote(entry)) {
-      next = { state: 'abandoned', parts: [] };
+      next = { state: 'abandoned', parts: [], endedBy: null };
     } else if (entry['type'] === 'assistant') {
       next = readReply(next, entry);
     }
@@ -216,7 +247,8 @@ export function readHandoffNote(
 
 /** The note, once Claude's turn has ended with one written, else `null`. */
 export function handoffNoteOf(reading: HandoffNoteReading): string | null {
-  return reading.state === 'written' && reading.parts.length > 0 ? reading.parts.join('\n\n') : null;
+  const hasEnded = reading.state === 'written' || reading.state === 'final';
+  return hasEnded && reading.parts.length > 0 ? reading.parts.join('\n\n') : null;
 }
 
 const TAB = 0x09;

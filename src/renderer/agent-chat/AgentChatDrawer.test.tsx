@@ -121,7 +121,7 @@ describe('the chat drawer', () => {
     let finish = (): void => undefined;
     fake.api.answerAgentChat.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
     await user.click(drawer.getByRole('button', { name: 'Press 1' }));
-    expect(fake.api.answerAgentChat).toHaveBeenCalledWith(KEY, ['1']);
+    expect(fake.api.answerAgentChat).toHaveBeenCalledWith(KEY, ['1'], 'Do you want to proceed?\n❯ 1. Yes');
     expect((drawer.getByRole('button', { name: 'Press 2' }) as HTMLButtonElement).disabled).toBe(true);
     act(() => finish());
     await waitFor(() =>
@@ -150,6 +150,7 @@ describe('the chat drawer', () => {
       }),
     );
     expect(fake.api.commandAgentChat).toHaveBeenCalledWith(KEY, 'handoff');
+    await waitFor(() => expect(document.activeElement).toBe(drawer.getByRole('heading', { name: 'mboard' })));
 
     const next = '/Users/me/.claude:99999999-2222-3333-4444-555555555555';
     act(() => fake.pushAgentChat(chat({ continuedAs: next })));
@@ -226,7 +227,7 @@ describe('the chat drawer', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Chat with mboard' }));
   });
 
-  it('starts with an empty reply box when it moves to another session', async () => {
+  it('starts with an empty reply box when it moves to another session, catching focus that fell out', async () => {
     const { drawer, fake, user } = await openChat();
     await user.type(drawer.getByRole('textbox', { name: 'Message' }), 'half written');
     const next = '/Users/me/.claude:99999999-2222-3333-4444-555555555555';
@@ -234,6 +235,6 @@ describe('the chat drawer', () => {
     await waitFor(() => expect(fake.api.watchAgentChat).toHaveBeenLastCalledWith(next));
     const box = (await screen.findByRole('textbox', { name: 'Message' })) as HTMLTextAreaElement;
     expect(box.value).toBe('');
-    expect(document.activeElement?.tagName).not.toBe('H2');
+    expect(document.activeElement?.tagName).toBe('H2');
   });
 });

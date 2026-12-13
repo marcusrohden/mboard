@@ -21,6 +21,7 @@ import {
   readAgentSessionKey,
   readChatCommand,
   readChatKeys,
+  readChatScreen,
   readChatText,
   readAgentSettings,
   readBoolean,
@@ -233,8 +234,8 @@ function agentChatHandlers({ agentChat }: InvokeHandlerDependencies) {
     interruptAgentChat: async (...args: unknown[]) =>
       agentChat.interrupt(readAgentSessionKey(expectArguments(args, 1)[0])),
     answerAgentChat: async (...args: unknown[]) => {
-      const [key, keys] = expectArguments(args, 2);
-      await agentChat.answer(readAgentSessionKey(key), readChatKeys(keys));
+      const [key, keys, shown] = expectArguments(args, 3);
+      await agentChat.answer(readAgentSessionKey(key), readChatKeys(keys), readChatScreen(shown));
     },
     commandAgentChat: async (...args: unknown[]) => {
       const [key, command] = expectArguments(args, 2);

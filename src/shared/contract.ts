@@ -264,8 +264,11 @@ export interface MboardInvokeApi {
   sendAgentChat(key: string, text: string): Promise<void>;
   /** Presses Esc in the session, which stops Claude's turn. */
   interruptAgentChat(key: string): Promise<void>;
-  /** Presses `keys` in the session, to answer the prompt it is blocked at. */
-  answerAgentChat(key: string, keys: ChatKey[]): Promise<void>;
+  /**
+   * Presses `keys` in the session, to answer the prompt it is blocked at, only while its terminal still shows
+   * `shown`, the screen the person answered.
+   */
+  answerAgentChat(key: string, keys: ChatKey[], shown: string): Promise<void>;
   /** Compacts or clears the session, or hands off to a fresh session and clears this one. */
   commandAgentChat(key: string, command: ChatCommand): Promise<void>;
 

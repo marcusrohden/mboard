@@ -186,21 +186,26 @@ describe('readHandoffNote', () => {
       ],
       ASK,
     );
-    expect(reading).toEqual({ state: 'writing', parts: [] });
+    expect(reading).toEqual({ state: 'writing', parts: [], endedBy: null });
   });
 
   it.each([
-    ['an interrupt', typed('i1', [{ type: 'text', text: '[Request interrupted by user]' }])],
-    ['an API error', { ...ended('e1', [{ type: 'text', text: 'API Error: overloaded' }]), isApiErrorMessage: true }],
+    ['an interrupt', 'abandoned', typed('i1', [{ type: 'text', text: '[Request interrupted by user]' }])],
+    [
+      'an API error',
+      'failed',
+      { ...ended('e1', [{ type: 'text', text: 'API Error: overloaded' }]), isApiErrorMessage: true },
+    ],
     [
       'a usage limit',
+      'failed',
       {
         ...ended('e2', [{ type: 'text', text: 'Limit reached' }]),
         message: { model: '<synthetic>', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Limit reached' }] },
       },
     ],
-    ['another message', typed('u2', 'actually, wait')],
-  ])('abandons the note on %s', (_case, entry) => {
+    ['another message', 'abandoned', typed('u2', 'actually, wait')],
+  ])('gives up the note on %s', (_case, state, entry) => {
     const reading = readHandoffNote(
       NO_HANDOFF_NOTE,
       [
@@ -211,8 +216,46 @@ describe('readHandoffNote', () => {
       ],
       ASK,
     );
-    expect(reading.state).toBe('abandoned');
+    expect(reading.state).toBe(state);
     expect(handoffNoteOf(reading)).toBeNull();
+  });
+
+  it('keeps every block of the message that ended the turn, and nothing after it', () => {
+    const block = (uuid: string, id: string, content: unknown[]) => {
+      const entry = ended(uuid, content);
+      return { ...entry, message: { ...entry.message, id } };
+    };
+    const reading = readHandoffNote(
+      NO_HANDOFF_NOTE,
+      [
+        asked,
+        block('b1', 'msg_1', [{ type: 'thinking', thinking: '' }]),
+        block('b2', 'msg_1', [{ type: 'text', text: '## The note' }]),
+        typed('n1', '<task-notification><task-id>t</task-id></task-notification>'),
+        { ...typed('m1', 'Another Claude session sent a message'), isMeta: true },
+        block('b3', 'msg_2', [{ type: 'tool_use', id: 't', name: 'Read', input: {} }]),
+        block('b4', 'msg_3', [{ type: 'text', text: 'Background tests passed.' }]),
+      ],
+      ASK,
+    );
+    expect(reading.state).toBe('final');
+    expect(handoffNoteOf(reading)).toBe('## The note');
+  });
+
+  it('drops a preamble before a server tool call too', () => {
+    const reading = readHandoffNote(
+      NO_HANDOFF_NOTE,
+      [
+        asked,
+        reply('a1', [
+          { type: 'text', text: 'Searching first.' },
+          { type: 'server_tool_use', id: 's', name: 'web_search' },
+        ]),
+        ended('a2', [{ type: 'text', text: 'The note.' }]),
+      ],
+      ASK,
+    );
+    expect(handoffNoteOf(reading)).toBe('The note.');
   });
 });
 

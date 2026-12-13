@@ -387,7 +387,7 @@ export interface AgentChat {
   /** @throws Error with a user-presentable message when the message can't be sent. */
   send(key: string, text: string): Promise<void>;
   interrupt(key: string): Promise<void>;
-  answer(key: string, keys: readonly ChatKey[]): Promise<void>;
+  answer(key: string, keys: readonly ChatKey[], shown: string): Promise<void>;
   command(key: string, command: ChatCommand): Promise<void>;
   close(): void;
 }

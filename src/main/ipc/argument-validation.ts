@@ -324,7 +324,9 @@ export function readProfileName(value: unknown): string {
  */
 export function readChatText(value: unknown): string {
   const text = readString(value, 'the message');
-  if (text.trim().length > MAX_CHAT_MESSAGE_LENGTH) throw invalidRequest('the message is too long');
+  if (text.length > 2 * MAX_CHAT_MESSAGE_LENGTH || text.trim().length > MAX_CHAT_MESSAGE_LENGTH) {
+    throw invalidRequest('the message is too long');
+  }
   if (hasControlCharacters(text)) throw invalidRequest('the message must not hold control characters');
   return text;
 }
@@ -336,6 +338,14 @@ export function readChatKeys(value: unknown): ChatKey[] {
     throw invalidRequest(`the keys must be one of ${CHAT_KEYS.join(', ')}`);
   }
   return value;
+}
+
+/** The longest terminal screen the chat sends back with an answer, in characters. */
+const CHAT_SCREEN_MAX_LENGTH = 64 * 1024;
+
+/** The terminal screen the person answered, as the drawer showed it. */
+export function readChatScreen(value: unknown): string {
+  return readBoundedString(value, 'the screen', CHAT_SCREEN_MAX_LENGTH);
 }
 
 /** A chat command: compact, clear or handoff. */

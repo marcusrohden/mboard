@@ -33,6 +33,11 @@ interface PendingMessage {
   after: string | null;
 }
 
+/** Whether focus has fallen out of everything, as when what held it was removed or disabled. */
+function isFocusLost(): boolean {
+  return document.activeElement === null || document.activeElement === document.body;
+}
+
 function lastSentId(entries: readonly ChatEntry[] | undefined): string | null {
   return entries?.findLast((entry) => entry.kind === 'you')?.id ?? null;
 }
@@ -86,7 +91,8 @@ type InFlight = 'stop' | 'answer' | 'command' | null;
  * The chat drawer (ADR 0027): one session's conversation, and, for one running in Herdr, a box to reply, Stop to
  * interrupt Claude's turn, answers to the prompt it is waiting at, and Hand off & clear, Compact and Clear. Mount it
  * keyed by `chatKey`, so nothing typed for one session is sent to another. When the person opens it, focus moves to
- * its title; Esc closes it unless they are typing.
+ * its title, as it does when focus falls out after following a pane or confirming a command; Esc closes it unless
+ * they are typing.
  */
 export function AgentChatDrawer({ chatKey, session, onClose, onContinue, takesFocus }: AgentChatDrawerProps) {
   const { snapshot: chat, error } = useAgentChat(chatKey);
@@ -98,8 +104,12 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue, takesFo
   const titleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    if (takesFocus) titleRef.current?.focus();
+    if (takesFocus || isFocusLost()) titleRef.current?.focus();
   }, [takesFocus]);
+
+  useEffect(() => {
+    if (confirming === null && isFocusLost()) titleRef.current?.focus();
+  }, [confirming]);
 
   useEffect(() => {
     if (chat?.continuedAs) onContinue(chat.continuedAs);
@@ -151,6 +161,7 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue, takesFo
   const status = chat?.status ?? null;
   const isAnswering = chat?.isHerdrAnswering ?? true;
   const isHandingOff = chat?.handoff != null;
+  const hasCleared = chat?.handoff === 'clearing' || chat?.handoff === 'continuing';
   const canSend = status !== null && status !== 'blocked' && !isHandingOff;
   const canCommand = (status === 'idle' || status === 'done') && !isHandingOff && inFlight === null;
   const name = session?.label ?? 'Agent';
@@ -170,7 +181,7 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue, takesFo
         </div>
         {status !== null && (
           <Button
-            disabled={status !== 'working' || inFlight !== null}
+            disabled={status !== 'working' || inFlight !== null || hasCleared}
             onClick={() => void runOnce('stop', () => getMboardApi().interruptAgentChat(chatKey))}
           >
             Stop turn
@@ -214,7 +225,7 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue, takesFo
         <BlockedPrompt
           screen={chat.screen}
           isEnabled={inFlight === null}
-          onAnswer={(keys) => void runOnce('answer', () => getMboardApi().answerAgentChat(chatKey, keys))}
+          onAnswer={(keys, shown) => void runOnce('answer', () => getMboardApi().answerAgentChat(chatKey, keys, shown))}
         />
       )}
       {status === null && chat !== null && (
@@ -346,7 +357,7 @@ function BlockedPrompt({
 }: {
   screen: string;
   isEnabled: boolean;
-  onAnswer: (keys: ChatKey[]) => void;
+  onAnswer: (keys: ChatKey[], shown: string) => void;
 }) {
   return (
     <section className={styles.blocked} aria-label="Claude is waiting on you">
@@ -358,7 +369,7 @@ function BlockedPrompt({
             variant="quiet"
             aria-label={`Press ${key === 'up' ? 'Up' : key === 'down' ? 'Down' : label}`}
             disabled={!isEnabled}
-            onClick={() => onAnswer([key])}
+            onClick={() => onAnswer([key], screen)}
           >
             {label}
           </Button>

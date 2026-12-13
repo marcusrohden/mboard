@@ -8,7 +8,7 @@ import {
   type ChatEntry,
   type ChatKey,
 } from '../../domain';
-import { HERDR_TIMED_OUT, HerdrCommandError } from '../agent-sessions/herdr';
+import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError } from '../agent-sessions/herdr';
 import { TranscriptLocator } from '../agent-sessions/transcript-locator';
 import { TranscriptTail } from '../agent-sessions/transcript-tail';
 import { HandoffMessage, Handoffs } from './handoffs';
@@ -49,7 +49,7 @@ export const ChatMessage = {
   handoffRunning: HandoffMessage.running,
   handoffCleared: 'The handoff has already cleared the session. Wait for it to finish.',
   actionRunning: 'Wait for the last action to finish.',
-  screenUnchanged: 'Wait for the terminal to show what that key did before pressing another.',
+  screenChanged: 'The prompt changed since you saw it. Check it and answer again.',
 };
 
 interface Watched {
@@ -73,6 +73,17 @@ interface Watched {
 interface Continuation {
   record: AgentSessionRecord;
   paneId: string;
+}
+
+/** Whether two reads of a terminal show the same thing, ignoring trailing spaces and blank lines. */
+function sameScreen(one: string, other: string): boolean {
+  const lines = (screen: string): string =>
+    screen
+      .split('\n')
+      .map((line) => line.trimEnd())
+      .join('\n')
+      .trimEnd();
+  return lines(one) === lines(other);
 }
 
 function configDirOf(key: string): string {
@@ -107,8 +118,6 @@ export class AgentChatService {
   readonly #continuations = new Map<string, Continuation>();
   /** The panes an action is under way in, so a second can't act on what the first is changing. */
   readonly #busyPanes = new Set<string>();
-  /** What each pane's terminal showed when a key was last pressed to answer it. */
-  readonly #answeredScreens = new Map<string, string>();
   #watched: Watched | null = null;
   #watchedUntil = 0;
   #timer: ReturnType<typeof setInterval> | null = null;
@@ -172,7 +181,7 @@ export class AgentChatService {
       this.#refuseDuringHandoff(agent);
       if (agent.status === 'blocked') throw new Error(ChatMessage.blocked);
       await this.#prompt(agent, trimmed);
-      this.#handoffs.forgetUnsentNote(agent.paneId);
+      this.#handoffs.forgetUnsentNote(agent.paneId, agent.sessionId);
     });
   }
 
@@ -191,21 +200,21 @@ export class AgentChatService {
   }
 
   /**
-   * Presses one key to answer the prompt the session is blocked at. A key is pressed only once the terminal shows
-   * something other than what it showed for the last one, so a second press can't answer a prompt the person never
-   * saw. Esc stops a handoff whose note Claude is writing, as Stop does.
+   * Presses one key to answer the prompt the session is blocked at, only while the terminal shows what the person
+   * saw when they chose it, `shown`, so a key can't answer a prompt they never saw. Esc, which only backs out, is
+   * pressed whatever the terminal shows, and stops a handoff whose note Claude is writing, as Stop does.
    */
-  async answer(key: string, keys: readonly ChatKey[]): Promise<void> {
+  async answer(key: string, keys: readonly ChatKey[], shown: string): Promise<void> {
     if (keys.length !== 1) throw new Error(ChatMessage.oneKey);
     await this.#act(key, async (agent) => {
       if (agent.status !== 'blocked') throw new Error(ChatMessage.notBlocked);
-      const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
-      if (screen === null || screen === this.#answeredScreens.get(agent.paneId)) {
-        throw new Error(ChatMessage.screenUnchanged);
+      if (keys[0] === 'esc') {
+        this.#handoffs.cancel(agent.paneId);
+      } else {
+        const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+        if (screen === null || sameScreen(screen, shown) === false) throw new Error(ChatMessage.screenChanged);
       }
-      if (keys[0] === 'esc') this.#handoffs.cancel(agent.paneId);
       await this.#sendKeys(agent, keys);
-      this.#answeredScreens.set(agent.paneId, screen);
     });
   }
 
@@ -218,7 +227,7 @@ export class AgentChatService {
       if (command === 'compact') await this.#prompt(agent, '/compact');
       if (command === 'clear') await this.#prompt(agent, '/clear');
       if (command === 'handoff') await this.#startHandoff(key, agent);
-      this.#handoffs.forgetUnsentNote(agent.paneId);
+      this.#handoffs.forgetUnsentNote(agent.paneId, agent.sessionId);
     });
   }
 
@@ -328,9 +337,9 @@ export class AgentChatService {
 
   /**
    * Reads what Herdr says the session's pane is doing. A pane that now runs another session has moved on, after a
-   * clear or a handoff: the snapshot names that session, and the pane keeps being followed. Herdr missing or not
-   * answering leaves the session read only, and Herdr is asked again only now and then, as it is for a session it
-   * doesn't run.
+   * clear or a handoff: the snapshot names that session, and the pane keeps being followed. Herdr not installed
+   * counts as the session not running in Herdr; Herdr not answering is told apart. Either way the session is read
+   * only, and Herdr is asked again only now and then, as it is for a session it doesn't run.
    */
   async #readAgent(watched: Watched): Promise<void> {
     const { herdr, elapsed, lookupMs } = this.#options;
@@ -344,14 +353,13 @@ export class AgentChatService {
         if (agent === null) watched.lookupAt = elapsed() + lookupMs;
       }
       if (agent !== null) this.#noteContinuation(watched, agent);
-      if (agent?.status !== 'blocked' && watched.paneId !== null) this.#answeredScreens.delete(watched.paneId);
       watched.agent = agent;
       watched.isHerdrAnswering = true;
       watched.screen = agent?.status === 'blocked' ? await herdr.screen(agent.paneId).catch(() => null) : null;
-    } catch {
+    } catch (error) {
       watched.agent = null;
       watched.screen = null;
-      watched.isHerdrAnswering = false;
+      watched.isHerdrAnswering = error instanceof HerdrNotFoundError;
       watched.lookupAt = elapsed() + lookupMs;
     }
   }
@@ -462,7 +470,7 @@ export class AgentChatService {
       handoff: this.#handoffs.stageOf(watched.paneId),
       continuedAs: watched.continuedAs,
       isHerdrAnswering: watched.isHerdrAnswering,
-      unsentNote: this.#handoffs.unsentNoteOf(watched.paneId),
+      unsentNote: this.#handoffs.unsentNoteOf(watched.record.sessionId),
     };
   }
 
