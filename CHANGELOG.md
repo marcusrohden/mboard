@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.26.0](https://github.com/marcusrohden/mboard/compare/v0.25.0...v0.26.0) (2026-12-13)
+
+### Features
+
+* start new agents in Herdr from the Agents view ([#59](https://github.com/marcusrohden/mboard/pull/59)) ([4c31d93](https://github.com/marcusrohden/mboard/commit/4c31d93f780a1f778c73101db92fef3f5643426c))
+
 ## [0.25.0](https://github.com/marcusrohden/mboard/compare/v0.24.0...v0.25.0) (2026-12-13)
 
 ### Features
