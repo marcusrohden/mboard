@@ -34,4 +34,15 @@ export const PASTEL_NIGHT_THEME: CityTheme = {
     waiting: { name: 'NEEDS YOU', tower: 'WAIT', neon: '#eab868' },
     idle: { name: 'KAFE 24/7', tower: 'CAFE', neon: '#f3a07e' },
   },
+  hq: {
+    backdrop: '#0e0f17',
+    floor: '#1b1e2e',
+    floorLine: '#23273b',
+    wall: '#2c3048',
+    wallTop: '#454a6b',
+    desk: '#33375a',
+    deskEdge: '#4a5078',
+    metal: '#262a40',
+    glow: 0.14,
+  },
 };

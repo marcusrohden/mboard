@@ -9,6 +9,7 @@ import styles from './AgentsView.module.css';
 
 const LAYOUTS: readonly { layout: AgentsLayout; label: string }[] = [
   { layout: 'city', label: 'City' },
+  { layout: 'hq', label: 'HQ' },
   { layout: 'cards', label: 'Cards' },
 ];
 
@@ -66,8 +67,14 @@ export function AgentsView() {
             don&apos;t show here.
           </p>
         )}
-        {layout === 'city' ? (
-          <AgentsCity sessions={snapshot.sessions} now={snapshot.now} actions={actions} onChat={openChat} />
+        {layout !== 'cards' ? (
+          <AgentsCity
+            scene={layout === 'hq' ? 'hq' : 'street'}
+            sessions={snapshot.sessions}
+            now={snapshot.now}
+            actions={actions}
+            onChat={openChat}
+          />
         ) : (
           snapshot.sessions.length > 0 && (
             <div className={styles.grid}>

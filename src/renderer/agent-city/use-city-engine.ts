@@ -2,24 +2,35 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import type { AgentSession } from '../../domain';
 import { cityAgentsOf } from './city-agents';
 import { CityEngine } from './city-engine';
+import type { CitySceneFactory, CitySceneKind } from './city-scene';
+import { createHqScene } from './hq-scene';
+import { StreetScene } from './street-scene';
 import type { CityTheme } from './city-theme';
 import type { Point } from './street-scene';
 
 const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
 
+const SCENES: Readonly<Record<CitySceneKind, CitySceneFactory>> = {
+  street: (theme) => new StreetScene(theme),
+  hq: createHqScene,
+};
+
 /**
- * Runs a `CityEngine` on the canvas for as long as the component is mounted: it follows the document's visibility
+ * Runs a `CityEngine` drawing `scene` on the canvas for as long as the component is mounted, starting afresh when the
+ * scene changes: it follows the document's visibility
  * and the reduced-motion preference, takes in every snapshot's sessions, fills `size`, and outlines `selectedKey`. Returns the
  * engine, for hit-testing, and where the selected agent stands, which changes as it walks.
  */
 export function useCityEngine(
   canvasRef: RefObject<HTMLCanvasElement | null>,
   {
+    scene,
     sessions,
     theme,
     selectedKey,
     size,
   }: {
+    scene: CitySceneKind;
     sessions: readonly AgentSession[];
     theme: CityTheme;
     selectedKey: string | null;
@@ -34,7 +45,7 @@ export function useCityEngine(
   useEffect(() => {
     const canvas = canvasRef.current;
     if (canvas === null) return;
-    const engine = new CityEngine(canvas, { theme, onSelectedMoved: setSelectedAnchor });
+    const engine = new CityEngine(canvas, { theme, createScene: SCENES[scene], onSelectedMoved: setSelectedAnchor });
     engine.resize(sizeRef.current.width, sizeRef.current.height, sizeRef.current.pixelScale);
     engineRef.current = engine;
     const motion = window.matchMedia(REDUCED_MOTION);
@@ -50,15 +61,15 @@ export function useCityEngine(
       engine.dispose();
       engineRef.current = null;
     };
-  }, [canvasRef, theme]);
+  }, [canvasRef, theme, scene]);
 
   useEffect(() => {
     engineRef.current?.setAgents(cityAgentsOf(sessions, theme));
-  }, [sessions, theme]);
+  }, [sessions, theme, scene]);
 
   useEffect(() => {
     engineRef.current?.select(selectedKey);
-  }, [selectedKey]);
+  }, [selectedKey, scene]);
 
   useLayoutEffect(() => {
     engineRef.current?.resize(size.width, size.height, size.pixelScale);

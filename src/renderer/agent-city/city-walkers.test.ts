@@ -108,7 +108,7 @@ describe('CityWalkers', () => {
     walkers.sync([]);
     walkers.advance(100, 0.1);
 
-    growing.resize({ left: -500, right: 980, top: -300 });
+    growing.resize({ left: -500, right: 980, top: -300, bottom: 270 });
     walkers.rerouteLeavers();
     expect(walkers.get('a')?.path.at(-1)).toEqual({ x: 994, y: 234 });
     expect(walkers.get('s/1')?.path.at(-1)?.y).toBe(-312);

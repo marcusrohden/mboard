@@ -5,6 +5,7 @@ import { SUBAGENT_STATE_LABELS, sessionName } from '../agent-sessions/agent-sess
 import type { AgentSessionActions } from '../agent-sessions/use-agent-session-actions';
 import { useLightDismiss } from '../ui/use-light-dismiss';
 import { CityAgentList, subagentLabel } from './CityAgentList';
+import type { CitySceneKind } from './city-scene';
 import type { Point } from './street-scene';
 import { ACTIVE_CITY_THEME } from './themes';
 import { useCityEngine } from './use-city-engine';
@@ -18,6 +19,8 @@ const POPOVER_MIN_ROOM_ABOVE = 300;
 const POPOVER_LEFT_OF_AGENT = 40;
 
 interface AgentsCityProps {
+  /** Which scene to draw: the street or the HQ room (ADR 0028). */
+  scene: CitySceneKind;
   sessions: readonly AgentSession[];
   now: number;
   actions: AgentSessionActions;
@@ -61,7 +64,7 @@ function popoverPlacement(anchor: Point | undefined, { scale, width, height }: C
  * use, shows its card, with Open and Stop for a session. The canvas is drawn by `CityEngine` outside React, so a
  * frame never re-renders.
  */
-export function AgentsCity({ sessions, now, actions, onChat }: AgentsCityProps) {
+export function AgentsCity({ scene, sessions, now, actions, onChat }: AgentsCityProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -71,6 +74,7 @@ export function AgentsCity({ sessions, now, actions, onChat }: AgentsCityProps) 
   const [openedFromList, setOpenedFromList] = useState<string | null>(null);
   const fit = useFittedCity(boxRef);
   const { engineRef, selectedAnchor } = useCityEngine(canvasRef, {
+    scene,
     sessions,
     theme: ACTIVE_CITY_THEME,
     selectedKey: selectedKey ?? focusedKey,
@@ -114,7 +118,7 @@ export function AgentsCity({ sessions, now, actions, onChat }: AgentsCityProps) 
 
   const theme = ACTIVE_CITY_THEME;
   return (
-    <section className={styles.city} aria-label="Agents city">
+    <section className={styles.city} aria-label={scene === 'hq' ? 'Agents HQ' : 'Agents city'}>
       <div ref={boxRef} className={styles.box}>
         <div className={styles.stage} style={{ width: fit.width * fit.scale, height: fit.height * fit.scale }}>
           <div

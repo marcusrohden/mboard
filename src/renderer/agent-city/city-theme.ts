@@ -35,4 +35,17 @@ export interface CityTheme {
   /** The context bar over each agent: its track, its fill, and its fill and warning sign once context is high. */
   context: { track: string; fill: string; high: string };
   districts: Readonly<Record<CityStage, CityDistrictLook>>;
+  /** The HQ room (ADR 0028): its floor tiles, walls, furniture, the dark around it, and the light screens cast. */
+  hq: {
+    backdrop: string;
+    floor: string;
+    floorLine: string;
+    wall: string;
+    wallTop: string;
+    desk: string;
+    deskEdge: string;
+    metal: string;
+    /** How strongly a station's screens light the floor around it, 0 to 1. */
+    glow: number;
+  };
 }

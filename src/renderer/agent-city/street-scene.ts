@@ -1,4 +1,5 @@
 import { CITY_STAGES, type CityStage } from '../../domain';
+import type { CityScene, SceneBounds } from './city-scene';
 import type { CityTheme } from './city-theme';
 import { CITY_STAGE_WORDS } from './city-text';
 import { mix, seededRandom, toRgb } from './colour';
@@ -56,13 +57,6 @@ interface RainDrop {
   speed: number;
 }
 
-/** How far the canvas reaches around the street, in the street's own pixels: left of 0, right of it, above 0. */
-export interface SceneBounds {
-  left: number;
-  right: number;
-  top: number;
-}
-
 function districtLeft(stage: CityStage): number {
   return CITY_STAGES.indexOf(stage) * DISTRICT_WIDTH;
 }
@@ -73,7 +67,10 @@ function districtLeft(stage: CityStage): number {
  * `bounds` around it. Everything that never moves is painted once by `paintStatic`; `paintBehind` and
  * `paintInFront` add the few moving pixels each frame, around the agents.
  */
-export class StreetScene {
+export class StreetScene implements CityScene {
+  readonly width = CITY_WIDTH;
+  readonly height = CITY_HEIGHT;
+  readonly anchor = 'bottom';
   readonly #theme: CityTheme;
   readonly #flyingCars: Car[] = [
     { x: 0, y: 58, speed: 46, width: 10, height: 3, trail: true },
@@ -85,7 +82,7 @@ export class StreetScene {
   ];
   #rain: RainDrop[] = [];
   #isRaining = true;
-  #bounds: SceneBounds = { left: 0, right: CITY_WIDTH, top: 0 };
+  #bounds: SceneBounds = { left: 0, right: CITY_WIDTH, top: 0, bottom: CITY_HEIGHT };
   readonly #towerSigns: { x: number; y: number; width: number; height: number }[] = [];
 
   constructor(theme: CityTheme) {
@@ -129,7 +126,7 @@ export class StreetScene {
   }
 
   /** Sets how many raindrops fall: none when motion is reduced. */
-  setRain(isFalling: boolean): void {
+  setMotion(isFalling: boolean): void {
     this.#isRaining = isFalling;
     this.#matchRainToArea();
   }
@@ -174,7 +171,7 @@ export class StreetScene {
   }
 
   /** Paints what passes in front of agents: road traffic and rain. */
-  paintInFront(context: CanvasRenderingContext2D, step: number): void {
+  paintInFront(context: CanvasRenderingContext2D, _seconds: number, step: number): void {
     this.#paintCars(context, this.#roadCars, step);
     context.fillStyle = this.#theme.rain.colour;
     context.globalAlpha = 0.45;

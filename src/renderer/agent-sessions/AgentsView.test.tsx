@@ -125,6 +125,17 @@ describe('the Agents view', () => {
     ).toBeTruthy();
   });
 
+  it('shows the agents in the HQ room when asked, and remembers it', async () => {
+    const { user } = await openAgentsView({ now: NOW, sessions: [session({ name: 'Deploy the API', pid: 2001 })] });
+    await user.click(screen.getByRole('button', { name: 'HQ' }));
+    expect(screen.getByRole('button', { name: 'HQ' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('region', { name: 'Agents HQ' })).toBeTruthy();
+    expect(
+      within(screen.getByRole('list', { name: 'Agents in the city' })).getByRole('button', { name: /^Deploy the API/ }),
+    ).toBeTruthy();
+    expect(window.localStorage.getItem(AGENTS_LAYOUT_STORAGE_KEY)).toBe('hq');
+  });
+
   it('shows how much context each session has used, flagged past 30%', async () => {
     const usage = (contextTokens: number) => ({
       ...emptyAgentSessionActivity(),

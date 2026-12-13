@@ -3,7 +3,8 @@ import { CityWalkers, isWalking, type CityAgent, type Walker } from './city-walk
 import { CONTEXT_GAUGE_HEIGHT, ContextGauges } from './context-gauge';
 import { drawText, drawableText, textWidth } from './pixel-font';
 import { SpriteBook, type CanvasFactory, type Pose } from './pixel-sprites';
-import { CITY_HEIGHT, CITY_WIDTH, StreetScene, type Point } from './street-scene';
+import type { CityScene, CitySceneFactory } from './city-scene';
+import { StreetScene, type Point } from './street-scene';
 
 /** The canvas size and where the street sits in it: centred, and on its bottom edge. */
 interface Placement {
@@ -22,6 +23,8 @@ export const CITY_REDUCED_FPS = 2;
 /** What the engine needs from the page, so tests can drive it without a real clock or document. */
 export interface CityEngineOptions {
   theme: CityTheme;
+  /** Makes the scene to draw; the street when not given. */
+  createScene?: CitySceneFactory;
   createCanvas?: CanvasFactory;
   now?: () => number;
   isDocumentHidden?: () => boolean;
@@ -34,18 +37,24 @@ interface NameTag {
   signature: string;
 }
 
-/** The city's size, at least the street's, with the street centred on its bottom edge. */
-function placementFor(width: number, height: number, pixelScale: number): Placement {
-  const fittedWidth = Math.max(CITY_WIDTH, Math.floor(width));
-  const fittedHeight = Math.max(CITY_HEIGHT, Math.floor(height));
+/**
+ * The city's size, at least the scene's, with the scene centred across it and, as its anchor says, on its bottom
+ * edge or in its middle.
+ */
+function placementFor(scene: CityScene, width: number, height: number, pixelScale: number): Placement {
+  const fittedWidth = Math.max(scene.width, Math.floor(width));
+  const fittedHeight = Math.max(scene.height, Math.floor(height));
+  const spareHeight = fittedHeight - scene.height;
   return {
     width: fittedWidth,
     height: fittedHeight,
-    offsetX: Math.floor((fittedWidth - CITY_WIDTH) / 2),
-    offsetY: fittedHeight - CITY_HEIGHT,
+    offsetX: Math.floor((fittedWidth - scene.width) / 2),
+    offsetY: scene.anchor === 'bottom' ? spareHeight : Math.floor(spareHeight / 2),
     pixelScale: Math.max(1, Math.round(pixelScale)),
   };
 }
+
+const createStreet: CitySceneFactory = (theme) => new StreetScene(theme);
 
 /** `canvas` at `width`×`height`, or `null` when there is none. */
 function resized(canvas: HTMLCanvasElement | null, width: number, height: number): HTMLCanvasElement | null {
@@ -89,14 +98,14 @@ export class CityEngine {
   readonly #output: CanvasRenderingContext2D | null;
   #context: CanvasRenderingContext2D | null;
   #pixels: HTMLCanvasElement | null = null;
-  readonly #scene: StreetScene;
+  readonly #scene: CityScene;
   readonly #walkers: CityWalkers;
   readonly #sprites: SpriteBook;
   readonly #gauges: ContextGauges;
   readonly #tags = new Map<string, NameTag>();
   readonly #canvas: HTMLCanvasElement;
   #layer: HTMLCanvasElement | null = null;
-  #placement: Placement = { width: CITY_WIDTH, height: CITY_HEIGHT, offsetX: 0, offsetY: 0, pixelScale: 1 };
+  #placement: Placement;
   readonly #now: () => number;
   readonly #isDocumentHidden: () => boolean;
   readonly #factory: CanvasFactory;
@@ -115,14 +124,15 @@ export class CityEngine {
     this.#now = options.now ?? (() => performance.now());
     this.#isDocumentHidden = options.isDocumentHidden ?? (() => document.hidden);
     this.#onSelectedMoved = options.onSelectedMoved ?? (() => undefined);
-    this.#scene = new StreetScene(options.theme);
+    this.#scene = (options.createScene ?? createStreet)(options.theme);
+    this.#placement = { width: this.#scene.width, height: this.#scene.height, offsetX: 0, offsetY: 0, pixelScale: 1 };
     this.#walkers = new CityWalkers(this.#scene);
     this.#sprites = new SpriteBook(this.#factory, options.theme);
     this.#gauges = new ContextGauges(this.#factory, options.theme);
     this.#canvas = canvas;
     this.#output = canvas.getContext('2d', { alpha: false });
     this.#context = this.#output;
-    this.resize(CITY_WIDTH, CITY_HEIGHT);
+    this.resize(this.#scene.width, this.#scene.height);
   }
 
   /**
@@ -131,7 +141,7 @@ export class CityEngine {
    * canvas that many times bigger, so CSS only ever shrinks a sharp image.
    */
   resize(width: number, height: number, pixelScale = 1): void {
-    const placement = placementFor(width, height, pixelScale);
+    const placement = placementFor(this.#scene, width, height, pixelScale);
     const isSame =
       placement.width === this.#placement.width &&
       placement.height === this.#placement.height &&
@@ -143,6 +153,7 @@ export class CityEngine {
       left: -placement.offsetX,
       right: placement.width - placement.offsetX,
       top: -placement.offsetY,
+      bottom: placement.height - placement.offsetY,
     });
     this.#walkers.rerouteLeavers();
     this.#paintLayer();
@@ -179,7 +190,7 @@ export class CityEngine {
   setReducedMotion(isReduced: boolean): void {
     this.#isReducedMotion = isReduced;
     this.#walkers.setInstant(isReduced);
-    this.#scene.setRain(!isReduced);
+    this.#scene.setMotion(!isReduced);
   }
 
   /** Outlines the agent with this key, or none, at once, and reports where it stands. */
@@ -256,7 +267,7 @@ export class CityEngine {
     context.translate(this.#placement.offsetX, this.#placement.offsetY);
     this.#scene.paintBehind(context, this.#seconds, sceneryStep);
     for (const walker of this.#walkers.inDrawingOrder()) this.#drawWalker(context, walker);
-    this.#scene.paintInFront(context, sceneryStep);
+    this.#scene.paintInFront(context, this.#seconds, sceneryStep);
     context.setTransform(1, 0, 0, 1, 0, 0);
     this.#copyUp();
   }

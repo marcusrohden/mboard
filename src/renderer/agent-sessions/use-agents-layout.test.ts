@@ -10,6 +10,7 @@ describe('parseAgentsLayout', () => {
   it('reads back a remembered layout, and falls back to the city for anything else', () => {
     expect(parseAgentsLayout('cards')).toBe('cards');
     expect(parseAgentsLayout('city')).toBe('city');
+    expect(parseAgentsLayout('hq')).toBe('hq');
     for (const stored of ['', 'grid', '"cards"', '{}']) expect(parseAgentsLayout(stored), stored).toBe('city');
   });
 });
