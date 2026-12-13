@@ -57,6 +57,9 @@ test('starts an agent in a chosen folder, and sends its first message once Claud
     await page.getByRole('button', { name: /^Agents/ }).click();
     await page.getByRole('button', { name: 'New agent' }).click();
     const dialog = page.getByRole('dialog', { name: 'New agent' });
+    const dialogBox = await dialog.boundingBox();
+    const startBox = await dialog.getByRole('button', { name: /^Start/ }).boundingBox();
+    expect(startBox!.x + startBox!.width).toBeLessThanOrEqual(dialogBox!.x + dialogBox!.width);
     await dialog.getByRole('button', { name: 'Choose folder…' }).click();
     await expect(dialog.getByText(project)).toBeVisible();
     await dialog.getByRole('textbox', { name: 'First message' }).fill('Fix the build');
