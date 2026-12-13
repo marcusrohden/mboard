@@ -178,3 +178,31 @@ describe('AgentSessionOpener', () => {
     expect(argv).toEqual([]);
   });
 });
+
+describe('a symlinked ~/.claude', () => {
+  it('still counts as the folder Claude Code uses without CLAUDE_CONFIG_DIR', async () => {
+    const { mkdir, symlink, realpath } = await import('node:fs/promises');
+    const { createTemporaryFolder, removeTemporaryFolder } = await import('../test-support/temporary-folder');
+    const home = await createTemporaryFolder('mboard-home-');
+    try {
+      await mkdir(path.join(home, 'dotfiles', 'claude'), { recursive: true });
+      await symlink(path.join(home, 'dotfiles', 'claude'), path.join(home, '.claude'));
+      const argv: string[][] = [];
+      const opener = new AgentSessionOpener({
+        runHerdr: async (args) => {
+          argv.push([...args]);
+          return args[1] === 'create' ? CREATED : null;
+        },
+        parentPid: async () => null,
+        isSessionRunning: async () => false,
+        openExternal: async () => undefined,
+        elapsed: () => 0,
+        home,
+      });
+      await opener.open(ended({ configDir: await realpath(path.join(home, '.claude')) }));
+      expect(argv[0]).not.toContain('--env');
+    } finally {
+      await removeTemporaryFolder(home);
+    }
+  });
+});

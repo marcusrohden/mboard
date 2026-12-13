@@ -65,6 +65,8 @@ export class AgentSessionMonitor {
   readonly #activities = new Map<string, AgentSessionActivity>();
   readonly #locations = new Map<string, TranscriptLocation>();
   readonly #releasedRecords = new Set<string>();
+  /** When each ended session was first seen ended, on the `elapsed` clock, which decides when it is let go. */
+  readonly #endedSince = new Map<string, number>();
   readonly #listeners = new Set<(snapshot: AgentSessionsSnapshot) => void>();
   #snapshot: AgentSessionsSnapshot;
   #fingerprint = '';
@@ -76,7 +78,7 @@ export class AgentSessionMonitor {
   constructor(options: AgentSessionMonitorOptions) {
     this.#options = { ...DEFAULTS, ...options };
     this.#liveness = new SessionLiveness(options.inspector);
-    this.#locator = new TranscriptLocator(options.now);
+    this.#locator = new TranscriptLocator(this.#options.elapsed);
     this.#snapshot = { sessions: [], now: options.now() };
   }
 
@@ -158,8 +160,9 @@ export class AgentSessionMonitor {
         this.#sessions.set(key, await this.#build(key, record, now));
       }),
     );
-    this.#endOrRelease(seen, now);
-    this.#publish(now, this.#options.elapsed());
+    const elapsed = this.#options.elapsed();
+    this.#endOrRelease(seen, now, elapsed);
+    this.#publish(now, elapsed);
   }
 
   async #build(key: string, record: AgentSessionRecord, now: number): Promise<AgentSession> {
@@ -193,22 +196,23 @@ export class AgentSessionMonitor {
     return next;
   }
 
-  #endOrRelease(seen: ReadonlySet<string>, now: number): void {
+  #endOrRelease(seen: ReadonlySet<string>, now: number, elapsed: number): void {
     for (const [key, session] of this.#sessions) {
       const current = !seen.has(key) && session.state !== 'ended' ? endedSession(session, now) : session;
       this.#sessions.set(key, current);
-      if (
-        current.state === 'ended' &&
-        current.endedAt !== null &&
-        now - current.endedAt > this.#options.endedRetentionMs
-      ) {
-        this.#release(key, current);
+      if (current.state !== 'ended') {
+        this.#endedSince.delete(key);
+        continue;
       }
+      const endedSince = this.#endedSince.get(key) ?? elapsed;
+      this.#endedSince.set(key, endedSince);
+      if (elapsed - endedSince > this.#options.endedRetentionMs) this.#release(key, current);
     }
   }
 
   #release(key: string, session: AgentSession): void {
     this.#sessions.delete(key);
+    this.#endedSince.delete(key);
     this.#releasedRecords.add(recordId(session.record));
     this.#locator.forget(session.record.configDir, session.record.sessionId);
     const location = this.#locations.get(key);

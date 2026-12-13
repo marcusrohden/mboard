@@ -121,6 +121,23 @@ describe('the Agents view', () => {
     expect(screen.getByRole('searchbox', { name: 'Search tasks' })).toBeTruthy();
   });
 
+  it('stops watching while the window is hidden, and watches again when it shows', async () => {
+    const { fake } = await openAgentsView();
+    const setVisibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    try {
+      const watchesBefore = fake.api.watchAgentSessions.mock.calls.length;
+      act(() => setVisibility('hidden'));
+      expect(fake.api.unwatchAgentSessions).toHaveBeenCalledOnce();
+      act(() => setVisibility('visible'));
+      expect(fake.api.watchAgentSessions.mock.calls.length).toBe(watchesBefore + 1);
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    }
+  });
+
   it('opens a session from its name and says where', async () => {
     const { fake, user } = await openAgentsView();
     await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Deploy the API' }));

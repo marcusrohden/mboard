@@ -1,6 +1,6 @@
 import { mkdir, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ProcessInspector } from '../agents/process-inspector';
+import type { ProcessInspector } from '../agent-sessions/process-inspector';
 import { createTemporaryFolder, removeTemporaryFolder } from './temporary-folder';
 
 /** A throwaway Claude config folder, laid out as Claude Code lays out a real one. */

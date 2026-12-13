@@ -128,11 +128,13 @@ describe('AgentSessionMonitor', () => {
     expect(monitor.stats().followedFiles).toBeGreaterThan(0);
 
     clock.now += 61_000;
+    clock.elapsed += 61_000;
     await monitor.poll();
     expect(monitor.snapshot().sessions).toEqual([]);
     expect(monitor.stats()).toEqual({ sessions: 0, followedFiles: 0 });
 
     clock.now += 5_000;
+    clock.elapsed += 5_000;
     await monitor.poll();
     expect(monitor.snapshot().sessions, 'its leftover record must not bring the card back').toEqual([]);
   });
@@ -172,7 +174,7 @@ describe('AgentSessionMonitor', () => {
     const states = Object.fromEntries(
       monitor.snapshot().sessions[0]?.subagents.map((subagent) => [subagent.id, subagent.state]) ?? [],
     );
-    expect(states).toEqual({ abc: 'running', stuck: 'stalled' });
+    expect(states).toEqual({ abc: 'running', stuck: 'quiet' });
   });
 
   describe('spare processes the Claude app started ahead of time', () => {

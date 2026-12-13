@@ -59,7 +59,7 @@ async function locateHerdr({
   for (const candidate of usual) if (await isExecutable(candidate)) return candidate;
 
   try {
-    const { stdout } = await execFileAsync(shell, ['-ilc', 'command -v herdr'], { timeout: SHELL_LOOKUP_TIMEOUT_MS });
+    const stdout = await runLookupShell(shell);
     const line = stdout
       .split('\n')
       .map((text) => text.trim())
@@ -69,6 +69,23 @@ async function locateHerdr({
     throw new HerdrNotFoundError();
   }
   throw new HerdrNotFoundError();
+}
+
+/**
+ * Runs `command -v herdr` in the person's interactive login shell. Its input is closed, so a profile that asks
+ * something gets end of input instead of waiting, and a shell that still hangs is killed with SIGKILL, which an
+ * interactive shell can't ignore as it does SIGTERM.
+ */
+function runLookupShell(shell: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      shell,
+      ['-ilc', 'command -v herdr'],
+      { timeout: SHELL_LOOKUP_TIMEOUT_MS, killSignal: 'SIGKILL' },
+      (error, stdout) => (error === null ? resolve(stdout) : reject(error)),
+    );
+    child.stdin?.end();
+  });
 }
 
 async function isExecutable(file: string): Promise<boolean> {

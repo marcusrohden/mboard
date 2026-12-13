@@ -6,7 +6,7 @@ import { TerminalAgentLauncher } from './agent/agent-launcher';
 import { loginShell } from './agent/login-shell';
 import { ProfileAgentPromptStore } from './agent/profile-agent-prompt-store';
 import { createTerminalOpener } from './agent/terminal-opener';
-import { createAgentSessions } from './agents';
+import { createAgentSessions } from './agent-sessions';
 import { registerAppSchemeAsPrivileged, serveRendererBundle } from './app-protocol';
 import { createAppUpdateService } from './app-update';
 import { runCommand } from './app-update/child-processes';

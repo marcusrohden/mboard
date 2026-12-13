@@ -135,10 +135,10 @@ describe('agentSessionState', () => {
 describe('subagentState', () => {
   const base = { finished: false, parentAlive: true, idleMs: 0, staleMs: 1000 };
 
-  it('covers done, stopped, stalled and running', () => {
+  it('covers done, stopped, quiet and running', () => {
     expect(subagentState({ ...base, finished: true })).toBe('done');
     expect(subagentState({ ...base, parentAlive: false })).toBe('stopped');
-    expect(subagentState({ ...base, idleMs: 5000 })).toBe('stalled');
+    expect(subagentState({ ...base, idleMs: 5000 })).toBe('quiet');
     expect(subagentState(base)).toBe('running');
   });
 });
@@ -178,20 +178,26 @@ describe('oneRecordPerSession', () => {
 });
 
 describe('compareAgentSessions', () => {
-  const session = (state: AgentSession['state'], lastEventAt: number): AgentSession => ({
-    key: `${state}${lastEventAt}`,
-    record: record({ startedAt: 0, statusUpdatedAt: 0 }),
+  const session = (state: AgentSession['state'], startedAt: number, lastEventAt = 0): AgentSession => ({
+    key: `${state}${startedAt}`,
+    record: record({ startedAt, statusUpdatedAt: 0 }),
     state,
     endedAt: null,
     activity: { ...emptyAgentSessionActivity(), lastEventAt },
     subagents: [],
   });
 
-  it('puts working first, then idle, then ended, newest first within each', () => {
+  it('puts working first, then idle, then ended, newest started first within each', () => {
     const sorted = [session('ended', 9), session('idle', 1), session('working', 1), session('idle', 5)].sort(
       compareAgentSessions,
     );
     expect(sorted.map((one) => one.key)).toEqual(['working1', 'idle5', 'idle1', 'ended9']);
+  });
+
+  it('keeps cards in place when only their activity changes', () => {
+    const older = session('working', 1, T0 + 5000);
+    const newer = session('working', 2, T0);
+    expect([older, newer].sort(compareAgentSessions).map((one) => one.key)).toEqual(['working2', 'working1']);
   });
 });
 

@@ -7,7 +7,7 @@
 export type AgentSessionState = 'working' | 'idle' | 'ended';
 
 /** A subagent is running, quiet for a while, stopped with its session, or done. */
-export type SubagentState = 'running' | 'stalled' | 'stopped' | 'done';
+export type SubagentState = 'running' | 'quiet' | 'stopped' | 'done';
 
 /** How an agent session was started, as Claude Code records it, such as `cli` or `claude-desktop`. */
 export type AgentSessionEntrypoint = string;
@@ -259,7 +259,7 @@ export function subagentState(input: {
 }): SubagentState {
   if (input.finished) return 'done';
   if (!input.parentAlive) return 'stopped';
-  if (input.idleMs > input.staleMs) return 'stalled';
+  if (input.idleMs > input.staleMs) return 'quiet';
   return 'running';
 }
 
@@ -301,18 +301,15 @@ export function agentSessionKey(record: Pick<AgentSessionRecord, 'configDir' | '
   return `${record.configDir}:${record.sessionId}`;
 }
 
-/** Working sessions first, then idle, then ended, each most recently touched first. */
+/**
+ * Working sessions first, then idle, then ended, each newest first by when it started. The order within a state
+ * doesn't follow activity, so cards don't swap places under the pointer with every tool call.
+ */
 export function compareAgentSessions(a: AgentSession, b: AgentSession): number {
   const byState = STATE_ORDER[a.state] - STATE_ORDER[b.state];
-  return byState !== 0 ? byState : lastTouched(b) - lastTouched(a);
-}
-
-function lastTouched(session: AgentSession): number {
-  return Math.max(
-    session.activity.lastEventAt ?? 0,
-    session.record.statusUpdatedAt ?? 0,
-    session.record.startedAt ?? 0,
-  );
+  if (byState !== 0) return byState;
+  const byStart = (b.record.startedAt ?? 0) - (a.record.startedAt ?? 0);
+  return byStart !== 0 ? byStart : a.key.localeCompare(b.key);
 }
 
 /**

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AgentSession } from '../../shared/contract';
 import { getMboardApi } from '../mboard-api';
 import { useToasts } from '../notices/ToastProvider';
@@ -34,6 +34,14 @@ export function AgentsView() {
   const [stops, setStops] = useState<ReadonlyMap<string, StopInProgress>>(new Map());
   const [opening, setOpening] = useState<ReadonlySet<string>>(new Set());
 
+  const forceTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const timers = forceTimers.current;
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+    };
+  }, []);
+
   const sessions = snapshot?.sessions;
   useEffect(() => {
     if (sessions === undefined) return;
@@ -44,6 +52,7 @@ export function AgentsView() {
       const kept = [...current].filter(([key, stop]) => running.get(key) === stop.pid);
       return kept.length === current.size ? current : new Map(kept);
     });
+    setConfirming((current) => (current === null || running.get(current.key) === current.pid ? current : null));
   }, [sessions]);
 
   function stopProgressOf(session: AgentSession): StopProgress {
@@ -65,13 +74,15 @@ export function AgentsView() {
     setStop(key, { pid, progress: 'stopping' });
     try {
       await getMboardApi().stopAgentSession(key, pid, force);
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        forceTimers.current.delete(timer);
         setStops((current) => {
           const entry = current.get(key);
           if (entry?.pid !== pid || entry.progress !== 'stopping') return current;
           return new Map(current).set(key, { pid, progress: 'forceable' });
         });
       }, FORCE_STOP_AFTER_MS);
+      forceTimers.current.add(timer);
     } catch (error) {
       setStop(key, null);
       notify(error instanceof Error ? error.message : String(error));

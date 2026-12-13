@@ -1,6 +1,6 @@
 import { open, stat } from 'node:fs/promises';
 
-const MAX_INITIAL_READ_BYTES = 512 * 1024;
+const MAX_READ_BYTES = 512 * 1024;
 const NEWLINE = 0x0a;
 
 interface TrackedFile {
@@ -12,8 +12,9 @@ interface TrackedFile {
  * Reads the entries appended to JSONL transcripts since the last read.
  *
  * Each file is followed by byte offset, so a poll reads only what was written since. Lines are split on raw bytes,
- * and an unfinished last line is kept as bytes, so a character split across two reads is decoded whole. The first
- * read of a large file takes only its tail: the Agents view needs what a session is doing now, not its history.
+ * and an unfinished last line is kept as bytes, so a character split across two reads is decoded whole. No read
+ * takes more than the last 512 KiB: not the first read of a large file, not the gap after the view was closed for
+ * hours, and not a file that shrank. The Agents view needs what a session is doing now, not its history.
  */
 export class TranscriptTail {
   readonly #files = new Map<string, TrackedFile>();
@@ -54,11 +55,11 @@ function readPlan(
   tracked: TrackedFile | undefined,
   size: number,
 ): { start: number; pending: Buffer; skipFirstLine: boolean } {
-  if (tracked === undefined) {
-    const start = Math.max(0, size - MAX_INITIAL_READ_BYTES);
+  const tooFarBehind = tracked !== undefined && size - tracked.offset > MAX_READ_BYTES;
+  if (tracked === undefined || tooFarBehind || size < tracked.offset) {
+    const start = Math.max(0, size - MAX_READ_BYTES);
     return { start, pending: Buffer.alloc(0), skipFirstLine: start > 0 };
   }
-  if (size < tracked.offset) return { start: 0, pending: Buffer.alloc(0), skipFirstLine: false };
   return { start: tracked.offset, pending: tracked.pending, skipFirstLine: false };
 }
 

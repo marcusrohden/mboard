@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import {
@@ -61,16 +62,19 @@ interface HerdrProcessInfo {
  *   second resume is refused while one is under way (the new process takes a few seconds to register) or while any
  *   live process has the session open.
  *
- * The one command typed into the new pane's shell holds only a session id checked to be a UUID.
+ * The one command typed into the new pane's shell holds only a session id checked to be a UUID. A pane Herdr can't
+ * describe, such as one that closed mid-search, is skipped rather than failing the search. `~/.claude` is compared by
+ * its real path, so a symlinked one still counts as the folder Claude Code uses without `CLAUDE_CONFIG_DIR`.
  */
 export class AgentSessionOpener {
   readonly #options: AgentSessionOpenerOptions;
-  readonly #defaultConfigDir: string;
+  readonly #defaultConfigDir: Promise<string>;
   readonly #recentResumes = new Map<string, number>();
 
   constructor(options: AgentSessionOpenerOptions) {
     this.#options = options;
-    this.#defaultConfigDir = path.join(options.home ?? homedir(), '.claude');
+    const defaultConfigDir = path.join(options.home ?? homedir(), '.claude');
+    this.#defaultConfigDir = realpath(defaultConfigDir).catch(() => defaultConfigDir);
   }
 
   /** @throws Error with a user-presentable message when the session can't be opened. */
@@ -119,7 +123,7 @@ export class AgentSessionOpener {
   async #launchResume(record: AgentSessionRecord, cwd: string): Promise<void> {
     const label = (record.name ?? '').replace(LEADING_DASHES_AND_SPACE, '') || 'Claude session';
     const args = ['tab', 'create', '--cwd', cwd, '--label', label, '--focus'];
-    if (path.resolve(record.configDir) !== this.#defaultConfigDir)
+    if (path.resolve(record.configDir) !== (await this.#defaultConfigDir))
       args.push('--env', `CLAUDE_CONFIG_DIR=${record.configDir}`);
     const created = await this.#options.runHerdr(args);
     const paneId = paneIdOf(created);
@@ -140,14 +144,17 @@ export class AgentSessionOpener {
     const workspaces = listAt<{ workspace_id: string }>(await runHerdr(['workspace', 'list']), 'workspaces');
     const paneLists = await Promise.all(
       workspaces.map(async (workspace) =>
-        listAt<HerdrPane>(await runHerdr(['pane', 'list', '--workspace', workspace.workspace_id]), 'panes'),
+        listAt<HerdrPane>(
+          await runHerdr(['pane', 'list', '--workspace', workspace.workspace_id]).catch(() => null),
+          'panes',
+        ),
       ),
     );
     const panes = paneLists.flat();
     const agentPanesFirst = [...panes.filter((pane) => pane.agent), ...panes.filter((pane) => !pane.agent)];
     const infos = await Promise.all(
       agentPanesFirst.map(async (pane) =>
-        processInfoOf(await runHerdr(['pane', 'process-info', '--pane', pane.pane_id])),
+        processInfoOf(await runHerdr(['pane', 'process-info', '--pane', pane.pane_id]).catch(() => null)),
       ),
     );
     const index = infos.findIndex((info) => hostsProcess(info, pid, parentPid));

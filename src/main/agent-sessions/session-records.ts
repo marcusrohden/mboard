@@ -10,8 +10,9 @@ export interface Liveness {
 }
 
 /**
- * The sessions Claude Code registered in `<configDir>/sessions/<pid>.json`. A record that can't be read, or whose
- * pid is 1 or less (which would name a process group, launchd or every process), is skipped.
+ * The sessions Claude Code registered in `<configDir>/sessions/<pid>.json`. A record that can't be read, whose pid is
+ * 1 or less (which would name a process group, launchd or every process), or whose pid belongs to another system,
+ * such as a container sharing the folder, is skipped.
  */
 export async function readSessionRecords(configDir: string, liveness: Liveness): Promise<AgentSessionRecord[]> {
   const folder = path.join(configDir, 'sessions');
@@ -41,6 +42,7 @@ async function readRecord(file: string, configDir: string, liveness: Liveness): 
   const pid = raw['pid'];
   const sessionId = raw['sessionId'];
   if (typeof sessionId !== 'string' || sessionId === '' || !Number.isInteger(pid) || (pid as number) <= 1) return null;
+  if (typeof raw['pidDomain'] === 'string' && raw['pidDomain'] !== process.platform) return null;
 
   const procStart = text(raw['procStart']);
   return {

@@ -52,8 +52,9 @@ async function readPs(args: readonly string[]): Promise<string | null> {
  * Answers "is the process that wrote this session record still running?" for display.
  *
  * A pid alone isn't enough: after a crash the record lingers and macOS can give the pid to another program. So the
- * first time a pid is seen, its start time is compared with the one Claude recorded, and the answer is kept. This
- * check leans towards "alive" when it can't tell; stopping a session checks again, strictly.
+ * first time a pid is seen, its start time is compared with the one Claude recorded, and the answer is kept until the
+ * pid goes away, so a pid macOS later gives to another program is compared afresh. An answer `ps` couldn't give is
+ * never kept. This check leans towards "alive" when it can't tell; stopping a session checks again, strictly.
  */
 export class SessionLiveness {
   readonly #inspector: ProcessInspector;
@@ -64,15 +65,18 @@ export class SessionLiveness {
   }
 
   async isAlive(pid: number, procStart: string | null): Promise<boolean> {
-    if (!this.#inspector.exists(pid)) return false;
-    if (procStart === null) return true;
     const key = `${pid}|${procStart}`;
-    let verdict = this.#verdicts.get(key);
-    if (verdict === undefined) {
-      const actual = await this.#inspector.startTimeUtc(pid);
-      verdict = actual === null ? true : (compareStartTimes(actual, procStart) ?? true);
-      this.#verdicts.set(key, verdict);
+    if (!this.#inspector.exists(pid)) {
+      this.#verdicts.delete(key);
+      return false;
     }
+    if (procStart === null) return true;
+    const kept = this.#verdicts.get(key);
+    if (kept !== undefined) return kept;
+    const actual = await this.#inspector.startTimeUtc(pid);
+    const verdict = actual === null ? null : compareStartTimes(actual, procStart);
+    if (verdict === null) return true;
+    this.#verdicts.set(key, verdict);
     return verdict;
   }
 

@@ -51,6 +51,17 @@ describe('TranscriptTail', () => {
     expect(entries?.length).toBeLessThan(600);
   });
 
+  it('reads only the tail of what was added while nobody watched, when that is a lot', async () => {
+    const tail = new TranscriptTail();
+    await writeFile(file, '{"n":1}\n');
+    await tail.readNew(file);
+    const filler = `{"pad":"${'x'.repeat(1000)}"}\n`;
+    await appendFile(file, `${filler.repeat(1200)}{"latest":true}\n`);
+    const entries = await tail.readNew(file);
+    expect(entries?.at(-1)).toEqual({ latest: true });
+    expect(entries?.length).toBeLessThan(600);
+  });
+
   it('skips lines that are not JSON, and forgets a file that is gone', async () => {
     const tail = new TranscriptTail();
     await writeFile(file, 'not json\n{"ok":1}\n');

@@ -8,7 +8,7 @@ export const SESSION_STATE_LABELS: Readonly<Record<AgentSessionState, string>> =
 
 export const SUBAGENT_STATE_LABELS: Readonly<Record<SubagentState, string>> = {
   running: 'Running',
-  stalled: 'Quiet 10m+',
+  quiet: 'Quiet 10m+',
   stopped: 'Stopped',
   done: 'Done',
 };

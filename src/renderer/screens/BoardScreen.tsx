@@ -9,7 +9,7 @@ import {
   type FilterCriteria,
 } from '../../domain';
 import { AgentPromptsDialog } from '../agent/AgentPromptsDialog';
-import { AgentsView } from '../agents/AgentsView';
+import { AgentsView } from '../agent-sessions/AgentsView';
 import { ArchivedView } from '../archived/ArchivedView';
 import { Board } from '../board/Board';
 import { useAddCommentPrompt } from '../comments/use-add-comment-prompt';
