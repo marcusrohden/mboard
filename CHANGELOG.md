@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.20.1](https://github.com/marcusrohden/mboard/compare/v0.20.0...v0.20.1) (2026-12-13)
+
+### Bug Fixes
+
+* drop ended sessions from the Agents view at once ([#53](https://github.com/marcusrohden/mboard/pull/53)) ([1c99e67](https://github.com/marcusrohden/mboard/commit/1c99e675e5fc06df5bbf63a25683654c0afbc973))
+
 ## [0.20.0](https://github.com/marcusrohden/mboard/compare/v0.19.0...v0.20.0) (2026-12-13)
 
 ### Features
