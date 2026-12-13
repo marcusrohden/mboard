@@ -72,13 +72,14 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     configDirs,
     home: options.home,
     pickFolder: options.pickAgentFolder,
-    awaitSession: async (key) => {
+    findSession: async (sessionId) => {
       for (let waited = 0; waited < SESSION_WAIT_MS; waited += SESSION_WAIT_STEP_MS) {
         await monitor.poll();
-        if (monitor.session(key) !== undefined) return true;
+        const found = monitor.snapshot().sessions.find((session) => session.record.sessionId === sessionId);
+        if (found !== undefined) return found.key;
         await new Promise((resolve) => setTimeout(resolve, SESSION_WAIT_STEP_MS));
       }
-      return false;
+      return null;
     },
     onNotice: (notice) => chat.notify(notice),
   });

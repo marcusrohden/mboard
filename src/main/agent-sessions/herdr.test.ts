@@ -75,6 +75,12 @@ describe('createHerdrRunner', () => {
     logged.mockRestore();
   });
 
+  it('lets one command wait longer than the usual timeout', async () => {
+    const herdr = await script(path.join(home, 'herdr'), 'sleep 0.4; echo \'{"ok":true}\'');
+    const run = createHerdrRunner({ override: herdr, home, shell: '/bin/false', timeoutMs: 200 });
+    await expect(run(['agent', 'start'], { timeoutMs: 3000 })).resolves.toEqual({ ok: true });
+  });
+
   it('says when Herdr didn’t answer in time', async () => {
     const herdr = await script(path.join(home, 'herdr'), 'sleep 10');
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);

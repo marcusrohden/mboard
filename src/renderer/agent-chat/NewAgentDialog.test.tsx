@@ -60,4 +60,32 @@ describe('the New agent dialog', () => {
     expect((await dialog.findByRole('alert')).textContent).toContain("Claude didn't start in Herdr");
     expect(fake.api.startAgent).toHaveBeenCalledTimes(1);
   });
+
+  it('can’t be cancelled while Claude starts, since starting goes on in Herdr', async () => {
+    const { dialog, fake, user } = await openNewAgent();
+    let finish = (): void => undefined;
+    fake.api.startAgent.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ kind: 'sent' }))),
+    );
+    await user.click(dialog.getByRole('button', { name: 'Choose folder…' }));
+    await user.type(dialog.getByRole('textbox', { name: 'First message' }), 'Fix the build');
+    await user.click(dialog.getByRole('button', { name: /^Start/ }));
+    expect(dialog.getByRole('status').textContent).toBe('Starting Claude…');
+    expect((dialog.getByRole('button', { name: /^Cancel/ }) as HTMLButtonElement).disabled).toBe(true);
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: 'New agent' })).toBeTruthy();
+    finish();
+    expect(await screen.findByText(NEW_AGENT_NOTICES.sent)).toBeTruthy();
+  });
+
+  it('says so, and won’t start, when there is no Claude config folder', async () => {
+    window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
+    const rendered = await renderBoard({ agentSessions: { now: Date.now(), sessions: [] } });
+    rendered.fake.api.getAgentStartChoices.mockResolvedValue({ configDirs: [] });
+    await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
+    await rendered.user.click(await screen.findByRole('button', { name: 'New agent' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
+    expect(await dialog.findByText(/found no Claude config folder/)).toBeTruthy();
+    expect((dialog.getByRole('button', { name: /^Start/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
 });

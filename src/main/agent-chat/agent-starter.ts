@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   MAX_CHAT_MESSAGE_LENGTH,
@@ -11,7 +11,7 @@ import {
   type AgentStartRequest,
   type AgentStartResult,
 } from '../../domain';
-import { HerdrCommandError, type RunHerdr } from '../agent-sessions/herdr';
+import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError, type RunHerdr } from '../agent-sessions/herdr';
 
 /** What starting agents needs from the rest of main. Timings are in milliseconds. */
 export interface AgentStarterOptions {
@@ -21,11 +21,16 @@ export interface AgentStarterOptions {
   home: string;
   /** Asks the person for a folder with the system's folder picker, or `null` when they cancel. */
   pickFolder(): Promise<string | null>;
-  /** Resolves with whether the Agents view knows the session with `key`, after waiting a little for it to. */
-  awaitSession(key: string): Promise<boolean>;
+  /**
+   * The key the Agents view knows the Claude Code session `sessionId` by, in whichever config folder it runs, after
+   * waiting a little for it to show; `null` when it doesn't.
+   */
+  findSession(sessionId: string): Promise<string | null>;
   /** Tells the person how a start that waited on them went, wherever they are in mboard. */
   onNotice(notice: string): void;
   sleep?: (milliseconds: number) => Promise<void>;
+  /** A clock that always runs, in milliseconds, for deadlines. */
+  elapsed?: () => number;
   isDirectory?: (folder: string) => Promise<boolean>;
   randomSuffix?: () => string;
   startTimeoutMs?: number;
@@ -50,8 +55,15 @@ export const AgentStartMessage = {
   notStarted: "Claude didn't start in Herdr, so mboard closed the tab it opened.",
   sentAfterWait: (label: string) => `mboard sent your first message to the new agent in ${label}.`,
   notReady: (label: string) =>
-    `The new agent in ${label} wasn't ready within five minutes, so mboard didn't send your first message.`,
+    `The new agent in ${label} wasn't ready within five minutes, so mboard didn't send your first message. Type it in Herdr.`,
+  lostTrack: (label: string) =>
+    `mboard lost track of the new agent in ${label}, so it didn't send your first message. Type it in Herdr.`,
+  otherConfig: (label: string) =>
+    `Claude started under ${label}, not the Claude config you chose. Check CLAUDE_CONFIG_DIR in your shell profile.`,
 };
+
+const isTimeout = (error: unknown): boolean =>
+  error instanceof HerdrCommandError && (error.code === HERDR_TIMED_OUT || error.code === 'timeout');
 
 const defaultSleep = (milliseconds: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -99,6 +111,7 @@ export class AgentStarter {
     this.#options = {
       ...DEFAULTS,
       sleep: defaultSleep,
+      elapsed: () => performance.now(),
       isDirectory: isFolder,
       randomSuffix: () => randomBytes(3).toString('hex'),
       ...options,
@@ -123,12 +136,16 @@ export class AgentStarter {
     return resolved;
   }
 
-  /** Starts an agent as `request` says. Rejects with what to fix when it can't, and starts nothing then. */
+  /**
+   * Starts an agent as `request` says. Rejects with what to fix when it can't, and starts nothing then. Once Claude
+   * runs, nothing rejects: a first message Herdr didn't take is reported as `unsent`, so the person isn't led to start
+   * a second agent.
+   */
   async start(request: AgentStartRequest): Promise<AgentStartResult> {
-    const message = await this.#validate(request);
-    const label = agentTabLabel(path.basename(request.folder));
-    const tab = await this.#openTab(request, label);
-    const name = herdrAgentName(path.basename(request.folder), this.#options.randomSuffix());
+    const { folder, message } = await this.#validate(request);
+    const label = agentTabLabel(path.basename(folder));
+    const tab = await this.#openTab(folder, request.configDir, label);
+    const name = herdrAgentName(path.basename(folder), this.#options.randomSuffix());
     try {
       await this.#options.runHerdr(
         [
@@ -153,37 +170,62 @@ export class AgentStarter {
       await this.#options.runHerdr(['tab', 'close', tab.tabId]).catch(() => null);
       throw new Error(AgentStartMessage.notStarted);
     }
-    await this.#options.runHerdr(['agent', 'prompt', tab.paneId, '--', message]);
-    const sessionId = await this.#sessionOf(tab.paneId);
-    if (sessionId === null) return { kind: 'sent' };
-    const key = `${request.configDir}:${sessionId}`;
-    return (await this.#options.awaitSession(key)) ? { kind: 'started', key } : { kind: 'sent' };
+    try {
+      await this.#options.runHerdr(['agent', 'prompt', tab.paneId, '--', message]);
+    } catch (error) {
+      if (isTimeout(error)) return { kind: 'sent' };
+      await this.#show(tab);
+      return { kind: 'unsent' };
+    }
+    return this.#resultFor(tab.paneId, request.configDir);
   }
 
-  /** The first message, trimmed, once the folder is one the person picked and the config folder one mboard reads. */
-  async #validate(request: AgentStartRequest): Promise<string> {
+  /** Opens the chat on the new session once mboard knows it, saying so if it runs under another config folder. */
+  async #resultFor(paneId: string, chosenConfig: string): Promise<AgentStartResult> {
+    const sessionId = await this.#sessionOf(paneId);
+    const key = sessionId === null ? null : await this.#options.findSession(sessionId);
+    if (key === null) return { kind: 'sent' };
+    const runsUnder = key.slice(0, key.lastIndexOf(':'));
+    if (runsUnder !== chosenConfig) {
+      this.#options.onNotice(AgentStartMessage.otherConfig(configDirLabel(runsUnder, this.#options.home)));
+    }
+    return { kind: 'started', key };
+  }
+
+  /**
+   * The folder as main stored it when the person picked it, and the first message trimmed, once the folder is still
+   * there and the config folder one mboard reads.
+   */
+  async #validate(request: AgentStartRequest): Promise<{ folder: string; message: string }> {
     const message = request.message.trim();
     if (message === '') throw new Error(AgentStartMessage.empty);
     if (message.length > MAX_CHAT_MESSAGE_LENGTH) throw new Error(AgentStartMessage.tooLong);
     if (hasControlCharacters(message)) throw new Error(AgentStartMessage.controlCharacters);
-    if (!this.#picked.includes(path.resolve(request.folder))) throw new Error(AgentStartMessage.notPicked);
-    if (!(await this.#options.isDirectory(request.folder))) throw new Error(AgentStartMessage.notFolder);
+    const folder = this.#picked.find((picked) => picked === request.folder);
+    if (folder === undefined) throw new Error(AgentStartMessage.notPicked);
+    if (!(await this.#options.isDirectory(folder))) throw new Error(AgentStartMessage.notFolder);
     if (!(await this.#options.configDirs()).includes(request.configDir)) {
       throw new Error(AgentStartMessage.unknownConfig);
     }
-    return message;
+    return { folder, message };
   }
 
   /**
    * Opens a tab for the agent in the folder, without taking focus. It runs under the chosen config folder, named
-   * through `CLAUDE_CONFIG_DIR` unless it is `~/.claude`, which Claude Code uses when none is named.
+   * through `CLAUDE_CONFIG_DIR` unless it is `~/.claude` (by its real path), which Claude Code uses when none is named.
    */
-  async #openTab(request: AgentStartRequest, label: string): Promise<OpenedTab> {
-    const isDefault = request.configDir === path.join(this.#options.home, '.claude');
-    const env = isDefault ? [] : ['--env', `CLAUDE_CONFIG_DIR=${request.configDir}`];
-    const reply = await this.#options
-      .runHerdr(['tab', 'create', '--cwd', request.folder, '--label', label, '--no-focus', ...env])
-      .catch(() => null);
+  async #openTab(folder: string, configDir: string, label: string): Promise<OpenedTab> {
+    const defaultConfig = await realpath(path.join(this.#options.home, '.claude')).catch(() =>
+      path.join(this.#options.home, '.claude'),
+    );
+    const env = configDir === defaultConfig ? [] : ['--env', `CLAUDE_CONFIG_DIR=${configDir}`];
+    let reply: unknown;
+    try {
+      reply = await this.#options.runHerdr(['tab', 'create', '--cwd', folder, '--label', label, '--no-focus', ...env]);
+    } catch (error) {
+      if (error instanceof HerdrNotFoundError) throw error;
+      throw new Error(AgentStartMessage.noTab);
+    }
     const paneId = stringAt(reply, 'result', 'root_pane', 'pane_id');
     const tabId = stringAt(reply, 'result', 'tab', 'tab_id');
     if (paneId === null || tabId === null) throw new Error(AgentStartMessage.noTab);
@@ -197,7 +239,10 @@ export class AgentStarter {
     await runHerdr(['tab', 'focus', tab.tabId]).catch(() => null);
   }
 
-  /** Waits for Claude to be ready after the person answered it, then sends the first message, and says how it went. */
+  /**
+   * Waits for Claude to be ready after the person answered it, then sends the first message, and says how it went:
+   * sent, not ready in time, or lost track of. A wait mboard quits during ends unsaid.
+   */
   async #sendWhenReady(tab: OpenedTab, message: string, label: string): Promise<void> {
     const { runHerdr, readyTimeoutMs, onNotice } = this.#options;
     try {
@@ -205,17 +250,23 @@ export class AgentStarter {
         ['agent', 'wait', tab.paneId, '--until', 'idle', '--until', 'done', '--timeout', String(readyTimeoutMs)],
         { timeoutMs: readyTimeoutMs + HERDR_SLACK_MS },
       );
+    } catch (error) {
+      onNotice(isTimeout(error) ? AgentStartMessage.notReady(label) : AgentStartMessage.lostTrack(label));
+      return;
+    }
+    try {
       await runHerdr(['agent', 'prompt', tab.paneId, '--', message]);
       onNotice(AgentStartMessage.sentAfterWait(label));
-    } catch {
-      onNotice(AgentStartMessage.notReady(label));
+    } catch (error) {
+      onNotice(isTimeout(error) ? AgentStartMessage.sentAfterWait(label) : AgentStartMessage.lostTrack(label));
     }
   }
 
-  /** The Claude Code session the agent in `paneId` runs, once Herdr knows it, or `null` if it doesn't in time. */
+  /** The Claude Code session the agent in `paneId` runs, once Herdr knows it, or `null` if it doesn't by the deadline. */
   async #sessionOf(paneId: string): Promise<string | null> {
-    const { runHerdr, sleep, sessionTimeoutMs } = this.#options;
-    for (let waited = 0; waited <= sessionTimeoutMs; waited += SESSION_POLL_MS) {
+    const { runHerdr, sleep, sessionTimeoutMs, elapsed } = this.#options;
+    const deadline = elapsed() + sessionTimeoutMs;
+    while (elapsed() <= deadline) {
       const reply = await runHerdr(['agent', 'get', paneId]).catch(() => null);
       const sessionId = stringAt(reply, 'result', 'agent', 'agent_session', 'value');
       if (sessionId !== null && /^[0-9a-f-]{36}$/i.test(sessionId)) return sessionId;

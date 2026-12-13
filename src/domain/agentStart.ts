@@ -31,10 +31,18 @@ export function herdrAgentName(folderName: string, suffix: string): string {
   return HERDR_NAME.test(name) ? name : `agent${tail}`;
 }
 
-/** The label of a new agent's Herdr tab: its folder's name, cut to fit. */
+/**
+ * The label of a new agent's Herdr tab: its folder's name without control characters or leading dashes, so it can't
+ * read as an option, cut to fit; `agent` when nothing is left.
+ */
 export function agentTabLabel(folderName: string): string {
-  const trimmed = folderName.trim();
-  return trimmed.length > AGENT_TAB_LABEL_MAX_LENGTH ? `${trimmed.slice(0, AGENT_TAB_LABEL_MAX_LENGTH - 1)}…` : trimmed;
+  const cleaned = [...folderName]
+    .filter((character) => character.charCodeAt(0) >= 0x20 && character.charCodeAt(0) !== 0x7f)
+    .join('')
+    .replace(/^[\s-]+/, '')
+    .trim();
+  if (cleaned === '') return 'agent';
+  return cleaned.length > AGENT_TAB_LABEL_MAX_LENGTH ? `${cleaned.slice(0, AGENT_TAB_LABEL_MAX_LENGTH - 1)}…` : cleaned;
 }
 
 /** A Claude config folder as the person knows it: under their home as `~/…`, else as it is. */
@@ -65,7 +73,12 @@ export interface AgentStartRequest {
  * How starting an agent went:
  * - `started`: it took the message, and the Agents view knows its session by `key`.
  * - `sent`: it took the message but Herdr hasn't named its session yet, so the chat can't open on it now.
+ * - `unsent`: Claude runs, but Herdr didn't take the message. mboard shows that tab for the person to type it there.
  * - `waiting`: Claude asked something in Herdr before it could start. mboard shows that tab, sends the message once
  *   Claude is ready, and says how that went.
  */
-export type AgentStartResult = { kind: 'started'; key: string } | { kind: 'sent' } | { kind: 'waiting' };
+export type AgentStartResult =
+  | { kind: 'started'; key: string }
+  | { kind: 'sent' }
+  | { kind: 'unsent' }
+  | { kind: 'waiting' };

@@ -9,7 +9,12 @@ const DEFAULT = '/Users/me/.claude';
 const SESSION = '11111111-2222-3333-4444-555555555555';
 
 /** A Herdr that opens tab `w1:t9` with pane `w1:p9`, records every command, and answers as told. */
-function fakeHerdr({ startFails, sessionAfter = 2 }: { startFails?: string | null; sessionAfter?: number } = {}) {
+function fakeHerdr({
+  startFails,
+  sessionAfter = 2,
+  promptFails,
+  waitFails,
+}: { startFails?: string | null; sessionAfter?: number; promptFails?: string | null; waitFails?: string | null } = {}) {
   const commands: string[][] = [];
   let gets = 0;
   let resolveWait: (() => void) | null = null;
@@ -26,7 +31,11 @@ function fakeHerdr({ startFails, sessionAfter = 2 }: { startFails?: string | nul
       gets++;
       return { result: { agent: { agent_session: gets >= sessionAfter ? { value: SESSION } : null } } };
     }
+    if (group === 'agent' && verb === 'prompt' && promptFails !== undefined && promptFails !== null) {
+      throw new HerdrCommandError(promptFails);
+    }
     if (group === 'agent' && verb === 'wait') {
+      if (waitFails !== undefined && waitFails !== null) throw new HerdrCommandError(waitFails);
       await new Promise<void>((resolve) => (resolveWait = resolve));
     }
     return null;
@@ -41,7 +50,7 @@ function createStarter(herdr: ReturnType<typeof fakeHerdr>, overrides: Partial<A
     configDirs: async () => [DEFAULT, PERSONAL],
     home: HOME,
     pickFolder: async () => FOLDER,
-    awaitSession: async () => true,
+    findSession: async (sessionId: string) => `${PERSONAL}:${sessionId}`,
     onNotice: (notice) => notices.push(notice),
     sleep: async () => undefined,
     isDirectory: async () => true,
@@ -132,10 +141,94 @@ describe('AgentStarter', () => {
   });
 
   it('says the message went but the chat can’t open yet when Herdr doesn’t name the session in time', async () => {
-    const { starter } = createStarter(fakeHerdr({ sessionAfter: Number.POSITIVE_INFINITY }), {
-      sessionTimeoutMs: 1000,
-    });
+    let clock = 0;
+    const slow = fakeHerdr({ sessionAfter: Number.POSITIVE_INFINITY });
+    const { starter } = createStarter(
+      {
+        ...slow,
+        run: async (args) => {
+          if (args[1] === 'get') clock += 5000;
+          return slow.run(args);
+        },
+      },
+      { sessionTimeoutMs: 20_000, elapsed: () => clock },
+    );
     await starter.pickFolder();
     expect(await starter.start(request())).toEqual({ kind: 'sent' });
+    expect(slow.commands.filter((command) => command[1] === 'get').length).toBeLessThanOrEqual(5);
+  });
+
+  it('says the message went when the Agents view doesn’t see the session in time', async () => {
+    const { starter } = createStarter(fakeHerdr(), { findSession: async () => null });
+    await starter.pickFolder();
+    expect(await starter.start(request())).toEqual({ kind: 'sent' });
+  });
+
+  it('opens the chat, and says so, when Claude started under another config folder', async () => {
+    const { starter, notices } = createStarter(fakeHerdr(), {
+      findSession: async (sessionId) => `${DEFAULT}:${sessionId}`,
+    });
+    await starter.pickFolder();
+    expect(await starter.start(request())).toEqual({ kind: 'started', key: `${DEFAULT}:${SESSION}` });
+    expect(notices).toEqual([AgentStartMessage.otherConfig('~/.claude')]);
+  });
+
+  it('never asks for a second start once Claude runs: an untaken message shows the tab, a timed-out one counts as sent', async () => {
+    const refused = fakeHerdr({ promptFails: 'agent_blocked' });
+    const first = createStarter(refused);
+    await first.starter.pickFolder();
+    expect(await first.starter.start(request())).toEqual({ kind: 'unsent' });
+    expect(refused.commands).toContainEqual(['tab', 'focus', 'w1:t9']);
+    expect(refused.commands).not.toContainEqual(['tab', 'close', 'w1:t9']);
+
+    const slow = createStarter(fakeHerdr({ promptFails: 'timed_out' }));
+    await slow.starter.pickFolder();
+    expect(await slow.starter.start(request())).toEqual({ kind: 'sent' });
+  });
+
+  it('says it lost track, rather than that time ran out, when waiting on Claude fails', async () => {
+    const herdr = fakeHerdr({ startFails: 'agent_not_ready', waitFails: 'agent_not_found' });
+    const { starter, notices } = createStarter(herdr);
+    await starter.pickFolder();
+    expect(await starter.start(request())).toEqual({ kind: 'waiting' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(notices).toEqual([AgentStartMessage.lostTrack('My App')]);
+
+    const timedOut = fakeHerdr({ startFails: 'agent_not_ready', waitFails: 'timed_out' });
+    const second = createStarter(timedOut);
+    await second.starter.pickFolder();
+    await second.starter.start(request());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(second.notices).toEqual([AgentStartMessage.notReady('My App')]);
+  });
+
+  it('starts only in the folder as main stored it, never a relative path the renderer sends', async () => {
+    const herdr = fakeHerdr();
+    const { starter } = createStarter(herdr, { pickFolder: async () => '/Users/me/Projects/../Projects/My App' });
+    expect(await starter.pickFolder()).toBe(FOLDER);
+    await expect(starter.start(request({ folder: 'Users/me/Projects/My App' }))).rejects.toThrow(
+      AgentStartMessage.notPicked,
+    );
+    await starter.start(request());
+    expect(herdr.commands[0]?.[3]).toBe(FOLDER);
+  });
+
+  it('gives a folder that looks like an option a plain tab label', async () => {
+    const herdr = fakeHerdr();
+    const { starter } = createStarter(herdr, { pickFolder: async () => '/Users/me/--no-focus' });
+    await starter.pickFolder();
+    await starter.start(request({ folder: '/Users/me/--no-focus' }));
+    expect(herdr.commands[0]?.slice(4, 6)).toEqual(['--label', 'no-focus']);
+  });
+
+  it('starts nothing when Herdr can’t open a tab', async () => {
+    const herdr = fakeHerdr();
+    const { starter } = createStarter({
+      ...herdr,
+      run: async (args) => (args[0] === 'tab' ? Promise.reject(new HerdrCommandError(null)) : herdr.run(args)),
+    });
+    await starter.pickFolder();
+    await expect(starter.start(request())).rejects.toThrow(AgentStartMessage.noTab);
+    expect(herdr.commands).toEqual([]);
   });
 });

@@ -64,6 +64,7 @@ export function AgentsView() {
       <div className={styles.view} data-scroll-container>
         <div className={styles.toolbar}>
           <Button
+            shortcut="newAgent"
             onClick={(event) => {
               newAgentButton.current = event.currentTarget;
               setIsStartingAgent(true);

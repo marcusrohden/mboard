@@ -20,6 +20,9 @@ describe('agentTabLabel', () => {
   it('keeps a short folder name and cuts a long one', () => {
     expect(agentTabLabel(' mboard ')).toBe('mboard');
     expect(agentTabLabel('x'.repeat(50))).toBe(`${'x'.repeat(39)}…`);
+    expect(agentTabLabel('--env')).toBe('env');
+    expect(agentTabLabel('  ')).toBe('agent');
+    expect(agentTabLabel('bad\u0007name')).toBe('badname');
   });
 });
 
