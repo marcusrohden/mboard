@@ -7,7 +7,16 @@ import { CYBERPUNK_THEME } from './themes/cyberpunk';
 const scene = new StreetScene(CYBERPUNK_THEME);
 
 function agent(key: string, observed: CityStage | null, kind: CityAgent['kind'] = 'session'): CityAgent {
-  return { key, kind, sessionKey: key.split('/')[0] ?? key, name: key, hue: '#00f0ff', observed };
+  return {
+    key,
+    kind,
+    sessionKey: key.split('/')[0] ?? key,
+    name: key,
+    hue: '#00f0ff',
+    observed,
+    context: null,
+    isAwaitingBackground: false,
+  };
 }
 
 function walkUntilStill(walkers: CityWalkers, now = 0): number {

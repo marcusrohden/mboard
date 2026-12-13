@@ -8,6 +8,7 @@ import {
   emptyAgentSessionActivity,
   foldAgentSessionActivity,
   isUnusedSpare,
+  labelAgentSessions,
   oneRecordPerSession,
   subagentState,
   summariseToolInput,
@@ -177,6 +178,7 @@ describe('oneRecordPerSession', () => {
 describe('compareAgentSessions', () => {
   const session = (state: AgentSession['state'], startedAt: number, lastEventAt = 0): AgentSession => ({
     key: `${state}${startedAt}`,
+    label: `${state}${startedAt}`,
     record: record({ startedAt, statusUpdatedAt: 0 }),
     state,
     activity: { ...emptyAgentSessionActivity(), lastEventAt },
@@ -223,5 +225,134 @@ describe('names and links', () => {
     );
     expect(claudeAppSessionLink('local_../../evil')).toBeNull();
     expect(claudeAppSessionLink(null)).toBeNull();
+  });
+});
+
+describe('foldAgentSessionActivity: context and background work', () => {
+  const reply = (usage: unknown, content: unknown[] = [], model = 'claude-opus-5-5') => ({
+    type: 'assistant',
+    timestamp: at(0),
+    message: { model, content, usage },
+  });
+  const toolResult = (toolUseId: string, toolUseResult: unknown, offsetMs = 0) => ({
+    type: 'user',
+    timestamp: at(offsetMs),
+    toolUseResult,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'ok' }] },
+  });
+  const commandStarted = (toolUseId: string, taskId: string) =>
+    toolResult(toolUseId, { stdout: '', backgroundTaskId: taskId, backgroundOutputPath: `/tmp/${taskId}.output` }, 500);
+  const agentStarted = (toolUseId: string, agentId: string) =>
+    toolResult(toolUseId, { isAsync: true, status: 'async_launched', agentId, outputFile: `/tmp/${agentId}.output` });
+  const notice = (toolUseId: string, taskId: string, status = 'completed') =>
+    `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>${toolUseId}</tool-use-id>\n<status>${status}</status>\n</task-notification>`;
+
+  it('keeps the tokens in context at the latest reply', () => {
+    const activity = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      reply({
+        input_tokens: 2,
+        cache_creation_input_tokens: 1000,
+        cache_read_input_tokens: 50_000,
+        output_tokens: 300,
+      }),
+      reply({ input_tokens: 1, cache_creation_input_tokens: 500, cache_read_input_tokens: 51_000, output_tokens: 10 }),
+    ]);
+    expect(activity.contextTokens).toBe(51_501);
+  });
+
+  it('ignores replies that record no tokens, such as rate-limit notices, and their model', () => {
+    const first = foldAgentSessionActivity(emptyAgentSessionActivity(), [reply({ input_tokens: 10 })]);
+    const after = foldAgentSessionActivity(first, [
+      reply(undefined),
+      reply({ input_tokens: 0, cache_read_input_tokens: 0 }, [], '<synthetic>'),
+    ]);
+    expect(after).toMatchObject({ contextTokens: 10, model: 'claude-opus-5-5' });
+  });
+
+  it('forgets the count at a compaction, until the next reply', () => {
+    const first = foldAgentSessionActivity(emptyAgentSessionActivity(), [reply({ input_tokens: 900_000 })]);
+    expect(foldAgentSessionActivity(first, [{ type: 'system', subtype: 'compact_boundary' }]).contextTokens).toBeNull();
+  });
+
+  it('starts tracking background work from what the tool result reports, however it was asked for', () => {
+    const activity = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      commandStarted('toolu_a', 'bwz6'),
+      agentStarted('toolu_b', 'afbb'),
+      toolResult('toolu_c', { stdout: 'done' }),
+    ]);
+    expect(activity.backgroundTasks).toEqual([
+      { toolUseId: 'toolu_a', taskId: 'bwz6', outputPath: '/tmp/bwz6.output', startedAt: T0 + 500 },
+      { toolUseId: 'toolu_b', taskId: 'afbb', outputPath: '/tmp/afbb.output', startedAt: T0 },
+    ]);
+  });
+
+  it('ends a task on its notice, queued or delivered, and on a TaskStop', () => {
+    const started = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      commandStarted('toolu_a', 'ba'),
+      commandStarted('toolu_b', 'bb'),
+      commandStarted('toolu_c', 'bc'),
+    ]);
+    const after = foldAgentSessionActivity(started, [
+      { type: 'queue-operation', operation: 'enqueue', content: notice('toolu_a', 'ba') },
+      { type: 'user', timestamp: at(1000), message: { role: 'user', content: notice('toolu_b', 'bb', 'killed') } },
+      reply({ input_tokens: 1 }, [{ type: 'tool_use', id: 'toolu_d', name: 'TaskStop', input: { task_id: 'bc' } }]),
+    ]);
+    expect(after.backgroundTasks).toEqual([]);
+  });
+
+  it('never ends a task because a tool result merely shows a notice', () => {
+    const started = foldAgentSessionActivity(emptyAgentSessionActivity(), [commandStarted('toolu_a', 'ba')]);
+    const after = foldAgentSessionActivity(started, [
+      {
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 'toolu_x', content: notice('toolu_a', 'ba') }],
+        },
+      },
+    ]);
+    expect(after.backgroundTasks).toHaveLength(1);
+  });
+
+  it('keeps at most the latest 32 tasks', () => {
+    const many = Array.from({ length: 40 }, (_, index) => commandStarted(`toolu_${index}`, `b${index}`));
+    const activity = foldAgentSessionActivity(emptyAgentSessionActivity(), many);
+    expect(activity.backgroundTasks).toHaveLength(32);
+    expect(activity.backgroundTasks[0]?.toolUseId).toBe('toolu_8');
+  });
+});
+
+describe('labelAgentSessions', () => {
+  const labelled = (...overrides: Partial<AgentSessionRecord>[]) =>
+    labelAgentSessions(overrides.map((override) => ({ record: record(override) }))).map((session) => session.label);
+
+  it('names a session by its project folder', () => {
+    expect(labelled({ cwd: '/Users/me/Projects/mboard', name: 'Fix build' })).toEqual(['mboard']);
+    expect(labelled({ cwd: '/Users/me/Projects/3D_Models/' })).toEqual(['3D_Models']);
+  });
+
+  it("keeps a Claude app session's chat title, since it runs in a scratch folder", () => {
+    expect(labelled({ entrypoint: 'claude-desktop', cwd: '/tmp/scratch/abc', name: 'Plan the release' })).toEqual([
+      'Plan the release',
+    ]);
+  });
+
+  it('tells sessions in the same folder apart by the start of their id', () => {
+    expect(
+      labelled(
+        { cwd: '/p/mboard', sessionId: '31721893-0000-0000-0000-000000000000' },
+        { cwd: '/p/mboard', sessionId: 'cb20df96-0000-0000-0000-000000000000' },
+        { cwd: '/p/rag' },
+      ),
+    ).toEqual(['mboard #3172', 'mboard #cb20', 'rag']);
+  });
+
+  it('falls back to the name, then the id, without a folder', () => {
+    expect(
+      labelled(
+        { cwd: null, name: 'Fix build' },
+        { cwd: null, name: null, sessionId: 'abcdef12-0000-0000-0000-000000000000' },
+      ),
+    ).toEqual(['Fix build', 'abcdef12']);
   });
 });

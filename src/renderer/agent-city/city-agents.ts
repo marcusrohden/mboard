@@ -1,4 +1,12 @@
-import { cityHueIndex, sessionCityStage, subagentCityKey, subagentCityStage, type AgentSession } from '../../domain';
+import {
+  cityHueIndex,
+  contextShare,
+  isAwaitingBackground,
+  sessionCityStage,
+  subagentCityKey,
+  subagentCityStage,
+  type AgentSession,
+} from '../../domain';
 import { sessionName } from '../agent-sessions/agent-session-text';
 import type { CityTheme } from './city-theme';
 import type { CityAgent } from './city-walkers';
@@ -19,6 +27,8 @@ export function cityAgentsOf(sessions: readonly AgentSession[], theme: CityTheme
       name: drawableText(name).trim() === '' ? session.record.sessionId.slice(0, 8) : name,
       hue,
       observed: sessionCityStage(session),
+      context: contextShare(session.activity),
+      isAwaitingBackground: isAwaitingBackground(session),
     };
     const drones = session.subagents.map(
       (subagent): CityAgent => ({
@@ -28,6 +38,8 @@ export function cityAgentsOf(sessions: readonly AgentSession[], theme: CityTheme
         name: subagent.agentType ?? 'agent',
         hue,
         observed: subagentCityStage(subagent),
+        context: contextShare(subagent.activity),
+        isAwaitingBackground: false,
       }),
     );
     return [sessionAgent, ...drones];

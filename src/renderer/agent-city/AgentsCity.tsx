@@ -91,15 +91,19 @@ export function AgentsCity({ sessions, now, actions }: AgentsCityProps) {
   }, [isOpen, selectedKey]);
   useLightDismiss(popoverRef, close);
 
-  function pick(event: MouseEvent<HTMLCanvasElement>): void {
+  function agentUnder(event: MouseEvent<HTMLCanvasElement>): string | null {
     const box = event.currentTarget.getBoundingClientRect();
     const size = engineRef.current?.size ?? fit;
     const point: Point = {
       x: ((event.clientX - box.left) / box.width) * size.width,
       y: ((event.clientY - box.top) / box.height) * size.height,
     };
+    return engineRef.current?.agentAt(point) ?? null;
+  }
+
+  function pick(event: MouseEvent<HTMLCanvasElement>): void {
     setOpenedFromList(null);
-    setSelectedKey(engineRef.current?.agentAt(point) ?? null);
+    setSelectedKey(agentUnder(event));
   }
 
   function openFromList(key: string): void {
@@ -126,6 +130,8 @@ export function AgentsCity({ sessions, now, actions }: AgentsCityProps) {
               data-upscaled={fit.isUpscaled}
               aria-hidden="true"
               onClick={pick}
+              onMouseMove={(event) => engineRef.current?.hover(agentUnder(event))}
+              onMouseLeave={() => engineRef.current?.hover(null)}
             />
           </div>
           {selected !== null && (

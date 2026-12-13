@@ -15,6 +15,7 @@ function session(overrides: Partial<AgentSession> & { name: string; pid: number;
   const { name, pid, entrypoint = 'cli', ...rest } = overrides;
   return {
     key: `/Users/me/.claude:${name}`,
+    label: name,
     state: 'working',
     activity: {
       ...emptyAgentSessionActivity(),
@@ -97,6 +98,50 @@ describe('the Agents view', () => {
     expect(deploy.getByText('12s ago')).toBeTruthy();
     expect(deploy.getByText('fix the build')).toBeTruthy();
     expect(within(deploy.getByRole('region', { name: 'Subagents' })).getByText('Find callers')).toBeTruthy();
+  });
+
+  it('says when an idle session is still waiting on background work', async () => {
+    const { user } = await openAgentsView({
+      now: NOW,
+      sessions: [
+        session({
+          name: 'Deploy the API',
+          pid: 2001,
+          state: 'idle',
+          activity: {
+            ...emptyAgentSessionActivity(),
+            lastTool: 'Bash',
+            backgroundTasks: [{ toolUseId: 'toolu_1', taskId: 'b1', outputPath: null, startedAt: 0 }],
+          },
+        }),
+      ],
+    });
+    expect(within(card('Deploy the API')).getByText('1 task in background')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'City' }));
+    expect(
+      within(screen.getByRole('list', { name: 'Agents in the city' })).getByRole('button', {
+        name: 'Deploy the API, executing, waiting on background work',
+      }),
+    ).toBeTruthy();
+  });
+
+  it('shows how much context each session has used, flagged past 30%', async () => {
+    const usage = (contextTokens: number) => ({
+      ...emptyAgentSessionActivity(),
+      model: 'claude-opus-5-5',
+      contextTokens,
+    });
+    await openAgentsView({
+      now: NOW,
+      sessions: [
+        session({ name: 'Deploy the API', pid: 2001, activity: usage(120_000) }),
+        session({ name: 'Heavy', pid: 2002, activity: usage(450_000) }),
+      ],
+    });
+    expect(within(card('Deploy the API')).getByText('12% context').getAttribute('data-high')).toBe('false');
+    const heavy = within(card('Heavy')).getByText(/45% context/);
+    expect(heavy.getAttribute('data-high')).toBe('true');
+    expect(heavy.getAttribute('title')).toBe('Context is past 30% of the window');
   });
 
   it('follows the sessions main pushes', async () => {

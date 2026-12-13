@@ -25,6 +25,7 @@ export const PASTEL_NIGHT_THEME: CityTheme = {
     coatBase: '#23263a',
     skin: '#f0c9a6',
   },
+  context: { track: '#33375a', fill: '#86dcae', high: '#eab868' },
   districts: {
     research: { name: 'DATA ARCHIVE', tower: 'NET', neon: '#66d2d8' },
     execute: { name: 'EXEC FORGE', tower: 'RUN', neon: '#ef86a3' },

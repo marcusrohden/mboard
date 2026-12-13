@@ -10,6 +10,10 @@ export interface CityAgent {
   name: string;
   hue: string;
   observed: CityStage | null;
+  /** The share of its context window it has used, from 0 to 1, or `null` before its first reply. */
+  context: number | null;
+  /** Whether its turn is over but work it started still runs in the background. */
+  isAwaitingBackground: boolean;
 }
 
 /** An agent on the street. */
@@ -19,6 +23,8 @@ export interface Walker {
   readonly sessionKey: string;
   name: string;
   hue: string;
+  context: number | null;
+  isAwaitingBackground: boolean;
   x: number;
   y: number;
   path: Waypoint[];
@@ -100,6 +106,8 @@ export class CityWalkers {
       }
       walker.name = agent.name;
       walker.hue = agent.hue;
+      walker.context = agent.context;
+      walker.isAwaitingBackground = agent.isAwaitingBackground;
       walker.observed = agent.observed;
       if (walker.isLeaving && agent.observed !== null) {
         walker.isLeaving = false;
@@ -130,6 +138,11 @@ export class CityWalkers {
     for (const walker of this.#walkers.values()) {
       if (walker.isLeaving && walker.path.length > 0) walker.path = this.#layout.exit(walker, walker.kind);
     }
+  }
+
+  /** How many agents of `kind` hold a place in `stage`'s district. */
+  crowdOf(stage: CityStage, kind: WalkerKind): number {
+    return this.#taken.get(`${stage}:${kind}`)?.size ?? 0;
   }
 
   /** The walkers, back to front, as they should be drawn. */
@@ -177,6 +190,8 @@ export class CityWalkers {
       sessionKey: agent.sessionKey,
       name: agent.name,
       hue: agent.hue,
+      context: agent.context,
+      isAwaitingBackground: agent.isAwaitingBackground,
       x: entry.x,
       y: entry.y,
       path: [],

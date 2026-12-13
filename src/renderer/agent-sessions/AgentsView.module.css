@@ -42,6 +42,30 @@
   color: var(--color-text);
 }
 
+.context[data-high='true'] {
+  color: var(--age-amber-fg);
+  font-weight: 600;
+}
+
+.background {
+  color: var(--tone-info-fg);
+  font-weight: 600;
+}
+
+.warning {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-right: 3px;
+  border-radius: 3px;
+  background: var(--age-amber-edge);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .loading,
 .empty {
   margin: var(--space-5) auto;

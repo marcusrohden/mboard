@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import {
   agentSessionKey,
   agentSessionState,
@@ -5,7 +6,9 @@ import {
   emptyAgentSessionActivity,
   foldAgentSessionActivity,
   isUnusedSpare,
+  labelAgentSessions,
   oneRecordPerSession,
+  runningBackgroundTasks,
   type AgentSession,
   type AgentSessionActivity,
   type AgentSessionRecord,
@@ -16,6 +19,9 @@ import { readSessionRecords } from './session-records';
 import { SubagentScanner } from './subagent-scanner';
 import { TranscriptLocator, type TranscriptLocation } from './transcript-locator';
 import { TranscriptTail } from './transcript-tail';
+
+/** A session as the monitor keeps it, before it is named among the others. */
+type UnlabelledSession = Omit<AgentSession, 'label'>;
 
 /** How the monitor reads time, finds config folders and polls. Timings are in milliseconds. */
 export interface AgentSessionMonitorOptions {
@@ -60,7 +66,7 @@ export class AgentSessionMonitor {
   readonly #tail = new TranscriptTail();
   readonly #scanner = new SubagentScanner(this.#tail);
   readonly #locator: TranscriptLocator;
-  readonly #sessions = new Map<string, AgentSession>();
+  readonly #sessions = new Map<string, UnlabelledSession>();
   readonly #activities = new Map<string, AgentSessionActivity>();
   readonly #locations = new Map<string, TranscriptLocation>();
   readonly #listeners = new Set<(snapshot: AgentSessionsSnapshot) => void>();
@@ -84,7 +90,7 @@ export class AgentSessionMonitor {
 
   /** The session with this key as last seen. */
   session(key: string): AgentSession | undefined {
-    return this.#sessions.get(key);
+    return this.#snapshot.sessions.find((session) => session.key === key);
   }
 
   onChange(listener: (snapshot: AgentSessionsSnapshot) => void): () => void {
@@ -159,7 +165,7 @@ export class AgentSessionMonitor {
     this.#publish(now, this.#options.elapsed());
   }
 
-  async #build(key: string, record: AgentSessionRecord, now: number): Promise<AgentSession> {
+  async #build(key: string, record: AgentSessionRecord, now: number): Promise<UnlabelledSession> {
     const previous = this.#sessions.get(key);
     const location = await this.#locator.locate(record.configDir, record.sessionId, record.cwd);
     if (location !== null) this.#locations.set(key, location);
@@ -167,7 +173,7 @@ export class AgentSessionMonitor {
     const activity =
       location === null
         ? (previous?.activity ?? emptyAgentSessionActivity())
-        : await this.#refreshActivity(location.transcript);
+        : await this.#refreshActivity(location.transcript, now);
     const subagents =
       location === null
         ? []
@@ -180,12 +186,29 @@ export class AgentSessionMonitor {
     return { key, record, state: agentSessionState(record, activity, now), activity, subagents };
   }
 
-  async #refreshActivity(transcript: string): Promise<AgentSessionActivity> {
+  /**
+   * Folds what was appended to the transcript into its activity. A read that started afresh may have skipped the
+   * notices that ended background tasks, so those are forgotten first; any started in what was read come back.
+   * Tasks whose output has stood still too long stop counting.
+   */
+  async #refreshActivity(transcript: string, now: number): Promise<AgentSessionActivity> {
     const previous = this.#activities.get(transcript) ?? emptyAgentSessionActivity();
-    const entries = await this.#tail.readNew(transcript);
-    const next = entries === null ? previous : foldAgentSessionActivity(previous, entries);
+    const read = await this.#tail.read(transcript);
+    const folded =
+      read === null
+        ? previous
+        : foldAgentSessionActivity(read.restarted ? { ...previous, backgroundTasks: [] } : previous, read.entries);
+    const next = await this.#withRunningBackgroundTasks(folded, now);
     this.#activities.set(transcript, next);
     return next;
+  }
+
+  async #withRunningBackgroundTasks(activity: AgentSessionActivity, now: number): Promise<AgentSessionActivity> {
+    if (activity.backgroundTasks.length === 0) return activity;
+    const paths = activity.backgroundTasks.flatMap((task) => (task.outputPath === null ? [] : [task.outputPath]));
+    const modified = new Map(await Promise.all(paths.map(async (path) => [path, await modifiedAt(path)] as const)));
+    const running = runningBackgroundTasks(activity.backgroundTasks, now, (path) => modified.get(path) ?? null);
+    return running.length === activity.backgroundTasks.length ? activity : { ...activity, backgroundTasks: running };
   }
 
   /** Lets go of every session whose process no longer runs, so it leaves the view in this same poll. */
@@ -193,7 +216,7 @@ export class AgentSessionMonitor {
     for (const [key, session] of this.#sessions) if (!running.has(key)) this.#release(key, session);
   }
 
-  #release(key: string, session: AgentSession): void {
+  #release(key: string, session: UnlabelledSession): void {
     this.#sessions.delete(key);
     this.#locator.forget(session.record.configDir, session.record.sessionId);
     const location = this.#locations.get(key);
@@ -205,9 +228,9 @@ export class AgentSessionMonitor {
   }
 
   #publish(now: number, elapsed: number): void {
-    const sessions = [...this.#sessions.values()]
-      .filter((session) => !isUnusedSpare(session))
-      .sort(compareAgentSessions);
+    const sessions = labelAgentSessions([...this.#sessions.values()].filter((session) => !isUnusedSpare(session))).sort(
+      compareAgentSessions,
+    );
     const fingerprint = JSON.stringify(sessions);
     const changed = fingerprint !== this.#fingerprint;
     if (!changed && elapsed - this.#lastPublishedAt < this.#options.heartbeatMs) return;
@@ -215,5 +238,13 @@ export class AgentSessionMonitor {
     this.#lastPublishedAt = elapsed;
     this.#snapshot = { sessions, now };
     for (const listener of this.#listeners) listener(this.#snapshot);
+  }
+}
+
+async function modifiedAt(path: string): Promise<number | null> {
+  try {
+    return (await stat(path)).mtimeMs;
+  } catch {
+    return null;
   }
 }

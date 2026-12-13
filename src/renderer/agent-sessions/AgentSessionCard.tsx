@@ -1,3 +1,4 @@
+import { CONTEXT_WARNING_SHARE, contextPercent, contextShare, isAwaitingBackground, isContextHigh } from '../../domain';
 import type { AgentSession, AgentSessionActivity, Subagent } from '../../shared/contract';
 import { Button } from '../ui/Button';
 import {
@@ -54,6 +55,12 @@ export function AgentSessionCard({ session, now, stopProgress, isOpening, onOpen
         {model !== null && <span>{model}</span>}
         <span>{formatUptime(record.startedAt, now)}</span>
         <span>{`${activity.toolCalls} tool ${activity.toolCalls === 1 ? 'call' : 'calls'}`}</span>
+        <ContextUse activity={activity} />
+        {isAwaitingBackground(session) && (
+          <span className={styles.background}>
+            {`${activity.backgroundTasks.length} ${activity.backgroundTasks.length === 1 ? 'task' : 'tasks'} in background`}
+          </span>
+        )}
         <span>{`pid ${record.pid}`}</span>
         <span className={styles.path} title={record.cwd ?? ''}>
           {shortenPath(record.cwd)}
@@ -62,6 +69,27 @@ export function AgentSessionCard({ session, now, stopProgress, isOpening, onOpen
       <ActivityLine activity={activity} now={now} />
       {session.subagents.length > 0 && <SubagentList subagents={session.subagents} now={now} />}
     </article>
+  );
+}
+
+/** How much of its context window the session has used, flagged once it is high. */
+function ContextUse({ activity }: { activity: AgentSessionActivity }) {
+  const share = contextShare(activity);
+  if (share === null) return null;
+  const isHigh = isContextHigh(activity);
+  return (
+    <span
+      className={styles.context}
+      data-high={isHigh}
+      title={isHigh ? `Context is past ${Math.round(CONTEXT_WARNING_SHARE * 100)}% of the window` : undefined}
+    >
+      {isHigh && (
+        <span className={styles.warning} aria-hidden="true">
+          !
+        </span>
+      )}
+      {`${contextPercent(share)}% context`}
+    </span>
   );
 }
 

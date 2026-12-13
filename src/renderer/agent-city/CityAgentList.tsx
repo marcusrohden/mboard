@@ -1,4 +1,11 @@
-import { sessionCityStage, subagentCityKey, subagentCityStage, type AgentSession, type Subagent } from '../../domain';
+import {
+  isAwaitingBackground,
+  sessionCityStage,
+  subagentCityKey,
+  subagentCityStage,
+  type AgentSession,
+  type Subagent,
+} from '../../domain';
 import { sessionName } from '../agent-sessions/agent-session-text';
 import { CITY_STAGE_WORDS } from './city-text';
 import styles from './AgentsCity.module.css';
@@ -26,7 +33,12 @@ export function subagentLabel(subagent: Subagent, session: AgentSession): string
  */
 export function CityAgentList({ sessions, popoverId, openKey, entryRefs, onOpen, onFocusChange }: CityAgentListProps) {
   const entries = sessions.flatMap((session) => [
-    { key: session.key, label: `${sessionName(session)}, ${CITY_STAGE_WORDS[sessionCityStage(session)]}` },
+    {
+      key: session.key,
+      label: `${sessionName(session)}, ${CITY_STAGE_WORDS[sessionCityStage(session)]}${
+        isAwaitingBackground(session) ? ', waiting on background work' : ''
+      }`,
+    },
     ...session.subagents.flatMap((subagent) => {
       const stage = subagentCityStage(subagent);
       return stage === null
