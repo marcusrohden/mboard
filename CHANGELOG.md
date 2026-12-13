@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.20.0](https://github.com/marcusrohden/mboard/compare/v0.19.0...v0.20.0) (2026-12-13)
+
+### Features
+
+* add the Agents view ([#52](https://github.com/marcusrohden/mboard/pull/52)) ([eacb2c8](https://github.com/marcusrohden/mboard/commit/eacb2c80a9d4a9bc184c6d6b9197b75235beab36))
+
 ## [0.19.0](https://github.com/marcusrohden/mboard/compare/v0.18.0...v0.19.0) (2026-12-04)
 
 ### Features
