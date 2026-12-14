@@ -4,6 +4,7 @@ import {
   openQuestionOf,
   type AgentChatSnapshot,
   type AskedQuestion,
+  type QuestionChoice,
   type QuestionHookStatus,
   type AgentSessionRecord,
   type HerdrAgentStatus,
@@ -150,7 +151,7 @@ async function clearWithNote(chat: AgentChatService, fake: ReturnType<typeof fak
 }
 
 /** The transcript line of Claude asking `question` with its question tool, offering `labels`. */
-function askLine(question: string, labels: readonly string[]): string {
+function askLine(question: string, labels: readonly string[], multiSelect = false): string {
   return line({
     type: 'assistant',
     uuid: 'a-ask',
@@ -168,7 +169,7 @@ function askLine(question: string, labels: readonly string[]): string {
               {
                 question,
                 header: 'Layout',
-                multiSelect: false,
+                multiSelect,
                 options: labels.map((label) => ({ label, description: null })),
               },
             ],
@@ -348,6 +349,40 @@ describe('AgentChatService', () => {
     fake.terminal.screen = 'Review your answers\n❯ 1. Submit answers';
     await expect(answer({ kind: 'option', index: 0 })).rejects.toThrow(ChatMessage.questionNotShown);
     expect(fake.pressed).toEqual([['2'], ['3'], ['text:Both'], ['enter']]);
+    chat.close();
+  });
+
+  it('declines the question with Esc only while the terminal shows it, so a late decline can’t stop Claude', async () => {
+    const fake = fakeHerdr('blocked');
+    await appendFile(transcript, askLine('Which layout?', ['City', 'HQ']));
+    fake.terminal.screen = 'Which layout?\n❯ 1. City\n  2. HQ\n  3. Type something else';
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    const decline = (toolUseId = 'toolu_q') =>
+      chat.answerQuestion(KEY(), { toolUseId, questionIndex: 0, choice: { kind: 'decline' } });
+
+    await decline();
+    await expect(decline('toolu_other')).rejects.toThrow(ChatMessage.questionGone);
+    fake.terminal.screen = '❯ ';
+    await expect(decline()).rejects.toThrow(ChatMessage.questionNotShown);
+    fake.pane.status = 'idle';
+    await expect(decline()).rejects.toThrow(ChatMessage.notBlocked);
+    expect(fake.pressed).toEqual([['esc']]);
+    chat.close();
+  });
+
+  it('declines a question that takes several answers, which can’t be answered from the card', async () => {
+    const fake = fakeHerdr('blocked');
+    await appendFile(transcript, askLine('Which layouts?', ['City', 'HQ'], true));
+    fake.terminal.screen = 'Which layouts?\n❯ 1. [ ] City\n  2. [✔] HQ\n  3. Type something else';
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    const request = (choice: QuestionChoice) =>
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice });
+
+    await expect(request({ kind: 'option', index: 0 })).rejects.toThrow(ChatMessage.questionNotPickable);
+    await request({ kind: 'decline' });
+    expect(fake.pressed).toEqual([['esc']]);
     chat.close();
   });
 

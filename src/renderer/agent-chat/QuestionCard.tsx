@@ -1,5 +1,6 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent, type RefObject } from 'react';
 import { MAX_QUESTION_ANSWER_LENGTH, isQuestionPickable, type ChatQuestion } from '../../domain';
+import { ShortcutHint } from '../shortcuts/shortcuts';
 import { Button } from '../ui/Button';
 import styles from './QuestionCard.module.css';
 
@@ -13,26 +14,49 @@ interface QuestionCardProps {
   onPick: (questionIndex: number, optionIndex: number) => void;
   /** Answers the question at `questionIndex` with the person's own words. Resolves whether it was sent. */
   onWrite: (questionIndex: number, text: string) => Promise<boolean>;
+  /** Declines the question, as Esc does in the terminal, so the person can tell Claude something else. */
+  onCancel: () => void;
+  /** The card itself, which takes focus when the drawer moves it here. */
+  cardRef?: RefObject<HTMLElement | null>;
 }
 
 /**
  * The question Claude is waiting on, as a card: its tag, its text and each answer Claude offers, with what it means,
  * as a button that picks it, and a box to write an answer of one's own. A question with several questions shows the
  * one the terminal shows, and how far along it is. A question whose answers can't be picked by number, such as one
- * that takes several, lists them, and is answered with the terminal's keys.
+ * that takes several, lists them, and is answered with the terminal's keys. Cancel, or Esc, declines it.
  */
-export function QuestionCard({ questions, activeIndex, isEnabled, onPick, onWrite }: QuestionCardProps) {
+export function QuestionCard({
+  questions,
+  activeIndex,
+  isEnabled,
+  onPick,
+  onWrite,
+  onCancel,
+  cardRef,
+}: QuestionCardProps) {
   const question = questions[activeIndex];
   const headingId = useId();
   if (question === undefined) return null;
   const isPickableQuestion = isQuestionPickable(question);
   return (
-    <section className={styles.card} aria-labelledby={headingId}>
+    <section ref={cardRef} className={styles.card} aria-labelledby={headingId} tabIndex={-1}>
       <div className={styles.head}>
         {question.header !== null && <span className={styles.header}>{question.header}</span>}
         {questions.length > 1 && (
           <span className={styles.progress}>{`Question ${activeIndex + 1} of ${questions.length}`}</span>
         )}
+        <Button
+          variant="quiet"
+          className={styles.cancel}
+          aria-label="Cancel the question"
+          aria-keyshortcuts="Escape"
+          disabled={!isEnabled}
+          onClick={onCancel}
+        >
+          Cancel
+          <ShortcutHint text="Esc" />
+        </Button>
       </div>
       <h3 id={headingId} className={styles.question}>
         {question.question}

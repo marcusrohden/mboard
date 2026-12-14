@@ -305,9 +305,10 @@ export class AgentChatService {
 
   /**
    * Answers the question Claude is waiting on, as the person would at the terminal: the answer's number picks it, and
-   * the number of the row after Claude's answers, the person's own, then their words and Enter, write one. Only while
-   * the followed session waits on that very question call, the question can be picked by number, and the terminal
-   * shows that question, so an answer can't land on a prompt the person never saw.
+   * the number of the row after Claude's answers, the person's own, then their words and Enter, write one, and Esc
+   * declines it (ADR 0042). Only while the followed session waits on that very question call, the question can be
+   * picked by number, unless declined, and the terminal shows that question, so an answer can't land on a prompt the
+   * person never saw, and a decline pressed after the question went can't stop Claude's turn.
    */
   async answerQuestion(key: string, request: QuestionAnswerRequest): Promise<void> {
     await this.#act(key, async (agent) => {
@@ -318,12 +319,19 @@ export class AgentChatService {
       if (open === null || open.toolUseId !== request.toolUseId) throw new Error(ChatMessage.questionGone);
       const question = open.questions[request.questionIndex];
       if (question === undefined) throw new Error(ChatMessage.questionGone);
-      if (!isQuestionPickable(question)) throw new Error(ChatMessage.questionNotPickable);
+      const { choice } = request;
+      if (choice.kind !== 'decline' && !isQuestionPickable(question)) {
+        throw new Error(ChatMessage.questionNotPickable);
+      }
       const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
       if (screen === null || questionShownOn(open.questions, screen) !== request.questionIndex) {
         throw new Error(ChatMessage.questionNotShown);
       }
-      const { choice } = request;
+      if (choice.kind === 'decline') {
+        this.#handoffs.cancel(agent.paneId);
+        await this.#sendKeys(agent, ['esc']);
+        return;
+      }
       if (choice.kind === 'option') {
         if (choice.index >= question.options.length) throw new Error(ChatMessage.noSuchAnswer);
         await this.#sendKeys(agent, [numberKey(choice.index + 1)]);

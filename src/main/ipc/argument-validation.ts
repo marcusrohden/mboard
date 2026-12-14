@@ -388,6 +388,7 @@ export function readChatCommand(value: unknown): ChatCommand {
 const QUESTION_ANSWER_KEYS = ['choice', 'questionIndex', 'toolUseId'] as const;
 const OPTION_CHOICE_KEYS = ['index', 'kind'] as const;
 const OWN_CHOICE_KEYS = ['kind', 'text'] as const;
+const DECLINE_CHOICE_KEYS = ['kind'] as const;
 const TOOL_USE_ID_MAX_LENGTH = 200;
 
 function readQuestionChoice(value: unknown): QuestionChoice {
@@ -403,7 +404,10 @@ function readQuestionChoice(value: unknown): QuestionChoice {
     }
     return { kind: 'own', text: text.trim() };
   }
-  throw invalidRequest("the choice must pick an answer by its index, or give the person's own text");
+  if (isPlainObject(value) && value['kind'] === 'decline' && hasExactKeys(value, DECLINE_CHOICE_KEYS)) {
+    return { kind: 'decline' };
+  }
+  throw invalidRequest("the choice must pick an answer by its index, give the person's own text, or decline");
 }
 
 /** An answer to one of Claude's questions: which call and question it answers, and the answer picked or written. */

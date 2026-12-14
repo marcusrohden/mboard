@@ -22,6 +22,7 @@ import {
   openQuestionOf,
   promptDigitKeys,
   questionShownOn,
+  type ChatQuestion,
   type ChatQuestionEntry,
   type QuestionChoice,
   type QuestionHookStatus,
@@ -65,6 +66,11 @@ const HANDOFF_LABELS: Readonly<Record<NonNullable<AgentChatSnapshot['handoff']>,
 
 /** How long a sent message shows as sending when the transcript doesn't show it, as when Claude queues it. */
 export const PENDING_MESSAGE_MS = 60_000;
+/**
+ * How long a question card stays settled after the drawer answers or declines it, while the terminal moves on, so Esc
+ * then closes the drawer rather than reaching the terminal again.
+ */
+export const SETTLED_QUESTION_MS = 3_000;
 
 /** A message the person sent that the conversation doesn't show yet. */
 interface PendingMessage {
@@ -75,7 +81,8 @@ interface PendingMessage {
 
 /** Whether focus has fallen out of everything, as when what held it was removed or disabled. */
 function isFocusLost(): boolean {
-  return document.activeElement === null || document.activeElement === document.body;
+  const active = document.activeElement;
+  return active === null || active === document.body || (active instanceof HTMLButtonElement && active.disabled);
 }
 
 function lastSentId(entries: readonly ChatEntry[] | undefined): string | null {
@@ -160,7 +167,8 @@ function questionHookSetupNotice({ added, failed }: QuestionHookSetup): string {
  * agent's `details` on top and its bubbles in its colour. Mount it
  * keyed by `chatKey`, so nothing typed for one session is sent to another. When the person opens it, focus moves to
  * the reply box, or to the title until there is one; when focus falls out after following a pane, confirming a
- * command or the details going, as when the session ends, it moves to the title. Esc closes it unless they are typing.
+ * command or the details going, as when the session ends, it moves to the title. Esc closes it unless they are typing,
+ * or, while it shows a question Claude asked as a card, declines the question as Esc does in the terminal.
  */
 export function AgentChatDrawer({
   chatKey,
@@ -192,6 +200,13 @@ export function AgentChatDrawer({
   const status = chat?.status ?? null;
   const isAnswering = chat?.isHerdrAnswering ?? true;
   const hasComposer = status !== null || !isAnswering;
+  const waitingScreen = status === 'blocked' ? (chat?.screen ?? null) : null;
+  const shownQuestion = waitingScreen === null ? null : shownQuestionOf(chat?.entries ?? [], waitingScreen);
+  const [settledQuestion, setSettledQuestion] = useState<string | null>(null);
+  const isQuestionSettled =
+    shownQuestion !== null && settledQuestion === questionKey(shownQuestion.toolUseId, shownQuestion.activeIndex);
+  const cardRef = useRef<HTMLElement>(null);
+  const answerFocusRef = useRef<{ origin: Element | null; isAnswered: boolean } | null>(null);
 
   useEffect(() => {
     if (focusRequest !== null) (inputRef.current ?? titleRef.current)?.focus();
@@ -243,10 +258,34 @@ export function AgentChatDrawer({
     setInFlight(null);
   }
 
+  useEffect(() => {
+    if (settledQuestion === null) return undefined;
+    const timer = setTimeout(() => setSettledQuestion(null), SETTLED_QUESTION_MS);
+    return () => clearTimeout(timer);
+  }, [settledQuestion]);
+
+  useEffect(() => {
+    const after = answerFocusRef.current;
+    if (inFlight !== null || after === null) return;
+    answerFocusRef.current = null;
+    if (!isFocusLost()) return;
+    const { origin, isAnswered } = after;
+    const isOriginBack = !isAnswered && origin instanceof HTMLElement && origin.isConnected;
+    (isOriginBack ? origin : (cardRef.current ?? titleRef.current))?.focus();
+  }, [inFlight]);
+
+  /**
+   * Answers or declines the question the card shows. Once main has, the card is settled for a few seconds while the
+   * terminal moves on, so a second press, or Esc meant to close the drawer, can't reach the terminal. If the button
+   * pressed lost focus while it was disabled, focus goes back to it when main refused, or else to the card.
+   */
   async function answerQuestion(request: Parameters<MboardApi['answerAgentQuestion']>[1]): Promise<boolean> {
     if (inFlight !== null) return false;
+    const origin = document.activeElement;
     setInFlight('answer');
     const isAnswered = await run(() => getMboardApi().answerAgentQuestion(chatKey, request));
+    if (isAnswered) setSettledQuestion(questionKey(request.toolUseId, request.questionIndex));
+    answerFocusRef.current = { origin, isAnswered };
     setInFlight(null);
     return isAnswered;
   }
@@ -258,6 +297,15 @@ export function AgentChatDrawer({
     return isSent;
   }
 
+  /**
+   * Declines the question the card shows, as Esc does in the terminal, and once main has, moves focus to the reply
+   * box, so the person can tell Claude what to do instead once it stops waiting.
+   */
+  async function cancelQuestion({ toolUseId, activeIndex }: ShownQuestion): Promise<void> {
+    const isDeclined = await answerQuestion({ toolUseId, questionIndex: activeIndex, choice: { kind: 'decline' } });
+    if (isDeclined) inputRef.current?.focus();
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLElement>): void {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (confirming !== null || isConfirmingHook) return;
@@ -266,7 +314,9 @@ export function AgentChatDrawer({
     if (isTextField && target.value !== '') return;
     if (target === inputRef.current && attachments.length > 0) return;
     event.preventDefault();
-    onClose();
+    if (shownQuestion !== null && event.repeat) return;
+    if (shownQuestion === null || isQuestionSettled) onClose();
+    else if (inFlight === null) void cancelQuestion(shownQuestion);
   }
 
   const isHandingOff = chat?.handoff != null;
@@ -345,16 +395,20 @@ export function AgentChatDrawer({
           </Button>
         </section>
       )}
-      {status === 'blocked' && chat?.screen != null && (
+      {waitingScreen !== null && (
         <WaitingPrompt
-          question={openQuestionOf(chat.entries)}
-          screen={chat.screen}
-          isEnabled={inFlight === null}
+          shown={shownQuestion}
+          screen={waitingScreen}
+          isEnabled={inFlight === null && !isQuestionSettled}
           onAnswerKeys={(keys, shown) =>
             void runOnce('answer', () => getMboardApi().answerAgentChat(chatKey, keys, shown))
           }
           onAnswerQuestion={(toolUseId, questionIndex, choice) => answerQuestion({ toolUseId, questionIndex, choice })}
-          questionHook={chat.questionHook}
+          onCancelQuestion={() => {
+            if (shownQuestion !== null) void cancelQuestion(shownQuestion);
+          }}
+          cardRef={cardRef}
+          questionHook={chat?.questionHook ?? null}
           onSetUpQuestionHook={() => setConfirmingHook(true)}
         />
       )}
@@ -553,32 +607,62 @@ function QuestionLine({ entry }: { entry: ChatQuestionEntry }) {
   );
 }
 
+/** The question Claude asked that the drawer shows as a card while Claude waits at a prompt. */
+interface ShownQuestion {
+  entry: ChatQuestionEntry;
+  toolUseId: string;
+  /** Which of the entry's questions the terminal shows now. */
+  activeIndex: number;
+  active: ChatQuestion;
+}
+
+/** Which question of which question call, as a key: to tell whether the drawer has just answered it, or for React. */
+function questionKey(toolUseId: string, questionIndex: number): string {
+  return `${toolUseId}:${questionIndex}`;
+}
+
+/**
+ * The question to show as a card while Claude waits at the prompt on `screen`: the open question of `entries`, while
+ * the terminal shows it, or `null` when the drawer shows the terminal instead.
+ */
+function shownQuestionOf(entries: readonly ChatEntry[], screen: string): ShownQuestion | null {
+  const entry = openQuestionOf(entries);
+  if (entry === null || entry.toolUseId === null) return null;
+  const activeIndex = questionShownOn(entry.questions, screen);
+  const active = activeIndex === null ? undefined : entry.questions[activeIndex];
+  if (activeIndex === null || active === undefined) return null;
+  return { entry, toolUseId: entry.toolUseId, activeIndex, active };
+}
+
 /**
  * What Claude waits on at the terminal. While it is a question Claude asked and the terminal shows it, the question
- * as a card, with the terminal and its keys folded away under it, open when the question needs them; otherwise, as
- * at a permission prompt, the terminal and its keys.
+ * as a card, which can be cancelled, with the terminal and its keys folded away under it, open when the question
+ * needs them; otherwise, as at a permission prompt, the terminal and its keys.
  */
 function WaitingPrompt({
-  question,
+  shown,
   screen,
   isEnabled,
   onAnswerKeys,
   onAnswerQuestion,
+  onCancelQuestion,
+  cardRef,
   questionHook,
   onSetUpQuestionHook,
 }: {
-  question: ChatQuestionEntry | null;
+  shown: ShownQuestion | null;
   screen: string;
   isEnabled: boolean;
   onAnswerKeys: (keys: ChatKey[], shown: string) => void;
   onAnswerQuestion: (toolUseId: string, questionIndex: number, choice: QuestionChoice) => Promise<boolean>;
+  /** Declines the question shown, as Esc does in the terminal, so the person can tell Claude something else. */
+  onCancelQuestion: () => void;
+  /** The question card, for the drawer to move focus to. */
+  cardRef: RefObject<HTMLElement | null>;
   questionHook: QuestionHookStatus | null;
   onSetUpQuestionHook: () => void;
 }) {
-  const toolUseId = question?.toolUseId ?? null;
-  const activeIndex = question === null || toolUseId === null ? null : questionShownOn(question.questions, screen);
-  const active = activeIndex === null ? undefined : question?.questions[activeIndex];
-  if (question === null || toolUseId === null || activeIndex === null || active === undefined) {
+  if (shown === null) {
     return (
       <>
         <BlockedPrompt screen={screen} isEnabled={isEnabled} onAnswer={onAnswerKeys} />
@@ -586,18 +670,21 @@ function WaitingPrompt({
       </>
     );
   }
+  const { entry, toolUseId, activeIndex, active } = shown;
   return (
     <>
       <QuestionCard
-        questions={question.questions}
+        questions={entry.questions}
         activeIndex={activeIndex}
         isEnabled={isEnabled}
         onPick={(questionIndex, optionIndex) =>
           void onAnswerQuestion(toolUseId, questionIndex, { kind: 'option', index: optionIndex })
         }
         onWrite={(questionIndex, text) => onAnswerQuestion(toolUseId, questionIndex, { kind: 'own', text })}
+        onCancel={onCancelQuestion}
+        cardRef={cardRef}
       />
-      <details key={`${toolUseId}:${activeIndex}`} className={styles.terminal} open={!isQuestionPickable(active)}>
+      <details key={questionKey(toolUseId, activeIndex)} className={styles.terminal} open={!isQuestionPickable(active)}>
         <summary className={styles.terminalSummary}>Answer in the terminal</summary>
         <BlockedPrompt screen={screen} isEnabled={isEnabled} onAnswer={onAnswerKeys} />
       </details>
