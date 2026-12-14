@@ -40,7 +40,7 @@ export function QuestionCard({ questions, activeIndex, isEnabled, onPick, onWrit
       {isPickableQuestion ? (
         <ol className={styles.options} aria-label="Answers">
           {question.options.map((option, optionIndex) => (
-            <li key={option.label}>
+            <li key={optionIndex}>
               <button
                 type="button"
                 className={styles.option}
@@ -61,8 +61,8 @@ export function QuestionCard({ questions, activeIndex, isEnabled, onPick, onWrit
       ) : (
         <>
           <ul className={styles.options} aria-label="Answers">
-            {question.options.map((option) => (
-              <li key={option.label} className={styles.listedOption}>
+            {question.options.map((option, optionIndex) => (
+              <li key={optionIndex} className={styles.listedOption}>
                 <span className={styles.label}>{option.label}</span>
                 {option.description !== null && <span className={styles.description}>{option.description}</span>}
               </li>

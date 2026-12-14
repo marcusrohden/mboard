@@ -255,6 +255,7 @@ export class AgentChatService {
   async answerQuestion(key: string, request: QuestionAnswerRequest): Promise<void> {
     await this.#act(key, async (agent) => {
       if (agent.status !== 'blocked') throw new Error(ChatMessage.notBlocked);
+      await this.poll();
       const watched = this.#watched?.key === key ? this.#watched : null;
       const open = watched === null ? null : openQuestionOf(watched.entries);
       if (open === null || open.toolUseId !== request.toolUseId) throw new Error(ChatMessage.questionGone);

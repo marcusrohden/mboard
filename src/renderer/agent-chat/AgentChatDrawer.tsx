@@ -37,7 +37,7 @@ import { useToasts } from '../notices/ToastProvider';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { QuestionCard } from './QuestionCard';
-import { attachFiles, type ChatAttachment } from './chat-attachments';
+import { attachFiles, pathOfFile, type ChatAttachment } from './chat-attachments';
 import { useAgentChat } from './use-agent-chat';
 import styles from './AgentChatDrawer.module.css';
 
@@ -149,6 +149,7 @@ export function AgentChatDrawer({
   const [pending, setPending] = useState<PendingMessage | null>(null);
   const [inFlight, setInFlight] = useState<InFlight>(null);
   const [draft, setDraft] = useState('');
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const status = chat?.status ?? null;
@@ -223,7 +224,10 @@ export function AgentChatDrawer({
   function onKeyDown(event: KeyboardEvent<HTMLElement>): void {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (confirming !== null) return;
-    if (event.target instanceof HTMLTextAreaElement && event.target.value !== '') return;
+    const target = event.target;
+    const isTextField = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement;
+    if (isTextField && target.value !== '') return;
+    if (target === inputRef.current && attachments.length > 0) return;
     event.preventDefault();
     onClose();
   }
@@ -323,6 +327,8 @@ export function AgentChatDrawer({
           inputRef={inputRef}
           draft={draft}
           onDraftChange={setDraft}
+          attachments={attachments}
+          onAttachmentsChange={setAttachments}
           isEnabled={canSend}
           onSend={send}
           onProblem={notify}
@@ -452,8 +458,8 @@ function answerText(entry: ChatQuestionEntry, question: string): string {
 function QuestionLine({ entry }: { entry: ChatQuestionEntry }) {
   return (
     <li className={styles.question} data-answered={entry.answer !== null}>
-      {entry.questions.map((question) => (
-        <div key={question.question} className={styles.questionItem}>
+      {entry.questions.map((question, index) => (
+        <div key={index} className={styles.questionItem}>
           {question.header !== null && <span className={styles.questionHeader}>{question.header}</span>}
           <p className={styles.questionText}>{question.question}</p>
           <p className={styles.questionAnswer}>{answerText(entry, question.question)}</p>
@@ -545,6 +551,8 @@ function Composer({
   inputRef,
   draft,
   onDraftChange,
+  attachments,
+  onAttachmentsChange,
   isEnabled,
   onSend,
   onProblem,
@@ -552,44 +560,60 @@ function Composer({
   inputRef: RefObject<HTMLTextAreaElement | null>;
   draft: string;
   onDraftChange: (text: string) => void;
+  /** The files attached so far, kept by the drawer so they outlive the box. */
+  attachments: readonly ChatAttachment[];
+  onAttachmentsChange: (attachments: ChatAttachment[]) => void;
   isEnabled: boolean;
   onSend: (text: string) => Promise<boolean>;
   onProblem: (problem: string) => void;
 }) {
   const [isSending, setIsSending] = useState(false);
-  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
-  const [isAttaching, setIsAttaching] = useState(false);
+  const [pendingAttaches, setPendingAttaches] = useState(0);
+  const latestAttachments = useRef<readonly ChatAttachment[]>(attachments);
+  latestAttachments.current = attachments;
+  const attachQueue = useRef<Promise<void>>(Promise.resolve());
+  const isAttaching = pendingAttaches > 0;
   const hasContent = draft.trim() !== '' || attachments.length > 0;
 
-  async function attach(files: readonly File[]): Promise<void> {
-    if (files.length === 0) return;
-    const room = MAX_CHAT_ATTACHMENTS - attachments.length;
-    if (files.length > room) onProblem(`A message can carry up to ${MAX_CHAT_ATTACHMENTS} files.`);
-    if (room <= 0) return;
-    setIsAttaching(true);
-    const { attached, problems } = await attachFiles(files.slice(0, room));
-    setIsAttaching(false);
+  function changeAttachments(next: ChatAttachment[]): void {
+    latestAttachments.current = next;
+    onAttachmentsChange(next);
+  }
+
+  async function attachNow(files: readonly File[]): Promise<void> {
+    const { attached, problems } = await attachFiles(files);
     for (const problem of problems) onProblem(problem);
-    setAttachments((current) => [
-      ...current,
-      ...attached.filter((attachment) => !current.some((existing) => existing.path === attachment.path)),
-    ]);
+    const current = latestAttachments.current;
+    const fresh = attached.filter(
+      (attachment, index) =>
+        !current.some((existing) => existing.path === attachment.path) &&
+        attached.findIndex((other) => other.path === attachment.path) === index,
+    );
+    const room = Math.max(0, MAX_CHAT_ATTACHMENTS - current.length);
+    if (fresh.length > room) onProblem(`A message can carry up to ${MAX_CHAT_ATTACHMENTS} files.`);
+    if (room > 0 && fresh.length > 0) changeAttachments([...current, ...fresh.slice(0, room)]);
+  }
+
+  /** Attaches `files` after any attaching under way, one batch at a time, so the limit holds across quick pastes. */
+  function attach(files: readonly File[]): void {
+    if (files.length === 0) return;
+    setPendingAttaches((count) => count + 1);
+    attachQueue.current = attachQueue.current
+      .then(() => attachNow(files))
+      .catch((error: unknown) => onProblem(error instanceof Error ? error.message : String(error)))
+      .finally(() => setPendingAttaches((count) => count - 1));
   }
 
   async function submit(event?: FormEvent): Promise<void> {
     event?.preventDefault();
     if (!hasContent || isSending || isAttaching || !isEnabled) return;
     setIsSending(true);
-    const isSent = await onSend(
-      messageWithAttachments(
-        draft,
-        attachments.map((attachment) => attachment.path),
-      ),
-    );
+    const sentPaths = attachments.map((attachment) => attachment.path);
+    const isSent = await onSend(messageWithAttachments(draft, sentPaths));
     setIsSending(false);
     if (isSent) {
       onDraftChange('');
-      setAttachments([]);
+      changeAttachments(latestAttachments.current.filter((attachment) => !sentPaths.includes(attachment.path)));
     }
   }
 
@@ -603,8 +627,11 @@ function Composer({
   function onPaste(event: ClipboardEvent<HTMLTextAreaElement>): void {
     const files = Array.from(event.clipboardData.files);
     if (files.length === 0) return;
+    const isTextWithPicture =
+      event.clipboardData.getData('text/plain').trim() !== '' && files.every((file) => pathOfFile(file) === '');
+    if (isTextWithPicture) return;
     event.preventDefault();
-    void attach(files);
+    attach(files);
   }
 
   function onDragOver(event: DragEvent<HTMLFormElement>): void {
@@ -615,7 +642,7 @@ function Composer({
     const files = Array.from(event.dataTransfer.files);
     if (files.length === 0) return;
     event.preventDefault();
-    void attach(files);
+    attach(files);
   }
 
   return (
@@ -636,7 +663,9 @@ function Composer({
                 type="button"
                 className={styles.attachmentRemove}
                 aria-label={`Remove ${attachment.name}`}
-                onClick={() => setAttachments((current) => current.filter((item) => item.path !== attachment.path))}
+                onClick={() =>
+                  changeAttachments(latestAttachments.current.filter((item) => item.path !== attachment.path))
+                }
               >
                 ✕
               </button>

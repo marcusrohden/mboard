@@ -69,7 +69,7 @@ export function readQuestions(input: unknown): ChatQuestion[] | null {
 export function readAnswers(toolUseResult: unknown): Record<string, string> | null {
   if (!isRecord(toolUseResult) || !isRecord(toolUseResult['answers'])) return null;
   const answers = Object.entries(toolUseResult['answers']).flatMap(([question, answer]): [string, string][] =>
-    typeof answer === 'string' ? [[question, answer]] : [],
+    typeof answer === 'string' ? [[question.trim(), answer]] : [],
   );
   return answers.length === 0 ? null : Object.fromEntries(answers);
 }
@@ -79,22 +79,45 @@ function comparable(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
-const SHOWN_PREFIX_LENGTH = 80;
+/** How much of a question's or an answer's start is compared, since the terminal may cut a long one short. */
+const QUESTION_PREFIX_LENGTH = 80;
+const OPTION_PREFIX_LENGTH = 24;
 
 /**
- * Which of `questions` the terminal `screen` shows now, by its text, or `null` when it shows none of them, as on the
- * screen where the person reviews their answers. Only the start of a long question is compared, since the terminal
- * may cut it short. When the start of several shows, the one whose text shows longest wins.
+ * Where in `shown` the prompt for `question` starts: its text's last showing that is followed, in order, by each of
+ * its answers' numbers and labels, as the terminal lists them under it. `-1` when the screen shows no such prompt.
+ */
+function promptStart(question: ChatQuestion, shown: string): number {
+  const text = comparable(question.question).slice(0, QUESTION_PREFIX_LENGTH);
+  if (text === '' || question.options.length === 0) return -1;
+  for (let at = shown.lastIndexOf(text); at >= 0; at = at === 0 ? -1 : shown.lastIndexOf(text, at - 1)) {
+    let cursor = at + text.length;
+    const isListed = question.options.every((option, index) => {
+      const row = `${index + 1}${comparable(option.label).slice(0, OPTION_PREFIX_LENGTH)}`;
+      const found = shown.indexOf(row, cursor);
+      cursor = found + row.length;
+      return found >= 0;
+    });
+    if (isListed) return at;
+  }
+  return -1;
+}
+
+/**
+ * Which of `questions` the terminal `screen` shows as its prompt now, or `null` when it shows none of them, as at a
+ * permission prompt or the screen where the person reviews their answers. A question counts only where its text is
+ * followed by each of its answers, numbered in order, so a question quoted in Claude's text above the prompt, or
+ * listed among the answers to review, doesn't. When several do, the one lowest on the screen wins.
  */
 export function questionShownOn(questions: readonly ChatQuestion[], screen: string): number | null {
   const shown = comparable(screen);
   let bestIndex: number | null = null;
-  let bestLength = 0;
+  let bestStart = -1;
   for (const [index, question] of questions.entries()) {
-    const start = comparable(question.question).slice(0, SHOWN_PREFIX_LENGTH);
-    if (start.length > bestLength && shown.includes(start)) {
+    const start = promptStart(question, shown);
+    if (start > bestStart) {
       bestIndex = index;
-      bestLength = start.length;
+      bestStart = start;
     }
   }
   return bestIndex;

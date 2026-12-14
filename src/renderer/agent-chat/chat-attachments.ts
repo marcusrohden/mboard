@@ -18,7 +18,7 @@ export interface AttachResult {
 const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
 
 /** Where `file` lives on disk, or `''` for one with no file of its own, such as a picture pasted from a screenshot. */
-function pathOf(file: File): string {
+export function pathOfFile(file: File): string {
   return window.mboardFiles?.pathOf(file) ?? '';
 }
 
@@ -33,7 +33,7 @@ function previewOf(file: File): Promise<string | null> {
 }
 
 async function savedPathOf(file: File): Promise<string> {
-  const onDisk = pathOf(file);
+  const onDisk = pathOfFile(file);
   if (onDisk !== '') return onDisk;
   if (!isChatImageType(file.type)) {
     throw new Error(`${file.name || 'That file'} isn't a file on disk or a picture mboard can save.`);

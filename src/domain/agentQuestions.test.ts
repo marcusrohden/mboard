@@ -48,13 +48,23 @@ describe('questionShownOn', () => {
   const questions = [question('Which layout should the Agents view use?'), question('Ship it now?')];
 
   it('finds the question the terminal shows, however it wraps and borders it', () => {
-    const screen = '│ Which layout should the\n│ Agents view use?\n❯ 1. Option 1\n  2. Option 2';
+    const screen =
+      '│ Which layout should the\n│ Agents view use?\n❯ 1. Option 1\n  2. Option 2\n  3. Type something else';
     expect(questionShownOn(questions, screen)).toBe(0);
-    expect(questionShownOn(questions, '☐ Layout  ☐ Ship\n\nShip it now?\n❯ 1. Option 1')).toBe(1);
+    expect(questionShownOn(questions, '☐ Layout  ☐ Ship\n\nShip it now?\n❯ 1. Option 1\n  2. Option 2')).toBe(1);
   });
 
-  it('finds none on a screen that shows none of them', () => {
+  it('takes the question its answers follow, not one quoted in Claude’s text above the prompt', () => {
+    const screen =
+      '⏺ Two things: which layout should the Agents view use, and ship it now?\n\nShip it now?\n❯ 1. Option 1\n  2. Option 2';
+    expect(questionShownOn(questions, screen)).toBe(1);
+  });
+
+  it('finds none on a screen whose answers aren’t the question’s own, as when reviewing the answers', () => {
     expect(questionShownOn(questions, 'Review your answers\n❯ 1. Submit answers')).toBeNull();
+    const review = 'Review your answers\n● Ship it now?\n  → Option 1\n❯ 1. Submit answers\n  2. Cancel';
+    expect(questionShownOn(questions, review)).toBeNull();
+    expect(questionShownOn([question('Go?')], 'Allow Bash: go test ./...?\n❯ 1. Yes\n  2. No')).toBeNull();
   });
 });
 

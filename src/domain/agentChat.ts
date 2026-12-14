@@ -158,18 +158,16 @@ function answerOf(entry: Entry, result: Entry): ChatQuestionAnswer {
   return { kind: 'answered', answers: readAnswers(entry['toolUseResult']) ?? {} };
 }
 
-/** `lines` with the questions the tool results in `entry` answer marked answered. */
-function withAnswersFrom(lines: ChatEntry[], entry: Entry): ChatEntry[] {
-  if (entry['type'] !== 'user' || entry['isSidechain'] === true) return lines;
-  const results = blocksOf(entry).filter(
-    (block) => block['type'] === 'tool_result' && typeof block['tool_use_id'] === 'string',
-  );
-  if (results.length === 0) return lines;
-  return lines.map((line) => {
-    if (line.kind !== 'question' || line.answer !== null || line.toolUseId === null) return line;
-    const result = results.find((block) => block['tool_use_id'] === line.toolUseId);
-    return result === undefined ? line : { ...line, answer: answerOf(entry, result) };
-  });
+/** The ids of the tool calls `entry` returns results for, by id. */
+function toolResultsOf(entry: Entry): Map<string, Entry> {
+  const results = new Map<string, Entry>();
+  if (entry['type'] !== 'user' || entry['isSidechain'] === true) return results;
+  for (const block of blocksOf(entry)) {
+    if (block['type'] === 'tool_result' && typeof block['tool_use_id'] === 'string') {
+      results.set(block['tool_use_id'], block);
+    }
+  }
+  return results;
 }
 
 /**
@@ -178,11 +176,26 @@ function withAnswersFrom(lines: ChatEntry[], entry: Entry): ChatEntry[] {
  * its result comes. Returns a new list and never changes its inputs.
  */
 export function foldChat(previous: readonly ChatEntry[], entries: readonly unknown[]): ChatEntry[] {
-  let lines = [...previous];
+  const lines = [...previous];
+  const unanswered = new Map<string, number>();
+  lines.forEach((line, index) => {
+    if (line.kind === 'question' && line.answer === null && line.toolUseId !== null)
+      unanswered.set(line.toolUseId, index);
+  });
   for (const entry of entries) {
     if (!isRecord(entry)) continue;
-    lines.push(...linesOf(entry));
-    lines = withAnswersFrom(lines, entry);
+    for (const line of linesOf(entry)) {
+      if (line.kind === 'question' && line.toolUseId !== null) unanswered.set(line.toolUseId, lines.length);
+      lines.push(line);
+    }
+    if (unanswered.size === 0) continue;
+    for (const [toolUseId, result] of toolResultsOf(entry)) {
+      const index = unanswered.get(toolUseId);
+      const line = index === undefined ? undefined : lines[index];
+      if (index === undefined || line?.kind !== 'question') continue;
+      lines[index] = { ...line, answer: answerOf(entry, result) };
+      unanswered.delete(toolUseId);
+    }
   }
   return lines.slice(-MAX_CHAT_ENTRIES);
 }
