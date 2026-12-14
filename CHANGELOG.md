@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.28.0](https://github.com/marcusrohden/mboard/compare/v0.27.1...v0.28.0) (2026-12-14)
+
+### Features
+
+* open an agent's chat on click, box the Agents view, and set how fast agents walk ([#65](https://github.com/marcusrohden/mboard/pull/65)) ([5611caf](https://github.com/marcusrohden/mboard/commit/5611cafdda137bd91068dce93f7abf4a02a3e8d1))
+
 ## [0.27.1](https://github.com/marcusrohden/mboard/compare/v0.27.0...v0.27.1) (2026-12-14)
 
 ### Bug Fixes
