@@ -30,6 +30,10 @@
   font-size: var(--font-size-small);
 }
 
+.cancel {
+  margin-left: auto;
+}
+
 .question {
   margin: 0;
   font-size: var(--font-size-base);
