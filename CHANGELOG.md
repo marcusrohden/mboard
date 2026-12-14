@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.34.0](https://github.com/marcusrohden/mboard/compare/v0.33.0...v0.34.0) (2026-12-14)
+
+### Features
+
+* cancel a question card with Cancel or Esc, as in the terminal ([#77](https://github.com/marcusrohden/mboard/pull/77)) ([2f1d95b](https://github.com/marcusrohden/mboard/commit/2f1d95bf3a2665384e2a0e92615234ac448bf69b))
+
+### Bug Fixes
+
+* harden the question hook's inbox, offer and consent after review ([#76](https://github.com/marcusrohden/mboard/pull/76)) ([95eb3d1](https://github.com/marcusrohden/mboard/commit/95eb3d14a43425e15c7f49e20815cb1adfe06ce8))
+
 ## [0.33.0](https://github.com/marcusrohden/mboard/compare/v0.32.0...v0.33.0) (2026-12-14)
 
 ### Features
