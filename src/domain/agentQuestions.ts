@@ -117,61 +117,49 @@ function startShownFrom(text: string, rows: readonly string[], shown: string): n
   return -1;
 }
 
-/** How many characters of `text`'s end `before` ends with. */
-function visibleEndLength(text: string, before: string): number {
-  for (let length = Math.min(text.length, before.length); length > 0; length -= 1) {
-    if (before.endsWith(text.slice(-length))) return length;
-  }
-  return 0;
-}
-
 /**
- * Where the prompt starts when the question's start has scrolled off the top of the terminal: the last list of its
- * answers, in order, right under enough of the question's end. `-1` when there is none.
+ * Whether the question's start has scrolled off the top of the terminal, leaving its end as the first thing the screen
+ * shows, with each of its answers, in order, right under it. Enough of the end must show that a few common words
+ * don't pass for it. Anchoring to the screen's top keeps a question whose end only repeats another's, or one quoted
+ * in Claude's text, from passing for the prompt.
  */
-function endShownFrom(text: string, rows: readonly string[], shown: string): number {
+function isEndShownAtTop(text: string, rows: readonly string[], shown: string): boolean {
   const [firstRow] = rows;
-  if (firstRow === undefined) return -1;
+  if (firstRow === undefined) return false;
   const needed = Math.min(text.length, MIN_VISIBLE_QUESTION_END);
-  for (let at = shown.lastIndexOf(firstRow); at >= 0; at = at === 0 ? -1 : shown.lastIndexOf(firstRow, at - 1)) {
-    if (!isListedFrom(rows, shown, at)) continue;
-    const visible = visibleEndLength(text, shown.slice(0, at));
-    if (visible >= needed) return at - visible;
+  for (let at = shown.indexOf(firstRow); at >= 0 && at <= text.length; at = shown.indexOf(firstRow, at + 1)) {
+    if (at >= needed && text.endsWith(shown.slice(0, at)) && isListedFrom(rows, shown, at)) return true;
   }
-  return -1;
-}
-
-/**
- * Where in `shown` the prompt for `question` starts: where its text, or the part of it still on the screen, shows
- * above each of its answers' numbers and labels, in order, as the terminal lists them under it. `-1` when the screen
- * shows no such prompt.
- */
-function promptStart(question: ChatQuestion, shown: string): number {
-  const text = comparable(question.question);
-  if (text === '' || question.options.length === 0) return -1;
-  const rows = optionRows(question);
-  return Math.max(startShownFrom(text, rows, shown), endShownFrom(text, rows, shown));
+  return false;
 }
 
 /**
  * Which of `questions` the terminal `screen` shows as its prompt now, or `null` when it shows none of them, as at a
- * permission prompt or the screen where the person reviews their answers. A question counts only where its text, or
- * as much of its end as the screen still shows when a long one has scrolled off the top, is followed by each of its
- * answers, numbered in order, so a question quoted in Claude's text above the prompt, or
- * listed among the answers to review, doesn't. When several do, the one lowest on the screen wins.
+ * permission prompt or the screen where the person reviews their answers. A question counts where its text is
+ * followed by each of its answers, numbered in order, so a question quoted in Claude's text above the prompt, or
+ * listed among the answers to review, doesn't; when several do, the one lowest on the screen wins. Failing that, a
+ * long question whose start has scrolled off the top counts by its end, as the first thing on the screen, right above
+ * its answers; when that fits more than one, as when they end alike, none counts, since the screen can't tell them
+ * apart.
  */
 export function questionShownOn(questions: readonly ChatQuestion[], screen: string): number | null {
   const shown = comparable(screen);
+  const prompts = questions.map((question) => ({ text: comparable(question.question), rows: optionRows(question) }));
+  const answerable = prompts.map(({ text, rows }) => text !== '' && rows.length > 0);
   let bestIndex: number | null = null;
   let bestStart = -1;
-  for (const [index, question] of questions.entries()) {
-    const start = promptStart(question, shown);
+  for (const [index, { text, rows }] of prompts.entries()) {
+    const start = answerable[index] ? startShownFrom(text, rows, shown) : -1;
     if (start > bestStart) {
       bestIndex = index;
       bestStart = start;
     }
   }
-  return bestIndex;
+  if (bestIndex !== null) return bestIndex;
+  const cutOff = prompts.flatMap(({ text, rows }, index) =>
+    answerable[index] && isEndShownAtTop(text, rows, shown) ? [index] : [],
+  );
+  return cutOff.length === 1 ? (cutOff[0] ?? null) : null;
 }
 
 /** Whether a question's answers can be picked from the chat: one answer each, few enough to pick by number. */

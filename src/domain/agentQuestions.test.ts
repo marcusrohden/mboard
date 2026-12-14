@@ -112,6 +112,30 @@ describe('questionShownOn, when a long question’s start has scrolled off the t
     expect(questionShownOn([long], otherList)).toBeNull();
   });
 
+  it('counts an end only as the first thing on the screen, not under Claude’s text or another prompt', () => {
+    const quoted = `⏺ I asked: ${long.question.slice(-60)}\n${answers}`;
+    expect(questionShownOn([long], quoted)).toBeNull();
+  });
+
+  it('picks the question shown whole over one that only ends the same way', () => {
+    const ending = 'should I keep the existing behaviour or change it as discussed?';
+    const keepOrChange = (subject: string): ChatQuestion => ({
+      header: null,
+      question: `For the ${subject}, ${ending}`,
+      options: [
+        { label: 'Keep', description: null },
+        { label: 'Change', description: null },
+      ],
+      isMultiSelect: false,
+    });
+    const frontend = keepOrChange('frontend');
+    const backend = keepOrChange('backend service');
+    const rows = '\n❯ 1. Keep\n  2. Change\n  3. Type something else';
+    expect(questionShownOn([frontend, backend], `☐ Frontend  ☐ Backend\n\n${backend.question}${rows}`)).toBe(1);
+    expect(questionShownOn([frontend, backend], `☐ Frontend  ☐ Backend\n\n${frontend.question}${rows}`)).toBe(0);
+    expect(questionShownOn([frontend, backend], `existing behaviour or change it as discussed?${rows}`)).toBeNull();
+  });
+
   it('takes the lowest prompt when two of a call’s questions show', () => {
     const second = question('Ship the fix to the question card now or wait for the review?');
     const screen = `${long.question}\n${answers}\n\n…ship the fix to the question card now or wait for the review?\n❯ 1. Option 1\n  2. Option 2`;

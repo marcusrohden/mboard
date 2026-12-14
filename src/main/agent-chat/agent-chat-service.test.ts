@@ -352,6 +352,11 @@ describe('AgentChatService', () => {
     await chat.watch(KEY());
     await chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'option', index: 1 } });
     expect(fake.pressed).toEqual([['2']]);
+    fake.terminal.screen = `⏺ About the layout: cards, given what we\nmeasured?\n❯ 1. City\n  2. Cards`;
+    await expect(
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'option', index: 0 } }),
+    ).rejects.toThrow(ChatMessage.questionNotShown);
+    expect(fake.pressed).toEqual([['2']]);
     chat.close();
   });
 
