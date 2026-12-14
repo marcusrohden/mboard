@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.33.0](https://github.com/marcusrohden/mboard/compare/v0.32.0...v0.33.0) (2026-12-14)
+
+### Features
+
+* show questions Claude asks on its own as cards, through a question hook ([#74](https://github.com/marcusrohden/mboard/pull/74)) ([d1831a1](https://github.com/marcusrohden/mboard/commit/d1831a1e3cbb2a8eb1a93a6d1c48a6aa033332c8))
+
 ## [0.32.0](https://github.com/marcusrohden/mboard/compare/v0.31.1...v0.32.0) (2026-12-14)
 
 ### Features
