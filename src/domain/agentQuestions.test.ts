@@ -136,6 +136,30 @@ describe('questionShownOn, when a long question’s start has scrolled off the t
     expect(questionShownOn([frontend, backend], `existing behaviour or change it as discussed?${rows}`)).toBeNull();
   });
 
+  it('takes no question whose text only appears inside the one shown', () => {
+    const short: ChatQuestion = {
+      ...question('Ship it?'),
+      options: [
+        { label: 'Yes', description: null },
+        { label: 'No', description: null },
+      ],
+    };
+    const longer: ChatQuestion = {
+      ...short,
+      question: 'The tests pass and the review is done, so should I ship it to main now or wait for the release?',
+    };
+    const rows = '\n❯ 1. Yes\n  2. No\n  3. Type something else';
+    expect(questionShownOn([short, longer], `☐ Ship  ☐ When\n\n${longer.question}${rows}`)).toBe(1);
+    expect(questionShownOn([short, longer], `so should I ship it to main now or wait for the release?${rows}`)).toBe(1);
+    expect(questionShownOn([short, longer], `☐ Ship  ☐ When\n\nShip it?${rows}`)).toBe(0);
+  });
+
+  it('finds a question the terminal cut short by its start right above its answers', () => {
+    expect(
+      questionShownOn([long], `☐ Project\n\nWhich project folder should I work on? (April9: autogami-app…\n${answers}`),
+    ).toBe(0);
+  });
+
   it('takes the lowest prompt when two of a call’s questions show', () => {
     const second = question('Ship the fix to the question card now or wait for the review?');
     const screen = `${long.question}\n${answers}\n\n…ship the fix to the question card now or wait for the review?\n❯ 1. Option 1\n  2. Option 2`;

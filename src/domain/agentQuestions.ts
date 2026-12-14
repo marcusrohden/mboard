@@ -79,14 +79,13 @@ function comparable(text: string): string {
   return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
-/** How much of a question's or an answer's start is compared, since the terminal may cut a long one short. */
-const QUESTION_PREFIX_LENGTH = 80;
+/** How much of an answer's label is compared, since the terminal may cut a long one short. */
 const OPTION_PREFIX_LENGTH = 24;
 /**
- * How much of a question's end must show right above its answers when its start has scrolled off the top of the
- * terminal, so a few common words before a numbered list don't pass for it.
+ * How much of a question must show right above its answers when the terminal shows only part of it, so a few common
+ * words before a numbered list don't pass for it.
  */
-const MIN_VISIBLE_QUESTION_END = 24;
+const MIN_VISIBLE_QUESTION = 24;
 
 /** Each answer's row as the terminal lists it, its number then its label's start, without spacing. */
 function optionRows(question: ChatQuestion): string[] {
@@ -105,61 +104,61 @@ function isListedFrom(rows: readonly string[], shown: string, from: number): boo
   });
 }
 
-/**
- * Where the prompt starts when the question's text shows whole or with its end cut short: the last showing of its
- * start that each of its answers follows in order. `-1` when there is none.
- */
-function startShownFrom(text: string, rows: readonly string[], shown: string): number {
-  const start = text.slice(0, QUESTION_PREFIX_LENGTH);
-  for (let at = shown.lastIndexOf(start); at >= 0; at = at === 0 ? -1 : shown.lastIndexOf(start, at - 1)) {
-    if (isListedFrom(rows, shown, at + start.length)) return at;
+/** Where each list of `rows`, in order, starts in `shown`. */
+function listStarts(rows: readonly string[], shown: string): number[] {
+  const [firstRow] = rows;
+  if (firstRow === undefined) return [];
+  const starts: number[] = [];
+  for (let at = shown.indexOf(firstRow); at >= 0; at = shown.indexOf(firstRow, at + 1)) {
+    if (isListedFrom(rows, shown, at)) starts.push(at);
   }
-  return -1;
+  return starts;
 }
 
+/** How much of a question shows right above a list of its answers: all of it, part of it, or none. */
+type Shown = 'whole' | 'part' | 'none';
+
 /**
- * Whether the question's start has scrolled off the top of the terminal, leaving its end as the first thing the screen
- * shows, with each of its answers, in order, right under it. Enough of the end must show that a few common words
- * don't pass for it. Anchoring to the screen's top keeps a question whose end only repeats another's, or one quoted
- * in Claude's text, from passing for the prompt.
+ * How much of the question `text` shows right above the list starting at `listAt`: all of it; its end as the first
+ * thing on the screen, when its start has scrolled off the top; or its start, when the terminal cut its end short.
+ * A part counts only when it is long enough. Anchoring to the list and to the screen's top keeps a question that only
+ * starts or ends like another, or one quoted in Claude's text, from passing for the prompt.
  */
-function isEndShownAtTop(text: string, rows: readonly string[], shown: string): boolean {
-  const [firstRow] = rows;
-  if (firstRow === undefined) return false;
-  const needed = Math.min(text.length, MIN_VISIBLE_QUESTION_END);
-  for (let at = shown.indexOf(firstRow); at >= 0 && at <= text.length; at = shown.indexOf(firstRow, at + 1)) {
-    if (at >= needed && text.endsWith(shown.slice(0, at)) && isListedFrom(rows, shown, at)) return true;
+function shownAbove(text: string, shown: string, listAt: number): Shown {
+  const before = shown.slice(0, listAt);
+  if (before.endsWith(text)) return 'whole';
+  const needed = Math.min(text.length, MIN_VISIBLE_QUESTION);
+  if (before.length >= needed && text.endsWith(before)) return 'part';
+  for (let length = text.length - 1; length >= needed; length -= 1) {
+    if (before.endsWith(text.slice(0, length))) return 'part';
   }
-  return false;
+  return 'none';
 }
 
 /**
  * Which of `questions` the terminal `screen` shows as its prompt now, or `null` when it shows none of them, as at a
- * permission prompt or the screen where the person reviews their answers. A question counts where its text is
- * followed by each of its answers, numbered in order, so a question quoted in Claude's text above the prompt, or
- * listed among the answers to review, doesn't; when several do, the one lowest on the screen wins. Failing that, a
- * long question whose start has scrolled off the top counts by its end, as the first thing on the screen, right above
- * its answers; when that fits more than one, as when they end alike, none counts, since the screen can't tell them
- * apart.
+ * permission prompt or the screen where the person reviews their answers. A question counts where its text shows
+ * right above each of its answers, numbered in order: all of it, or, when the screen shows only part of it, enough of
+ * its end at the top of the screen or of its start cut short. So a question quoted in Claude's text above the prompt,
+ * one listed among the answers to review, and one whose text only appears inside another's, don't. The lowest prompt
+ * wins; where it fits several questions, one shown whole wins over one shown in part, and when that still leaves more
+ * than one, none counts, since the screen can't tell them apart.
  */
 export function questionShownOn(questions: readonly ChatQuestion[], screen: string): number | null {
   const shown = comparable(screen);
-  const prompts = questions.map((question) => ({ text: comparable(question.question), rows: optionRows(question) }));
-  const answerable = prompts.map(({ text, rows }) => text !== '' && rows.length > 0);
-  let bestIndex: number | null = null;
-  let bestStart = -1;
-  for (const [index, { text, rows }] of prompts.entries()) {
-    const start = answerable[index] ? startShownFrom(text, rows, shown) : -1;
-    if (start > bestStart) {
-      bestIndex = index;
-      bestStart = start;
-    }
-  }
-  if (bestIndex !== null) return bestIndex;
-  const cutOff = prompts.flatMap(({ text, rows }, index) =>
-    answerable[index] && isEndShownAtTop(text, rows, shown) ? [index] : [],
-  );
-  return cutOff.length === 1 ? (cutOff[0] ?? null) : null;
+  const matches = questions.flatMap((question, index) => {
+    const text = comparable(question.question);
+    if (text === '') return [];
+    return listStarts(optionRows(question), shown).flatMap((listAt) => {
+      const amount = shownAbove(text, shown, listAt);
+      return amount === 'none' ? [] : [{ index, listAt, isWhole: amount === 'whole' }];
+    });
+  });
+  const lowest = Math.max(-1, ...matches.map((match) => match.listAt));
+  const atLowest = matches.filter((match) => match.listAt === lowest);
+  const whole = atLowest.filter((match) => match.isWhole);
+  const candidates = new Set((whole.length > 0 ? whole : atLowest).map((match) => match.index));
+  return candidates.size === 1 ? ([...candidates][0] ?? null) : null;
 }
 
 /** Whether a question's answers can be picked from the chat: one answer each, few enough to pick by number. */
