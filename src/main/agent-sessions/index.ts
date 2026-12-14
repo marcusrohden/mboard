@@ -34,8 +34,6 @@ export interface AgentSessionsOptions {
 
 const SESSION_WAIT_MS = 10_000;
 const SESSION_WAIT_STEP_MS = 500;
-/** How often saved questions older than a day are swept away, in milliseconds (ADR 0040). */
-const ASKED_QUESTIONS_SWEEP_MS = 60 * 60 * 1000;
 
 /**
  * Builds the Agents view's services over the real system: the sessions (the monitor and the stopper, ADR 0022), the
@@ -71,13 +69,7 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     shell: options.shell,
   });
   const slashCommands = new SlashCommandFinder();
-  const askedQuestions = new AskedQuestionInbox({
-    folder: options.askedQuestionsFolder,
-    now: () => options.clock.now().getTime(),
-  });
-  const sweepAskedQuestions = (): void => void askedQuestions.sweep().catch(() => undefined);
-  sweepAskedQuestions();
-  setInterval(sweepAskedQuestions, ASKED_QUESTIONS_SWEEP_MS).unref();
+  const askedQuestions = new AskedQuestionInbox({ folder: options.askedQuestionsFolder, now: () => Date.now() });
   const chat = new AgentChatService({
     herdr: new HerdrAgents(runHerdr),
     recordOf: (key) => monitor.session(key)?.record,

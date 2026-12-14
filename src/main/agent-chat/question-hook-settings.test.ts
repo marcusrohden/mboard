@@ -17,11 +17,18 @@ beforeEach(async () => {
 
 afterEach(() => removeTemporaryFolder(home));
 
-/** Runs the hook's command as Claude Code would, with `input` on stdin, and gives what it printed. */
+/**
+ * Runs the hook's command as Claude Code would, with `input` on stdin, and gives what it printed.
+ *
+ * @throws Error when the command exits before reading all of `input`, as Claude Code would then fail to write it.
+ */
 async function runHook(command: string, input: string): Promise<{ stdout: string; stderr: string }> {
   const child = run('/bin/sh', ['-c', command]);
-  child.child.stdin?.end(input);
-  const { stdout, stderr } = await child;
+  const written = new Promise<void>((resolve, reject) => {
+    child.child.stdin?.on('error', reject);
+    child.child.stdin?.end(input, resolve);
+  });
+  const [{ stdout, stderr }] = await Promise.all([child, written]);
   return { stdout, stderr };
 }
 
@@ -43,6 +50,20 @@ describe('questionHookCommand', () => {
     }
     const saved = await Promise.all(files.map((file) => readFile(path.join(inbox, file), 'utf8')));
     expect(saved.sort()).toEqual(['{"tool_name":"AskUserQuestion","n":2}', '{"tool_name":"AskUserQuestion"}']);
+  });
+
+  it('quotes a folder name holding shell characters, saving into exactly that folder', async () => {
+    const inbox = path.join(home, 'a "$HOME" `id` $(id) \\ folder');
+    expect(await runHook(questionHookCommand(inbox), '{"tool_name":"AskUserQuestion"}')).toEqual({
+      stdout: '',
+      stderr: '',
+    });
+    expect(await readdir(inbox)).toHaveLength(1);
+  });
+
+  it('reads all of a large question even when it can’t save it, so Claude Code never blocks writing it', async () => {
+    const large = `{"tool_name":"AskUserQuestion","pad":"${'x'.repeat(2 * 1024 * 1024)}"}`;
+    expect(await runHook(questionHookCommand('/dev/null/inbox'), large)).toEqual({ stdout: '', stderr: '' });
   });
 
   it('succeeds, printing nothing, even when it can’t make its folder or a file in it', async () => {
@@ -155,5 +176,6 @@ describe('QuestionHookSettings', () => {
     expect(await readFile(path.join(broken, 'settings.json'), 'utf8')).toBe('{ "model": ');
     expect(await readFile(path.join(odd, 'settings.json'), 'utf8')).toBe('{"hooks": []}');
     expect(await settings.status(broken)).toBe('unreadable');
+    expect(await settings.status(odd)).toBe('unreadable');
   });
 });

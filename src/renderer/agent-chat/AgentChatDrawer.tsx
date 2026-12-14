@@ -138,19 +138,20 @@ type InFlight = 'stop' | 'answer' | 'command' | 'setup' | null;
 const QUESTION_HOOK_SETUP = {
   title: 'Show Claude’s questions as cards?',
   message:
-    'Claude Code saves a question Claude asks on its own only once it is answered, so mboard can’t show it as a card. mboard adds a hook to the settings.json of each Claude profile that copies each question to mboard’s folder as Claude asks it, where it is kept for at most a day. The hook prints nothing and can’t block or change a question. Sessions already running may need a restart to pick it up.',
+    'Claude Code saves a question Claude asks on its own only once it is answered, so mboard can’t show it as a card. mboard adds a hook to the settings.json of each Claude profile that copies each question to mboard’s folder as Claude asks it. While mboard runs, it keeps a question for at most a day; while it doesn’t, they wait there until it next starts. The hook prints nothing and can’t block or change a question. Sessions already running may need a restart to pick it up. mboard can’t take the hook out again: to remove it, delete the PreToolUse entry mentioning mboard-question-hook from each settings.json.',
   confirm: 'Add the hook',
 };
 
 /** What setting up the question hook did, for the person to read. */
 function questionHookSetupNotice({ added, failed }: QuestionHookSetup): string {
-  const problems = failed.map(({ file, reason }) => `${file}: ${reason}`).join(' ');
   if (failed.length === 0) {
     return added.length === 0
       ? 'The question hook was already set up.'
       : 'Claude’s questions will show as cards. Restart a running session if its next question doesn’t.';
   }
-  return `mboard couldn’t add the question hook to every profile. ${problems}`;
+  const problems = failed.map(({ file, reason }) => `${file}: ${reason}`).join(' ');
+  const addedTo = added.length === 0 ? '' : ` It was added to ${added.join(', ')}.`;
+  return `mboard couldn’t add the question hook to every profile. ${problems}${addedTo}`;
 }
 
 /**
@@ -620,7 +621,8 @@ function QuestionHookOffer({
   if (status === 'unreadable') {
     return (
       <p className={styles.notice}>
-        mboard can’t read this profile’s settings.json, so a question Claude asks on its own shows as the terminal.
+        mboard can’t read or doesn’t understand this profile’s settings.json, so a question Claude asks on its own shows
+        as the terminal.
       </p>
     );
   }

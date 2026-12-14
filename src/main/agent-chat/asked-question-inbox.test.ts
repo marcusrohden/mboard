@@ -1,6 +1,7 @@
-import { readdir, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { MAX_ASKED_QUESTION_BYTES } from '../../domain';
 import { createTemporaryFolder, removeTemporaryFolder } from '../test-support/temporary-folder';
 import { AskedQuestionInbox } from './asked-question-inbox';
 
@@ -36,6 +37,24 @@ const inbox = () => new AskedQuestionInbox({ folder, now: () => now });
 const never = () => false;
 
 describe('AskedQuestionInbox', () => {
+  it('removes a file too large to be a question, and passes over a folder with a question’s name', async () => {
+    await save('q.large', asked('s1', 'toolu_1', 'x'.repeat(MAX_ASKED_QUESTION_BYTES)));
+    await mkdir(path.join(folder, 'q.folder'));
+
+    expect(await inbox().latest('s1', never)).toBeNull();
+
+    expect((await readdir(folder)).sort()).toEqual(['q.folder']);
+  });
+
+  it('reads a file again once it changes, not before', async () => {
+    const reader = inbox();
+    await save('q.one', asked('s1', 'toolu_1', 'First?'), 1000);
+    expect((await reader.latest('s1', never))?.questions[0]?.question).toBe('First?');
+
+    await save('q.one', asked('s1', 'toolu_1', 'Second?'));
+    expect((await reader.latest('s1', never))?.questions[0]?.question).toBe('Second?');
+  });
+
   it('gives the session’s latest question the transcript doesn’t hold, leaving other sessions’ alone', async () => {
     await save('q.older', asked('s1', 'toolu_1', 'First?'), 2000);
     await save('q.newer', asked('s1', 'toolu_2', 'Second?'), 1000);
