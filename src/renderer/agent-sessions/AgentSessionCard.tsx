@@ -1,21 +1,24 @@
+import { useRef, type CSSProperties, type MouseEvent } from 'react';
 import {
   CONTEXT_WARNING_SHARE,
   contextPercent,
   contextShare,
   isAwaitingBackground,
   isContextHigh,
+  sessionCityStage,
   workingFolder,
 } from '../../domain';
 import type { AgentSession, AgentSessionActivity, Subagent } from '../../shared/contract';
+import { CITY_STAGE_WORDS } from '../agent-city/city-text';
+import { ACTIVE_CITY_THEME } from '../agent-city/themes';
+import { ariaShortcut, formatShortcut, type ShortcutId } from '../shortcuts/keymap';
 import { Button } from '../ui/Button';
 import { TrashIcon } from '../ui/TrashIcon';
 import {
-  SESSION_STATE_LABELS,
   SUBAGENT_STATE_LABELS,
   entrypointLabel,
   formatAgo,
   formatUptime,
-  openDescription,
   sessionName,
   shortModel,
   shortenPath,
@@ -29,55 +32,102 @@ interface AgentSessionCardProps {
   session: AgentSession;
   now: number;
   stopProgress: StopProgress;
-  isOpening: boolean;
-  onOpen: () => void;
+  /** The agent's colour, as the city and the chat show it, for its status dot. */
+  hue?: string;
+  /** The key that opens its chat, ⌘1 to ⌘9 by its place among the cards (ADR 0039). */
+  shortcut?: ShortcutId | null;
   onStop: (force: boolean) => void;
   /** Runs `/clear` in the session, for one in a terminal, which Herdr hosts. */
   onClearContext?: () => void;
   isClearing?: boolean;
-  /** Opens the session's conversation in the chat drawer. */
+  /**
+   * Opens the session's conversation in the chat drawer: from its name, or a click anywhere on the card that isn't on
+   * one of its controls. Left out where the card already sits above its chat.
+   */
   onChat?: () => void;
 }
 
+const CONTROLS = 'button, a, input, select, textarea, summary, label, [role="button"], [contenteditable]';
+
+/** Whether a click landed on one of the card's own controls, which act for themselves. */
+function isOnControl(event: MouseEvent<HTMLElement>): boolean {
+  return event.target instanceof Element && event.target.closest(CONTROLS) !== null;
+}
+
+/** Whether text on the card is selected, as after dragging across it to copy its folder. */
+function hasSelectedTextIn(card: HTMLElement): boolean {
+  const selection = window.getSelection();
+  if (selection === null || selection.toString() === '' || selection.anchorNode === null) return false;
+  return card.contains(selection.anchorNode);
+}
+
 /**
- * One running agent session: its name, which opens it where it lives, its state, Chat and, for a terminal session,
- * Clear context, which runs `/clear`; where it was started, its model, uptime, tool calls, pid and folder, its latest
- * tool call and prompt, and its subagents; and in its bottom corner a bin that stops it, once confirmed.
+ * One running agent session: its status dot in the agent's colour, filled while it works; its name, which opens its
+ * chat, as a click anywhere else on the card does; what it is doing, in the words and colours of its district in the
+ * city and HQ; and, for a terminal session, Clear context, which runs `/clear`. Below: where it was started, its model,
+ * uptime, tool calls, pid and folder, its latest tool call and prompt, and its subagents; and in its bottom corner a
+ * bin that stops it, once confirmed.
  */
 export function AgentSessionCard({
   session,
   now,
   stopProgress,
-  isOpening,
-  onOpen,
+  hue,
+  shortcut = null,
   onStop,
   onClearContext,
   isClearing = false,
   onChat,
 }: AgentSessionCardProps) {
   const { record, activity, state } = session;
+  const titleRef = useRef<HTMLButtonElement>(null);
   const folder = workingFolder(session);
   const name = sessionName(session);
-  const openTitle = openDescription(session);
+  const stage = sessionCityStage(session);
+  const doing = CITY_STAGE_WORDS[stage];
   const model = shortModel(activity.model);
+  const look = {
+    ...(hue === undefined ? {} : { '--agent-hue': hue }),
+    '--stage-colour': ACTIVE_CITY_THEME.districts[stage].neon,
+  } as CSSProperties;
+
+  function openChatFromCard(event: MouseEvent<HTMLElement>): void {
+    if (onChat === undefined || isOnControl(event) || hasSelectedTextIn(event.currentTarget)) return;
+    titleRef.current?.focus({ preventScroll: true });
+    onChat();
+  }
 
   return (
-    <article className={styles.card} data-state={state} aria-label={`${name}, ${SESSION_STATE_LABELS[state]}`}>
+    <article
+      className={styles.card}
+      data-stage={stage}
+      data-opens-chat={onChat !== undefined}
+      style={look}
+      aria-label={`${name}, ${doing}`}
+      onClick={onChat === undefined ? undefined : openChatFromCard}
+    >
       <div className={styles.cardHead}>
-        <span className={styles.dot} data-state={state} aria-hidden="true" />
-        {openTitle === null ? (
+        <span className={styles.sessionDot} data-working={state === 'working'} aria-hidden="true" />
+        {onChat === undefined ? (
           <span className={styles.title}>{name}</span>
         ) : (
-          <button type="button" className={styles.titleButton} title={openTitle} disabled={isOpening} onClick={onOpen}>
+          <button
+            ref={titleRef}
+            type="button"
+            className={styles.titleButton}
+            aria-label={`Chat with ${name}`}
+            aria-keyshortcuts={shortcut === null ? undefined : ariaShortcut(shortcut)}
+            onClick={onChat}
+          >
             {name}
           </button>
         )}
-        <span className={styles.stateLabel}>{SESSION_STATE_LABELS[state]}</span>
-        {onChat !== undefined && (
-          <Button variant="quiet" aria-label={`Chat with ${name}`} onClick={onChat}>
-            Chat
-          </Button>
+        {onChat !== undefined && shortcut !== null && (
+          <kbd className={styles.agentKey} aria-hidden="true">
+            {formatShortcut(shortcut)}
+          </kbd>
         )}
+        <span className={styles.stage}>{doing}</span>
         {onClearContext !== undefined && record.entrypoint === 'cli' && (
           <Button
             variant="quiet"
@@ -95,7 +145,7 @@ export function AgentSessionCard({
         {model !== null && <span>{model}</span>}
         <span>{formatUptime(record.startedAt, now)}</span>
         <span>{`${activity.toolCalls} tool ${activity.toolCalls === 1 ? 'call' : 'calls'}`}</span>
-        <ContextUse activity={activity} />
+        {onChat !== undefined && <ContextUse activity={activity} />}
         {isAwaitingBackground(session) && (
           <span className={styles.background}>
             {`${activity.backgroundTasks.length} ${activity.backgroundTasks.length === 1 ? 'task' : 'tasks'} in background`}

@@ -1,9 +1,4 @@
-import type { AgentSession, AgentSessionOpened, AgentSessionState, SubagentState } from '../../shared/contract';
-
-export const SESSION_STATE_LABELS: Readonly<Record<AgentSessionState, string>> = {
-  working: 'Working',
-  idle: 'Idle',
-};
+import type { AgentSession, SubagentState } from '../../shared/contract';
 
 export const SUBAGENT_STATE_LABELS: Readonly<Record<SubagentState, string>> = {
   running: 'Running',
@@ -18,11 +13,6 @@ const ENTRYPOINT_LABELS: Readonly<Record<string, string>> = {
   'sdk-py': 'SDK',
   vscode: 'VS Code',
   jetbrains: 'JetBrains',
-};
-
-export const OPENED_MESSAGES: Readonly<Record<AgentSessionOpened, string>> = {
-  openedInClaude: 'Opened in the Claude app.',
-  focusedInHerdr: 'Brought forward in Herdr.',
 };
 
 /** Where a session was started, in words, such as `Claude app` or `Terminal`. */
@@ -64,12 +54,4 @@ export function shortModel(model: string | null): string | null {
 /** What a session is called: its label, its project folder's name or the Claude app's chat title. */
 export function sessionName(session: Pick<AgentSession, 'label'>): string {
   return session.label;
-}
-
-/** What opening a session does, as a button's title, or `null` when it can't be opened from the Agents view. */
-export function openDescription(session: Pick<AgentSession, 'record'>): string | null {
-  const { entrypoint, hostSessionId } = session.record;
-  if (entrypoint === 'claude-desktop') return hostSessionId === null ? null : 'Open in the Claude app';
-  if (entrypoint === 'cli') return 'Bring forward in Herdr';
-  return null;
 }

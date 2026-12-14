@@ -5,7 +5,7 @@ import { getMboardApi } from '../mboard-api';
 import { useToasts } from '../notices/ToastProvider';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import type { StopProgress } from './AgentSessionCard';
-import { OPENED_MESSAGES, sessionName, shortenPath } from './agent-session-text';
+import { sessionName, shortenPath } from './agent-session-text';
 
 /** How long after SIGTERM a session that is still running is offered a force stop. */
 export const FORCE_STOP_AFTER_MS = 5000;
@@ -21,16 +21,9 @@ interface StopInProgress {
   progress: Exclude<StopProgress, 'none'>;
 }
 
-/** Opening and stopping agent sessions, the same from a card in the grid and from an agent's details above its chat. */
+/** Stopping agent sessions and clearing their context, the same from a card and from an agent's details above its chat. */
 export interface AgentSessionActions {
   stopProgressOf(session: AgentSession): StopProgress;
-  isOpening(key: string): boolean;
-  open(key: string): void;
-  /**
-   * Brings a terminal session's Herdr pane forward without a word, for a click on it or one of its subagents
-   * (`key` is then the subagent's). A Claude app session, or one Herdr doesn't host, is left alone.
-   */
-  reveal(key: string): void;
   /** Runs `/clear` in a Herdr session, which starts its context afresh, and says how it went. */
   clearContext(session: AgentSession): void;
   isClearing(key: string): boolean;
@@ -49,7 +42,6 @@ export function useAgentSessionActions(sessions: readonly AgentSession[] | undef
   const notify = useToasts();
   const [confirming, setConfirming] = useState<PendingStop | null>(null);
   const [stops, setStops] = useState<ReadonlyMap<string, StopInProgress>>(new Map());
-  const [opening, setOpening] = useState<ReadonlySet<string>>(new Set());
   const [clearing, setClearing] = useState<ReadonlySet<string>>(new Set());
 
   const forceTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
@@ -99,21 +91,6 @@ export function useAgentSessionActions(sessions: readonly AgentSession[] | undef
     }
   }
 
-  async function open(key: string): Promise<void> {
-    setOpening((current) => new Set(current).add(key));
-    try {
-      notify(OPENED_MESSAGES[await getMboardApi().openAgentSession(key)]);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : String(error));
-    } finally {
-      setOpening((current) => {
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
-    }
-  }
-
   async function clearContext(session: AgentSession): Promise<void> {
     if (clearing.has(session.key)) return;
     setClearing((current) => new Set(current).add(session.key));
@@ -131,23 +108,12 @@ export function useAgentSessionActions(sessions: readonly AgentSession[] | undef
     }
   }
 
-  function reveal(key: string): void {
-    const session = sessions?.find((candidate) => key === candidate.key || key.startsWith(`${candidate.key}/`));
-    if (session?.record.entrypoint !== 'cli' || opening.has(session.key)) return;
-    getMboardApi()
-      .openAgentSession(session.key)
-      .catch(() => undefined);
-  }
-
   const confirmed = confirming === null ? undefined : sessions?.find((session) => session.key === confirming.key);
   return {
     stopProgressOf(session) {
       const entry = stops.get(session.key);
       return entry !== undefined && entry.pid === session.record.pid ? entry.progress : 'none';
     },
-    isOpening: (key) => opening.has(key),
-    open: (key) => void open(key),
-    reveal,
     clearContext: (session) => void clearContext(session),
     isClearing: (key) => clearing.has(key),
     requestStop: (session, force) => setConfirming({ key: session.key, pid: session.record.pid, force }),

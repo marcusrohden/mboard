@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { emptyAgentSessionActivity, type AgentSession } from '../../domain';
 import type { AgentSessionMonitor } from './agent-session-monitor';
-import type { AgentSessionOpener } from './agent-session-opener';
 import { AgentSessionService, SessionMessage } from './agent-session-service';
 import type { AgentSessionStopper } from './agent-session-stopper';
 
@@ -37,13 +36,11 @@ function sessionWith(overrides: Partial<AgentSession> = {}): AgentSession {
 function createService(session: AgentSession | undefined) {
   const monitor = { session: vi.fn(() => session), poll: vi.fn(async () => undefined), unwatch: vi.fn() };
   const stopper = { stop: vi.fn(async () => 'SIGTERM' as const) };
-  const opener = { open: vi.fn(async () => 'focusedInHerdr' as const) };
   const service = new AgentSessionService({
     monitor: monitor as unknown as AgentSessionMonitor,
     stopper: stopper as unknown as AgentSessionStopper,
-    opener: opener as unknown as AgentSessionOpener,
   });
-  return { service, monitor, stopper, opener };
+  return { service, monitor, stopper };
 }
 
 describe('AgentSessionService', () => {
@@ -62,13 +59,5 @@ describe('AgentSessionService', () => {
     const { service, stopper } = createService(session);
     await expect(service.stop(KEY, pid, false)).rejects.toThrow(message);
     expect(stopper.stop).not.toHaveBeenCalled();
-  });
-
-  it('opens the session main read', async () => {
-    const session = sessionWith();
-    const { service, opener } = createService(session);
-    await expect(service.open(KEY)).resolves.toBe('focusedInHerdr');
-    expect(opener.open).toHaveBeenCalledWith(session);
-    await expect(createService(undefined).service.open(KEY)).rejects.toThrow(SessionMessage.ended);
   });
 });

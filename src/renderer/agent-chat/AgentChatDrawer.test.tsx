@@ -4,6 +4,7 @@ import { emptyAgentSessionActivity } from '../../domain';
 import type { AgentChatSnapshot, AgentSession } from '../../shared/contract';
 import { AGENTS_LAYOUT_STORAGE_KEY } from '../agent-sessions/use-agents-layout';
 import { PENDING_MESSAGE_MS } from './AgentChatDrawer';
+import { CHAT_WATCH_RENEW_MS } from './use-agent-chat';
 import { CHAT_WIDTH_STORAGE_KEY, DEFAULT_CHAT_WIDTH, MIN_CHAT_WIDTH } from './use-chat-width';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
@@ -76,7 +77,16 @@ describe('the chat drawer', () => {
     expect(drawer.getByText('it').tagName).toBe('STRONG');
     expect(drawer.getByText('Bash')).toBeTruthy();
     expect(drawer.getByText('Idle')).toBeTruthy();
-    expect(drawer.getByText('42% context').getAttribute('data-high')).toBe('true');
+    expect(drawer.getByRole('region', { name: 'About mboard' }).textContent).not.toContain('% context');
+    const meter = drawer.getByRole('meter', { name: 'Context used' });
+    expect(meter.getAttribute('aria-valuenow')).toBe('42');
+    expect(meter.getAttribute('aria-valuetext')).toBe('42% of the context window, high');
+    const composer = drawer.getByRole('textbox', { name: 'Message' }).closest('form');
+    expect(meter.compareDocumentPosition(composer as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      drawer.getByRole('log', { name: 'Conversation' }).compareDocumentPosition(meter) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it('sends a message on Enter, shows it as sending until the transcript has it, and keeps Shift+Enter for new lines', async () => {
@@ -208,11 +218,12 @@ describe('the chat drawer', () => {
     }
   });
 
-  it('stops Claude’s turn while it works, once at a time', async () => {
+  it('stops Claude’s turn from beside the reply box while it works, once at a time', async () => {
     const { drawer, fake, user } = await openChat(chat({ status: 'working' }));
     let finish = (): void => undefined;
     fake.api.interruptAgentChat.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
-    const stop = drawer.getByRole('button', { name: 'Stop turn' }) as HTMLButtonElement;
+    const stop = drawer.getByRole('button', { name: 'Stop Claude’s turn' }) as HTMLButtonElement;
+    expect(stop.closest('form')).toBe(drawer.getByRole('textbox', { name: 'Message' }).closest('form'));
     await user.click(stop);
     expect(fake.api.interruptAgentChat).toHaveBeenCalledWith(KEY);
     expect(stop.disabled).toBe(true);
@@ -236,11 +247,81 @@ describe('the chat drawer', () => {
     await waitFor(() => expect(fake.api.watchAgentChat).toHaveBeenLastCalledWith(next));
   });
 
-  it('keeps Stop turn in place, disabled, once Claude stops working', async () => {
+  it('opens the session’s skills and commands on a slash, and puts the one picked in the box', async () => {
+    const { drawer, fake, user } = await openChat();
+    fake.api.listAgentChatCommands.mockResolvedValue([
+      { name: 'code-review', kind: 'skill', description: 'Review the branch', argumentHint: '<base>' },
+      { name: 'grilling', kind: 'skill', description: 'Grill me', argumentHint: null },
+      { name: 'review', kind: 'command', description: null, argumentHint: null },
+      { name: 'review-pr', kind: 'command', description: null, argumentHint: null },
+    ]);
+    const box = drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+    await user.type(box, '/rev');
+    const list = await drawer.findByRole('listbox', { name: 'Skills and commands' });
+    expect(fake.api.listAgentChatCommands).toHaveBeenCalledWith(KEY);
+    expect(
+      within(list)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['/review', '/review-pr', '/code-review <base>Review the branch']);
+    expect(box.getAttribute('aria-activedescendant')).toBe(within(list).getAllByRole('option')[0]?.id);
+
+    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    expect(box.value).toBe('/code-review ');
+    expect(drawer.queryByRole('listbox')).toBeNull();
+    expect(fake.api.sendAgentChat).not.toHaveBeenCalled();
+
+    await user.clear(box);
+    await user.type(box, '/review{ArrowDown}{Enter}');
+    expect(box.value).toBe('/review-pr ');
+    expect(fake.api.sendAgentChat).not.toHaveBeenCalled();
+    await user.clear(box);
+    await user.type(box, '/review{Enter}');
+    expect(fake.api.sendAgentChat).toHaveBeenCalledWith(KEY, '/review');
+
+    await user.type(box, '/g');
+    await user.click(await drawer.findByRole('option', { name: /grilling/ }));
+    expect(box.value).toBe('/grilling ');
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('closes the picker on Esc, and sends a slash message as typed', async () => {
+    const { drawer, fake, user } = await openChat();
+    fake.api.listAgentChatCommands.mockResolvedValue([]);
+    const box = drawer.getByRole('textbox', { name: 'Message' });
+    await user.type(box, '/zz');
+    expect(await drawer.findByText('No skill or command matches.')).toBeTruthy();
+    await user.keyboard('{Escape}');
+    expect(drawer.queryByText('No skill or command matches.')).toBeNull();
+    await user.type(box, ' now{Enter}');
+    expect(fake.api.sendAgentChat).toHaveBeenCalledWith(KEY, '/zz now');
+  });
+
+  it('keeps the newer picture when a renewed watch answers after a push', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { drawer, fake } = await openChat(chat({ status: 'working' }));
+      let answerLate = (): void => undefined;
+      fake.api.watchAgentChat.mockImplementationOnce(
+        (key: string) =>
+          new Promise<AgentChatSnapshot>((resolve) => {
+            answerLate = () => resolve(chat({ key, status: 'working' }));
+          }),
+      );
+      act(() => vi.advanceTimersByTime(CHAT_WATCH_RENEW_MS));
+      act(() => fake.pushAgentChat(chat({ status: 'idle' })));
+      await act(async () => answerLate());
+      expect(drawer.getByText('Idle', { selector: '[data-status]' })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps Stop in place, disabled, once Claude stops working', async () => {
     const { drawer, fake } = await openChat(chat({ status: 'working' }));
     act(() => fake.pushAgentChat(chat({ status: 'idle' })));
     await waitFor(() =>
-      expect((drawer.getByRole('button', { name: 'Stop turn' }) as HTMLButtonElement).disabled).toBe(true),
+      expect((drawer.getByRole('button', { name: 'Stop Claude’s turn' }) as HTMLButtonElement).disabled).toBe(true),
     );
   });
 
@@ -298,7 +379,7 @@ describe('the chat drawer', () => {
     expect(fake.api.unwatchAgentChat).toHaveBeenCalled();
   });
 
-  it('puts focus in the reply box when it opens, closes on Esc, and gives focus back to the Chat button', async () => {
+  it('puts focus in the reply box when it opens, closes on Esc, and gives focus back to the agent’s name', async () => {
     const { drawer, user } = await openChat();
     await waitFor(() => expect(document.activeElement).toBe(drawer.getByRole('textbox', { name: 'Message' })));
     await user.type(drawer.getByRole('textbox', { name: 'Message' }), 'draft{Escape}');

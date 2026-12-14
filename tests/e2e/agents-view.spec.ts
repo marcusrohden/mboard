@@ -79,7 +79,7 @@ test('shows a running session, stops it after asking, and drops its card', async
     await expect(page.getByRole('complementary', { name: `Chat with ${SESSION_LABEL}` })).toBeHidden();
     await page.getByRole('combobox', { name: 'Show agents as' }).selectOption('Cards');
 
-    const card = page.getByRole('article', { name: `${SESSION_LABEL}, Working` });
+    const card = page.getByRole('article', { name: `${SESSION_LABEL}, executing` });
     await expect(card).toBeVisible();
     await expect(card.getByText('Run the tests')).toBeVisible();
     await expect(page.getByRole('searchbox', { name: 'Search tasks' })).toBeHidden();

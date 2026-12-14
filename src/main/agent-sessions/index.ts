@@ -1,11 +1,11 @@
 import type { LaunchConfig } from '../launch-config';
+import { SlashCommandFinder } from '../agent-chat/slash-command-finder';
 import { AgentChatService } from '../agent-chat/agent-chat-service';
 import { AgentStarter, type AgentStartSettingsStore } from '../agent-chat/agent-starter';
 import { DockerContainers, dockerCandidates } from './docker-containers';
 import { HerdrAgents } from '../agent-chat/herdr-agents';
 import type { AgentChat, AgentSessions, AgentStarting, Clock } from '../ports';
 import { AgentSessionMonitor } from './agent-session-monitor';
-import { AgentSessionOpener } from './agent-session-opener';
 import { AgentSessionService } from './agent-session-service';
 import { AgentSessionStopper } from './agent-session-stopper';
 import { findClaudeConfigDirs } from './claude-config-dirs';
@@ -21,7 +21,6 @@ export interface AgentSessionsOptions {
   shell: string;
   /** `CLAUDE_CONFIG_DIR` from mboard's environment, read as one more config folder. */
   claudeConfigDirEnv: string | undefined;
-  openExternal(url: string): Promise<void>;
   /** Asks the person for the folder to start a new agent in. */
   pickAgentFolder(): Promise<string | null>;
   /** The active profile's default folder for new agents and the config folder its last agent used (ADR 0030). */
@@ -33,9 +32,9 @@ const SESSION_WAIT_MS = 10_000;
 const SESSION_WAIT_STEP_MS = 500;
 
 /**
- * Builds the Agents view's services over the real system: the sessions (the monitor, the stopper and the opener,
- * ADR 0022), the chat drawer's conversation (ADR 0027) and the starting of new agents (ADR 0029), which share one
- * Herdr.
+ * Builds the Agents view's services over the real system: the sessions (the monitor and the stopper, ADR 0022), the
+ * chat drawer's conversation and its slash commands (ADR 0027, ADR 0038) and the starting of new agents (ADR 0029),
+ * which share one Herdr.
  */
 export function createAgentSessions(options: AgentSessionsOptions): {
   sessions: AgentSessions;
@@ -65,15 +64,17 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     home: options.home,
     shell: options.shell,
   });
-  const opener = new AgentSessionOpener({
-    runHerdr,
-    parentPid: (pid) => inspector.parentPid(pid),
-    openExternal: options.openExternal,
-  });
+  const slashCommands = new SlashCommandFinder();
   const chat = new AgentChatService({
     herdr: new HerdrAgents(runHerdr),
     recordOf: (key) => monitor.session(key)?.record,
     elapsed: () => performance.now(),
+    slashCommandsOf: async (key, record) => {
+      const folders = [monitor.session(key)?.projectFolder ?? null, record.cwd].filter(
+        (folder, index, all): folder is string => folder !== null && all.indexOf(folder) === index,
+      );
+      return slashCommands.list({ configDir: record.configDir, folders });
+    },
   });
   const starter = new AgentStarter({
     runHerdr,
@@ -92,6 +93,6 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     },
     onNotice: (notice) => chat.notify(notice),
   });
-  const sessions = new AgentSessionService({ monitor, stopper: new AgentSessionStopper(inspector), opener });
+  const sessions = new AgentSessionService({ monitor, stopper: new AgentSessionStopper(inspector) });
   return { sessions, chat, starter };
 }

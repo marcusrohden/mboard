@@ -12,8 +12,6 @@ export interface ProcessInspector {
   exists(pid: number): boolean;
   /** The process's start time as `ps -o lstart` prints it in UTC, or `null` when it can't be read. */
   startTimeUtc(pid: number): Promise<string | null>;
-  /** The process's parent pid, or `null` when it can't be read. */
-  parentPid(pid: number): Promise<number | null>;
 }
 
 /** Asks `/bin/ps` and `kill(pid, 0)`, which never affects the process. */
@@ -29,10 +27,6 @@ export const systemProcessInspector: ProcessInspector = {
   async startTimeUtc(pid) {
     const output = await readPs(['-o', 'lstart=', '-p', String(pid)]);
     return output === null || output === '' ? null : output;
-  },
-  async parentPid(pid) {
-    const parent = Number(await readPs(['-o', 'ppid=', '-p', String(pid)]));
-    return Number.isInteger(parent) && parent > 1 ? parent : null;
   },
 };
 

@@ -110,7 +110,7 @@ describe('the Agents view', () => {
     expect(screen.getByRole('button', { name: /^Agents/ }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByRole('searchbox', { name: 'Search tasks' })).toBeNull();
     const deploy = within(card('Deploy the API'));
-    expect(deploy.getByText('Working')).toBeTruthy();
+    expect(deploy.getByText('executing')).toBeTruthy();
     expect(deploy.getByText('Terminal')).toBeTruthy();
     expect(deploy.getByText('opus-5-5')).toBeTruthy();
     expect(deploy.getByText('up 1h 5m')).toBeTruthy();
@@ -228,18 +228,94 @@ describe('the Agents view', () => {
     }
   });
 
-  it('opens a session from its name and says where', async () => {
-    const { fake, user } = await openAgentsView();
-    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Deploy the API' }));
-    expect(fake.api.openAgentSession).toHaveBeenCalledWith('/Users/me/.claude:Deploy the API');
-    expect(await screen.findByText('Brought forward in Herdr.')).toBeTruthy();
+  it('opens an agent’s chat from its name or anywhere on its card, but not from its controls or a selection', async () => {
+    const { user } = await openAgentsView();
+    const deploy = card('Deploy the API');
+    await user.click(within(deploy).getByRole('button', { name: 'Chat with Deploy the API' }));
+    expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+
+    await user.click(within(deploy).getByText('~/Projects/api'));
+    expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(deploy).getByRole('button', { name: 'Chat with Deploy the API' })),
+    );
+
+    await user.click(within(deploy).getByRole('button', { name: 'Stop Deploy the API' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
+
+    const elsewhere = screen.getByRole('heading', { name: /Live agents/ });
+    const outside = vi
+      .spyOn(window, 'getSelection')
+      .mockReturnValue({ toString: () => 'Live', anchorNode: elsewhere.firstChild } as Selection);
+    try {
+      await user.click(within(deploy).getByText('~/Projects/api'));
+      expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+      await user.keyboard('{Escape}');
+    } finally {
+      outside.mockRestore();
+    }
+
+    const path = within(deploy).getByText('~/Projects/api');
+    const selection = vi
+      .spyOn(window, 'getSelection')
+      .mockReturnValue({ toString: () => '~/Projects', anchorNode: path.firstChild } as Selection);
+    try {
+      await user.click(within(deploy).getByText('~/Projects/api'));
+      expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
+    } finally {
+      selection.mockRestore();
+    }
   });
 
-  it("shows main's reason when a session can't be opened", async () => {
-    const { fake, user } = await openAgentsView();
-    fake.api.openAgentSession.mockRejectedValueOnce(new Error("Process 4242 isn't running in a Herdr pane."));
-    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Deploy the API' }));
-    expect(await screen.findByText("Process 4242 isn't running in a Herdr pane.")).toBeTruthy();
+  it('opens an agent’s chat with ⌘ and its number, and steps through them in order with ⌘] and ⌘[', async () => {
+    const { user } = await openAgentsView();
+    expect(within(card('Plan the release')).getByText('⌘2')).toBeTruthy();
+    const chatWith = (name: string) => screen.findByRole('complementary', { name: `Chat with ${name}` });
+
+    await user.keyboard('{Meta>}2{/Meta}');
+    expect(await chatWith('Plan the release')).toBeTruthy();
+    await user.keyboard('{Meta>}[BracketRight]{/Meta}');
+    expect(await chatWith('Deploy the API')).toBeTruthy();
+    await user.keyboard('{Meta>}[BracketLeft]{/Meta}');
+    expect(await chatWith('Plan the release')).toBeTruthy();
+    await user.keyboard('{Meta>}9{/Meta}');
+    expect(await chatWith('Plan the release')).toBeTruthy();
+  });
+
+  it('keeps what was typed to an agent while another’s chat shows, and puts it back', async () => {
+    window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
+    const { user } = await renderBoard({ agentSessions: SESSIONS, agentChat: IDLE_CHAT });
+    await user.click(screen.getByRole('button', { name: /^Agents/ }));
+    await screen.findByText('Deploy the API');
+    await user.keyboard('{Meta>}1{/Meta}');
+    const first = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
+    await user.type(within(first).getByRole('textbox', { name: 'Message' }), 'half a thought');
+    await user.keyboard('{Meta>}2{/Meta}');
+    const second = await screen.findByRole('complementary', { name: 'Chat with Plan the release' });
+    expect(
+      (within(second).queryByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement | null)?.value ?? '',
+    ).toBe('');
+    await user.keyboard('{Meta>}1{/Meta}');
+    const back = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
+    expect((within(back).getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toBe(
+      'half a thought',
+    );
+  });
+
+  it('says what an agent is doing in its district’s words and colour, with a dot in the agent’s colour', async () => {
+    await openAgentsView();
+    const deploy = card('Deploy the API');
+    expect(deploy.getAttribute('aria-label')).toBe('Deploy the API, executing');
+    expect(within(deploy).getByText('executing')).toBeTruthy();
+    expect(deploy.style.getPropertyValue('--stage-colour')).not.toBe('');
+    expect(deploy.style.getPropertyValue('--agent-hue')).not.toBe('');
+    expect(deploy.querySelector('[data-working="true"]')).not.toBeNull();
+    const release = card('Plan the release');
+    expect(within(release).getByText('idle')).toBeTruthy();
+    expect(release.querySelector('[data-working="false"]')).not.toBeNull();
   });
 
   it('shows the project Claude moved into on the card and when stopping, not the folder it started in', async () => {

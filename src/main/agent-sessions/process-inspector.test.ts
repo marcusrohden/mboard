@@ -10,7 +10,6 @@ function inspector(state: { exists: boolean; startTime: string | null; reads: nu
       state.reads += 1;
       return state.startTime;
     },
-    parentPid: async () => null,
   };
 }
 

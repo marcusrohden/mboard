@@ -40,7 +40,9 @@ import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { ChatResizeHandle } from './ChatResizeHandle';
 import { QuestionCard } from './QuestionCard';
+import { SlashCommandPicker } from './SlashCommandPicker';
 import { useChatWidth } from './use-chat-width';
+import { useSlashPicker } from './use-slash-picker';
 import { attachFiles, pathOfFile, type ChatAttachment } from './chat-attachments';
 import { useAgentChat } from './use-agent-chat';
 import styles from './AgentChatDrawer.module.css';
@@ -112,8 +114,12 @@ interface AgentChatDrawerProps {
   session: AgentSession | undefined;
   /** The session's colour, which tints the conversation's bubbles, or `undefined` to use the accent colour. */
   hue?: string;
-  /** The agent's details, shown above the conversation: what it is doing, with Open and Stop. */
+  /** The agent's details, shown above the conversation: what it is doing, with Stop. */
   details?: ReactNode;
+  /** What was typed for this session before the drawer last showed another, put back in the reply box. */
+  initialDraft?: string;
+  /** Told each change to what is typed, so it outlives switching to another agent and back (ADR 0039). */
+  onDraftChange?: (text: string) => void;
   onClose: () => void;
   /** Called when the conversation goes on in another session, after a clear or a handoff. */
   onContinue: (key: string) => void;
@@ -143,6 +149,8 @@ export function AgentChatDrawer({
   onClose,
   onContinue,
   focusRequest,
+  initialDraft = '',
+  onDraftChange,
 }: AgentChatDrawerProps) {
   const { snapshot: chat, error } = useAgentChat(chatKey);
   const chatWidth = useChatWidth();
@@ -151,7 +159,11 @@ export function AgentChatDrawer({
   const [confirming, setConfirming] = useState<ChatCommand | null>(null);
   const [pending, setPending] = useState<PendingMessage | null>(null);
   const [inFlight, setInFlight] = useState<InFlight>(null);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraftState] = useState(initialDraft);
+  const setDraft = (text: string): void => {
+    setDraftState(text);
+    onDraftChange?.(text);
+  };
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -269,17 +281,8 @@ export function AgentChatDrawer({
             <span data-status={status ?? 'none'} className={styles.status}>
               {status !== null ? STATUS_LABELS[status] : isAnswering ? 'Not in Herdr' : 'Herdr not answering'}
             </span>
-            {session !== undefined && !hasDetails && <ContextFigure session={session} />}
           </p>
         </div>
-        {status !== null && (
-          <Button
-            disabled={status !== 'working' || inFlight !== null || hasCleared}
-            onClick={() => void runOnce('stop', () => getMboardApi().interruptAgentChat(chatKey))}
-          >
-            Stop turn
-          </Button>
-        )}
         <Button variant="quiet" aria-label="Close chat" onClick={onClose}>
           ✕
         </Button>
@@ -338,8 +341,10 @@ export function AgentChatDrawer({
             : "Herdr isn't answering, so mboard can only show this session for now. It keeps trying."}
         </p>
       )}
+      {session !== undefined && <ContextBar session={session} />}
       {hasComposer && (
         <Composer
+          chatKey={chatKey}
           inputRef={inputRef}
           draft={draft}
           onDraftChange={setDraft}
@@ -348,6 +353,14 @@ export function AgentChatDrawer({
           isEnabled={canSend}
           onSend={send}
           onProblem={notify}
+          stop={
+            status === null
+              ? null
+              : {
+                  isEnabled: status === 'working' && inFlight === null && !hasCleared,
+                  onStop: () => void runOnce('stop', () => getMboardApi().interruptAgentChat(chatKey)),
+                }
+          }
         />
       )}
 
@@ -368,13 +381,30 @@ export function AgentChatDrawer({
   );
 }
 
-function ContextFigure({ session }: { session: AgentSession }) {
+/**
+ * How full the session's context window is, as a bar between the conversation and the reply box, in the agent's
+ * colour and amber once it is high (ADR 0026). Nothing until a reply has said how many tokens it holds.
+ */
+function ContextBar({ session }: { session: AgentSession }) {
   const share = contextShare(session.activity);
   if (share === null) return null;
+  const percent = contextPercent(share);
+  const isHigh = isContextHigh(session.activity);
   return (
-    <span className={styles.context} data-high={isContextHigh(session.activity)}>
-      {`${contextPercent(share)}% context`}
-    </span>
+    <div className={styles.contextBar} data-high={isHigh}>
+      <div
+        className={styles.contextTrack}
+        role="meter"
+        aria-label="Context used"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-valuetext={`${percent}% of the context window${isHigh ? ', high' : ''}`}
+      >
+        <div className={styles.contextFill} style={{ transform: `scaleX(${share})` }} />
+      </div>
+      <span className={styles.context} data-high={isHigh} aria-hidden="true">{`${percent}% context`}</span>
+    </div>
   );
 }
 
@@ -569,6 +599,7 @@ function BlockedPrompt({
  * attaches them, shown above the box until sent or removed; the message names each by its path (ADR 0032).
  */
 function Composer({
+  chatKey,
   inputRef,
   draft,
   onDraftChange,
@@ -577,7 +608,9 @@ function Composer({
   isEnabled,
   onSend,
   onProblem,
+  stop,
 }: {
+  chatKey: string;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   draft: string;
   onDraftChange: (text: string) => void;
@@ -587,7 +620,11 @@ function Composer({
   isEnabled: boolean;
   onSend: (text: string) => Promise<boolean>;
   onProblem: (problem: string) => void;
+  /** Stops Claude's turn, as Esc in the terminal does, for a session in Herdr; usable only while Claude works. */
+  stop: { isEnabled: boolean; onStop: () => void } | null;
 }) {
+  const picker = useSlashPicker(chatKey, draft, onDraftChange, isEnabled);
+  const hasPickerList = picker.isOpen && !picker.hasFailed && (picker.matches?.length ?? 0) > 0;
   const [isSending, setIsSending] = useState(false);
   const [pendingAttaches, setPendingAttaches] = useState(0);
   const latestAttachments = useRef<readonly ChatAttachment[]>(attachments);
@@ -639,6 +676,7 @@ function Composer({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+    if (picker.onKeyDown(event)) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void submit();
@@ -699,13 +737,19 @@ function Composer({
           )}
         </ul>
       )}
+      <SlashCommandPicker picker={picker} />
       <div className={styles.composerRow}>
         <textarea
           ref={inputRef}
           className={styles.input}
           aria-label="Message"
+          aria-autocomplete="list"
+          aria-controls={hasPickerList ? picker.listId : undefined}
+          aria-activedescendant={hasPickerList ? picker.optionId(picker.activeIndex) : undefined}
           placeholder={
-            isEnabled ? 'Reply to Claude… paste or drop files to attach them' : 'Claude can’t take a message right now'
+            isEnabled
+              ? 'Reply to Claude… / for skills, paste or drop files to attach them'
+              : 'Claude can’t take a message right now'
           }
           rows={3}
           value={draft}
@@ -715,9 +759,16 @@ function Composer({
           onKeyDown={onKeyDown}
           onPaste={onPaste}
         />
-        <Button type="submit" variant="primary" disabled={!isEnabled || isSending || isAttaching || !hasContent}>
-          Send
-        </Button>
+        <div className={styles.composerActions}>
+          {stop !== null && (
+            <Button aria-label="Stop Claude’s turn" disabled={!stop.isEnabled} onClick={stop.onStop}>
+              Stop
+            </Button>
+          )}
+          <Button type="submit" variant="primary" disabled={!isEnabled || isSending || isAttaching || !hasContent}>
+            Send
+          </Button>
+        </div>
       </div>
     </form>
   );

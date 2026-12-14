@@ -6,6 +6,8 @@ import { Button } from '../ui/Button';
 import { AgentsCity } from '../agent-city/AgentsCity';
 import { ACTIVE_CITY_THEME } from '../agent-city/themes';
 import { useAgentColours } from '../agent-city/use-agent-colours';
+import { AGENT_SHORTCUT_COUNT, agentShortcut } from '../shortcuts/keymap';
+import { useShortcuts } from '../shortcuts/shortcuts';
 import { AgentSessionCard } from './AgentSessionCard';
 import { ColumnTasks } from './ColumnTasks';
 import { LiveAgents } from './LiveAgents';
@@ -37,6 +39,8 @@ interface AgentsViewProps {
   /** Opens the New agent dialog: for a task, or for an agent on its own. */
   onNewAgent: (taskId: TaskId | null) => void;
   chatRequest: ChatRequest | null;
+  /** Whether a task is open over the view, whose number keys then win over the agents' (ADR 0039). */
+  isTaskOpen?: boolean;
 }
 
 /** The chat shown: its session, the agent picked for it, and the person's latest request to type to it. */
@@ -53,10 +57,18 @@ interface ShownChat {
  * (ADR 0022), in a Live agents box under the tasks of a column the person picks (ADR 0030, ADR 0033), whose heading holds New agent and the
  * choice of layout. It shows them as a neon street (ADR 0024) or a top-down HQ room (ADR 0028), where agents walk to
  * what they are doing, or as a grid of cards, remembered between launches. Each session keeps one colour everywhere,
- * its chat included. Clicking an agent brings its Herdr pane forward and opens its chat, ready to type to, with the
- * agent's details, Open and Stop on top; a session's name opens it where it lives; Stop asks first.
+ * its chat included. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
+ * agent's details and Stop on top; Stop asks first (ADR 0037).
  */
-export function AgentsView({ snapshot, tasks, today, onOpenTask, onNewAgent, chatRequest }: AgentsViewProps) {
+export function AgentsView({
+  snapshot,
+  tasks,
+  today,
+  onOpenTask,
+  onNewAgent,
+  chatRequest,
+  isTaskOpen = false,
+}: AgentsViewProps) {
   const { layout, setLayout } = useAgentsLayout();
   const actions = useAgentSessionActions(snapshot?.sessions);
   const { colours, hueOf } = useAgentColours(snapshot?.sessions, ACTIVE_CITY_THEME);
@@ -64,6 +76,12 @@ export function AgentsView({ snapshot, tasks, today, onOpenTask, onNewAgent, cha
   const chatRef = useRef<HTMLDivElement>(null);
   const chatOpener = useRef<HTMLElement | null>(null);
   const focusRequests = useRef(0);
+  const drafts = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (snapshot === null) return;
+    const running = new Set(snapshot.sessions.map((session) => session.key));
+    for (const key of drafts.current.keys()) if (!running.has(key)) drafts.current.delete(key);
+  }, [snapshot]);
   const showChatFor = useCallback((key: string, agentKey: string, opener: HTMLElement | null) => {
     if (!chatRef.current?.contains(opener)) chatOpener.current = opener;
     focusRequests.current += 1;
@@ -79,6 +97,28 @@ export function AgentsView({ snapshot, tasks, today, onOpenTask, onNewAgent, cha
   useEffect(() => {
     if (chatRequest !== null) showChatFor(chatRequest.key, chatRequest.key, newAgentButton.current);
   }, [chatRequest, showChatFor]);
+  const sessionKeys = snapshot?.sessions.map((session) => session.key) ?? [];
+  const showAgentAt = (index: number): void => {
+    const key = sessionKeys[index];
+    if (key !== undefined) openChat(key);
+  };
+  const stepAgent = (step: 1 | -1): void => {
+    if (sessionKeys.length === 0) return;
+    const current = chat === null ? -1 : sessionKeys.indexOf(chat.key);
+    const next = current === -1 ? (step === 1 ? 0 : sessionKeys.length - 1) : current + step;
+    showAgentAt((next + sessionKeys.length) % sessionKeys.length);
+  };
+  useShortcuts(
+    [
+      ...Array.from({ length: AGENT_SHORTCUT_COUNT }, (_, index) => {
+        const id = agentShortcut(index + 1);
+        return id === null ? [] : [[id, () => showAgentAt(index)] as const];
+      }).flat(),
+      ['nextAgent', () => stepAgent(1)],
+      ['previousAgent', () => stepAgent(-1)],
+    ],
+    !isTaskOpen,
+  );
   const closeChat = useCallback(() => {
     setChat(null);
     if (chatOpener.current?.isConnected === true) chatOpener.current.focus();
@@ -97,7 +137,6 @@ export function AgentsView({ snapshot, tasks, today, onOpenTask, onNewAgent, cha
   const selectAgent = (agentKey: string): void => {
     const picked = findSelectedAgent(sessions, agentKey);
     if (picked === null) return;
-    actions.reveal(agentKey);
     openChat(picked.session.key, agentKey);
   };
   const columnTasksBox = (
@@ -138,8 +177,7 @@ export function AgentsView({ snapshot, tasks, today, onOpenTask, onNewAgent, cha
         session={shownSession}
         now={snapshot.now}
         stopProgress={actions.stopProgressOf(shownSession)}
-        isOpening={actions.isOpening(shownSession.key)}
-        onOpen={() => actions.open(shownSession.key)}
+        hue={hueOf(shownSession.key)}
         onStop={(force) => actions.requestStop(shownSession, force)}
       />
     </>
@@ -166,14 +204,14 @@ export function AgentsView({ snapshot, tasks, today, onOpenTask, onNewAgent, cha
             {columnTasksBox}
             <LiveAgents count={sessions.length} actions={liveAgentsActions}>
               <div className={styles.grid}>
-                {sessions.map((session) => (
+                {sessions.map((session, index) => (
                   <AgentSessionCard
                     key={session.key}
+                    shortcut={agentShortcut(index + 1)}
                     session={session}
                     now={snapshot.now}
                     stopProgress={actions.stopProgressOf(session)}
-                    isOpening={actions.isOpening(session.key)}
-                    onOpen={() => actions.open(session.key)}
+                    hue={hueOf(session.key)}
                     onStop={(force) => actions.requestStop(session, force)}
                     onClearContext={() => actions.clearContext(session)}
                     isClearing={actions.isClearing(session.key)}
@@ -197,6 +235,11 @@ export function AgentsView({ snapshot, tasks, today, onOpenTask, onNewAgent, cha
             onClose={closeChat}
             onContinue={continueChat}
             focusRequest={chat.focusRequest}
+            initialDraft={drafts.current.get(chat.key) ?? ''}
+            onDraftChange={(text) => {
+              if (text === '') drafts.current.delete(chat.key);
+              else drafts.current.set(chat.key, text);
+            }}
           />
         )}
       </div>

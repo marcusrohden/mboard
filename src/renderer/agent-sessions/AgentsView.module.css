@@ -89,8 +89,36 @@
   box-shadow: var(--shadow-card);
 }
 
-.card[data-state='working'] {
-  border-color: var(--age-orange-edge);
+.card[data-opens-chat='true'] {
+  cursor: pointer;
+}
+
+.card[data-opens-chat='true']:hover {
+  border-color: color-mix(in oklab, var(--stage-colour) 60%, var(--color-border));
+}
+
+.sessionDot {
+  --dot-colour: color-mix(in oklab, var(--agent-hue, var(--color-accent)) 75%, var(--color-text));
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--dot-colour);
+  border-radius: 50%;
+}
+
+.sessionDot[data-working='true'] {
+  background: var(--dot-colour);
+}
+
+.sessionDot[data-working='true']::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  background: var(--dot-colour);
+  animation: pulse 1.6s ease-out infinite;
 }
 
 .cardHead {
@@ -109,12 +137,10 @@
   background: var(--age-grey-edge);
 }
 
-.dot[data-state='working'],
 .dot[data-state='running'] {
   background: var(--age-orange-edge);
 }
 
-.dot[data-state='working']::after,
 .dot[data-state='running']::after {
   content: '';
   position: absolute;
@@ -122,10 +148,6 @@
   border-radius: 50%;
   background: var(--age-orange-edge);
   animation: pulse 1.6s ease-out infinite;
-}
-
-.dot[data-state='idle'] {
-  background: var(--color-accent);
 }
 
 .dot[data-state='done'] {
@@ -148,6 +170,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sessionDot::after,
   .dot::after {
     animation: none !important;
     opacity: 0;
@@ -171,16 +194,28 @@
   text-align: left;
 }
 
-.titleButton:hover:not(:disabled),
+.card[data-opens-chat='true']:hover .titleButton,
+.titleButton:hover,
 .titleButton:focus-visible {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.stateLabel {
-  margin-left: auto;
+.agentKey {
   color: var(--color-text-muted);
+  font-family: inherit;
   font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+.stage {
+  margin-left: auto;
+  padding: 1px var(--space-2);
+  border-radius: 999px;
+  background: var(--stage-colour);
+  color: #1d1d1f;
+  font-size: var(--font-size-small);
+  font-weight: 600;
   text-transform: uppercase;
   white-space: nowrap;
 }
@@ -228,10 +263,6 @@
   font-family: ui-monospace, 'SF Mono', Menlo, monospace;
   font-size: var(--font-size-small);
   font-weight: 600;
-}
-
-.card[data-state='working'] .tool {
-  color: var(--age-orange-fg);
 }
 
 .summary,

@@ -1,6 +1,6 @@
 import { appendFile, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AgentSessionRecord, HerdrAgentStatus } from '../../domain';
+import { openQuestionOf, type AgentChatSnapshot, type AgentSessionRecord, type HerdrAgentStatus } from '../../domain';
 import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError } from '../agent-sessions/herdr';
 import { createClaudeConfig, prompt, type ClaudeConfigFixture } from '../test-support/claude-config';
 import { AgentChatService, ChatMessage } from './agent-chat-service';
@@ -342,6 +342,28 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
+  it('never shows a question on the screen without the transcript entry behind it', async () => {
+    const fake = fakeHerdr('working');
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    const seen: AgentChatSnapshot[] = [];
+    chat.onChange((snapshot) => seen.push(snapshot));
+    const get = fake.herdr.get;
+    fake.herdr.get = async (paneId: string) => {
+      if (fake.pane.status === 'working') {
+        await appendFile(transcript, askLine('Which layout?', ['City', 'HQ']));
+        fake.pane.status = 'blocked';
+        fake.terminal.screen = 'Which layout?\n❯ 1. City\n  2. HQ\n  3. Type something else';
+      }
+      return get(paneId);
+    };
+    await chat.poll();
+    const blocked = seen.filter((snapshot) => snapshot.status === 'blocked');
+    expect(blocked.length).toBeGreaterThan(0);
+    for (const snapshot of blocked) expect(openQuestionOf(snapshot.entries)?.toolUseId).toBe('toolu_q');
+    chat.close();
+  });
+
   it('answers a long question whose start has scrolled off the top of the terminal', async () => {
     const fake = fakeHerdr('blocked');
     const question =
@@ -358,6 +380,22 @@ describe('AgentChatService', () => {
     ).rejects.toThrow(ChatMessage.questionNotShown);
     expect(fake.pressed).toEqual([['2']]);
     chat.close();
+  });
+
+  it('lists a session’s slash commands from its record, and refuses for one that has gone', async () => {
+    const asked: [string, string][] = [];
+    const chat = new AgentChatService({
+      herdr: fakeHerdr().herdr,
+      recordOf: (key) => (key === KEY() ? record() : undefined),
+      elapsed: () => elapsed,
+      slashCommandsOf: async (key, found) => {
+        asked.push([key, found.sessionId]);
+        return [{ name: 'tdd', kind: 'skill', description: null, argumentHint: null }];
+      },
+    });
+    expect((await chat.slashCommands(KEY())).map(({ name }) => name)).toEqual(['tdd']);
+    expect(asked).toEqual([[KEY(), SESSION_ID]]);
+    await expect(chat.slashCommands(NEXT_KEY())).rejects.toThrow(ChatMessage.gone);
   });
 
   it('stops Claude’s turn only while it is working', async () => {

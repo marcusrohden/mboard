@@ -59,6 +59,39 @@
   font-weight: 600;
 }
 
+.contextBar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-small);
+}
+
+.contextTrack {
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-border);
+}
+
+.contextFill {
+  height: 100%;
+  background: var(--chat-hue);
+  transform-origin: left;
+  transition: transform 300ms ease;
+}
+
+.contextBar[data-high='true'] .contextFill {
+  background: var(--age-amber-edge);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .contextFill {
+    transition: none;
+  }
+}
+
 .context[data-high='true'] {
   color: var(--age-amber-fg);
   font-weight: 600;
@@ -192,6 +225,11 @@
   display: flex;
   align-items: flex-end;
   gap: var(--space-2);
+}
+
+.composerActions {
+  display: grid;
+  gap: var(--space-1);
 }
 
 .attachments {

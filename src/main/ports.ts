@@ -25,11 +25,11 @@ import type {
   AgentStartChoices,
   AgentStartRequest,
   AgentStartResult,
-  AgentSessionOpened,
   AgentSessionsSnapshot,
   ChatCommand,
   ChatKey,
   QuestionAnswerRequest,
+  SlashCommand,
   BoardSettings,
   ProfileId,
   ProfileLibrary,
@@ -366,12 +366,6 @@ export interface AgentSessions {
    * process can't be confirmed or signalled.
    */
   stop(key: string, pid: number, force: boolean): Promise<void>;
-  /**
-   * Opens the session with this key: in the Claude app, or in Herdr for a CLI session.
-   *
-   * @throws Error with a user-presentable message when it can't be opened.
-   */
-  open(key: string): Promise<AgentSessionOpened>;
   /** Stops reading for good, when mboard quits. */
   close(): void;
 }
@@ -406,5 +400,7 @@ export interface AgentChat {
   /** @throws Error with a user-presentable message when the question can't be answered from the chat now. */
   answerQuestion(key: string, request: QuestionAnswerRequest): Promise<void>;
   command(key: string, command: ChatCommand): Promise<void>;
+  /** The skills and commands the session can run with `/name` (ADR 0038). @throws Error when the session is gone. */
+  slashCommands(key: string): Promise<SlashCommand[]>;
   close(): void;
 }

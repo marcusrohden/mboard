@@ -225,8 +225,6 @@ function agentSessionHandlers({ agentSessions }: InvokeHandlerDependencies) {
       const [key, pid, force] = expectArguments(args, 3);
       await agentSessions.stop(readAgentSessionKey(key), readProcessId(pid), readBoolean(force, 'force'));
     },
-    openAgentSession: async (...args: unknown[]) =>
-      agentSessions.open(readAgentSessionKey(expectArguments(args, 1)[0])),
   };
 }
 
@@ -262,6 +260,8 @@ function agentChatHandlers({ agentChat, chatImages }: InvokeHandlerDependencies)
       const [key, answer] = expectArguments(args, 2);
       await agentChat.answerQuestion(readAgentSessionKey(key), readQuestionAnswerRequest(answer));
     },
+    listAgentChatCommands: async (...args: unknown[]) =>
+      agentChat.slashCommands(readAgentSessionKey(expectArguments(args, 1)[0])),
     saveChatImage: async (...args: unknown[]) => {
       const [type, bytes] = expectArguments(args, 2);
       const image = readChatImage(type, bytes);

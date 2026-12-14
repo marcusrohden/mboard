@@ -235,6 +235,7 @@ export function BoardScreen({ boardName }: { boardName: string }) {
                 onOpenTask={openTask}
                 onNewAgent={startAgentFor}
                 chatRequest={chatRequest}
+                isTaskOpen={selection.selectedTask !== null}
               />
             ) : isArchivedView ? (
               <ArchivedView tasks={shownArchived} hasArchivedTasks={archivedTasks.length > 0} onOpen={openTask} />

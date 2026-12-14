@@ -20,7 +20,8 @@ const logFailure = (error: unknown): void =>
 /**
  * The conversation of the session with `key`, for as long as the chat drawer shows it and the window can be seen
  * (ADR 0027). It watches when the key changes and renews the watch every 10 seconds, stops while the window is
- * hidden, and stops on unmount.
+ * hidden, and stops on unmount. A watch's answer that arrives after a push sent while it was asked is dropped, since
+ * the push is as new or newer: an older picture never replaces a newer one.
  */
 export function useAgentChat(key: string): AgentChatView {
   const [view, setView] = useState<AgentChatView>({ snapshot: null, error: null });
@@ -31,13 +32,22 @@ export function useAgentChat(key: string): AgentChatView {
     let isCurrent = true;
     setView({ snapshot: null, error: null });
 
+    let pushes = 0;
     const accept = (next: AgentChatSnapshot): void => {
       if (isCurrent && next.key === key) setView({ snapshot: next, error: null });
     };
+    const acceptPush = (next: AgentChatSnapshot): void => {
+      if (next.key !== key) return;
+      pushes += 1;
+      accept(next);
+    };
     const watch = (): void => {
+      const pushesBefore = pushes;
       api
         .watchAgentChat(key)
-        .then(accept)
+        .then((next) => {
+          if (pushes === pushesBefore) accept(next);
+        })
         .catch((error: unknown) => {
           logFailure(error);
           if (isCurrent) {
@@ -59,7 +69,7 @@ export function useAgentChat(key: string): AgentChatView {
     };
     const followVisibility = (): void => (document.visibilityState === 'hidden' ? pause() : start());
 
-    const unsubscribe = api.onAgentChat(accept);
+    const unsubscribe = api.onAgentChat(acceptPush);
     document.addEventListener('visibilitychange', followVisibility);
     followVisibility();
     return () => {
