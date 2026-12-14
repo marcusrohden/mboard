@@ -69,6 +69,7 @@ export function ChatResizeHandle({
     dragRef.current = null;
     markResizing(false);
     if (hasMovedRef.current) onCommit(drag.width);
+    else onPreview(drag.startWidth);
   }
 
   function onDoubleClick() {
