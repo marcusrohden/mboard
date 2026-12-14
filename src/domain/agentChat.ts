@@ -3,6 +3,7 @@
  * replies, and a line per tool call, read from the session's transcript. These are the pure rules.
  */
 import { QUESTION_TOOL_NAME, readAnswers, readQuestions, type ChatQuestion } from './agentQuestions';
+import type { QuestionHookStatus } from './questionHook';
 import { summariseToolInput, withoutHarnessBlocks, withoutPastedText } from './agentSessions';
 
 /** How the person answered Claude's questions: with their answers by question, or by declining them. */
@@ -413,4 +414,9 @@ export interface AgentChatSnapshot {
    * send it themselves, or `null`.
    */
   unsentNote: string | null;
+  /**
+   * Whether the session's Claude profile runs the question hook, which shows a question Claude asks on its own as a
+   * card (ADR 0040), or `null` before it is known.
+   */
+  questionHook: QuestionHookStatus | null;
 }

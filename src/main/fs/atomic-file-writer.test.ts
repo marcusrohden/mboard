@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTemporaryFolder, listFilesRecursively, removeTemporaryFolder } from '../test-support/temporary-folder';
@@ -27,6 +27,16 @@ describe('atomic file writes', () => {
     await writeFileAtomically(target, 'new');
     expect(await readFile(target, 'utf8')).toBe('new');
     expect(await listFilesRecursively(folder)).toEqual(['note.md']);
+  });
+
+  it('gives the new file the mode asked for, whatever the old one had', async () => {
+    const target = path.join(folder, 'settings.json');
+    await writeFile(target, '{}', { mode: 0o644 });
+
+    await writeFileAtomically(target, '{"a":1}', { mode: 0o600 });
+
+    expect((await stat(target)).mode & 0o777).toBe(0o600);
+    expect(await readFile(target, 'utf8')).toBe('{"a":1}');
   });
 
   it('removes the temporary file when the write fails', async () => {

@@ -14,9 +14,16 @@ export function isTemporaryFileName(fileName: string): boolean {
   return fileName.startsWith('.') && fileName.endsWith(TEMPORARY_SUFFIX);
 }
 
-async function writeAndSync(filePath: string, content: string): Promise<void> {
-  const handle = await open(filePath, 'w');
+/** How an atomic write creates its file. */
+export interface AtomicWriteOptions {
+  /** The new file's permission bits, such as the ones of the file it replaces; the system's default when not given. */
+  mode?: number;
+}
+
+async function writeAndSync(filePath: string, content: string, { mode }: AtomicWriteOptions): Promise<void> {
+  const handle = await open(filePath, 'w', mode);
   try {
+    if (mode !== undefined) await handle.chmod(mode);
     await handle.writeFile(content, 'utf8');
     await handle.sync();
   } finally {
@@ -29,10 +36,14 @@ async function writeAndSync(filePath: string, content: string): Promise<void> {
  * target, so readers see either the old file or the new one and never a partial write. The temporary file
  * is removed if anything fails.
  */
-export async function writeFileAtomically(targetPath: string, content: string): Promise<void> {
+export async function writeFileAtomically(
+  targetPath: string,
+  content: string,
+  options: AtomicWriteOptions = {},
+): Promise<void> {
   const temporaryPath = temporaryPathFor(targetPath);
   try {
-    await writeAndSync(temporaryPath, content);
+    await writeAndSync(temporaryPath, content, options);
     await rename(temporaryPath, targetPath);
   } catch (error) {
     await rm(temporaryPath, { force: true }).catch(() => undefined);
@@ -44,8 +55,8 @@ export async function writeFileAtomically(targetPath: string, content: string): 
 export class AtomicFileWriter {
   private readonly queue = new KeyedSerialQueue();
 
-  write(targetPath: string, content: string): Promise<void> {
+  write(targetPath: string, content: string, options: AtomicWriteOptions = {}): Promise<void> {
     const key = path.resolve(targetPath);
-    return this.queue.run(key, () => writeFileAtomically(key, content));
+    return this.queue.run(key, () => writeFileAtomically(key, content, options));
   }
 }

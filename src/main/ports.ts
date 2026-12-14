@@ -29,6 +29,7 @@ import type {
   ChatCommand,
   ChatKey,
   QuestionAnswerRequest,
+  QuestionHookSetup,
   SlashCommand,
   BoardSettings,
   ProfileId,
@@ -402,5 +403,7 @@ export interface AgentChat {
   command(key: string, command: ChatCommand): Promise<void>;
   /** The skills and commands the session can run with `/name` (ADR 0038). @throws Error when the session is gone. */
   slashCommands(key: string): Promise<SlashCommand[]>;
+  /** Adds the question hook to every Claude profile's settings (ADR 0040), and says how it went. */
+  setUpQuestionHook(): Promise<QuestionHookSetup>;
   close(): void;
 }

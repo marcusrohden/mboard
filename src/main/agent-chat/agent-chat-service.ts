@@ -3,15 +3,20 @@ import {
   MAX_CHAT_MESSAGE_LENGTH,
   foldChat,
   hasControlCharacters,
+  isInConversation,
   isQuestionPickable,
   openQuestionOf,
   questionShownOn,
+  withAskedQuestion,
   type AgentChatSnapshot,
+  type AskedQuestion,
   type AgentSessionRecord,
   type ChatCommand,
   type ChatEntry,
   type ChatKey,
   type QuestionAnswerRequest,
+  type QuestionHookSetup,
+  type QuestionHookStatus,
   type SlashCommand,
 } from '../../domain';
 import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError } from '../agent-sessions/herdr';
@@ -41,6 +46,15 @@ export interface AgentChatServiceOptions {
    * continuation's right after a clear or a handoff; none when not given.
    */
   slashCommandsOf?: (key: string, record: AgentSessionRecord) => Promise<SlashCommand[]>;
+  /**
+   * The questions the question hook saw a session ask that its transcript doesn't hold yet (ADR 0040); none when not
+   * given.
+   */
+  askedQuestions?: {
+    latest(sessionId: string, isInTranscript: (toolUseId: string) => boolean): Promise<AskedQuestion | null>;
+  };
+  /** The question hook in Claude Code's settings (ADR 0040); taken as on everywhere when not given. */
+  questionHook?: { status(configDir: string): Promise<QuestionHookStatus>; setUp(): Promise<QuestionHookSetup> };
 }
 
 const DEFAULTS = {
@@ -49,7 +63,14 @@ const DEFAULTS = {
   lookupMs: 10_000,
   answerStepMs: 150,
   slashCommandsOf: async (): Promise<SlashCommand[]> => [],
+  askedQuestions: { latest: async (): Promise<AskedQuestion | null> => null },
+  questionHook: {
+    status: async (): Promise<QuestionHookStatus> => 'on',
+    setUp: async (): Promise<QuestionHookSetup> => ({ added: [], failed: [] }),
+  },
 };
+/** How often to read again whether the followed session's profile runs the question hook, in milliseconds. */
+const QUESTION_HOOK_CHECK_MS = 30_000;
 const MAX_CONTINUATIONS = 16;
 
 export const ChatMessage = {
@@ -90,6 +111,11 @@ interface Watched {
   isHerdrAnswering: boolean;
   screen: string | null;
   continuedAs: string | null;
+  /** The question the question hook saw the session ask, while the transcript doesn't hold it yet (ADR 0040). */
+  asked: AskedQuestion | null;
+  questionHook: QuestionHookStatus | null;
+  /** When to read again whether the session's profile runs the question hook. */
+  questionHookAt: number;
 }
 
 /** A session the conversation went on in after a clear, before the Agents view has seen it. */
@@ -276,7 +302,7 @@ export class AgentChatService {
       if (agent.status !== 'blocked') throw new Error(ChatMessage.notBlocked);
       await this.poll();
       const watched = this.#watched?.key === key ? this.#watched : null;
-      const open = watched === null ? null : openQuestionOf(watched.entries);
+      const open = watched === null ? null : openQuestionOf(this.#entriesOf(watched));
       if (open === null || open.toolUseId !== request.toolUseId) throw new Error(ChatMessage.questionGone);
       const question = open.questions[request.questionIndex];
       if (question === undefined) throw new Error(ChatMessage.questionGone);
@@ -333,6 +359,17 @@ export class AgentChatService {
     await this.#polling;
   }
 
+  /**
+   * Adds the question hook to every Claude profile's settings, when the person asks (ADR 0040), and reads again
+   * whether the followed session's profile runs it.
+   */
+  async setUpQuestionHook(): Promise<QuestionHookSetup> {
+    const setup = await this.#options.questionHook.setUp();
+    if (this.#watched !== null) this.#watched.questionHookAt = 0;
+    this.#pollSoon();
+    return setup;
+  }
+
   /** Moves every handoff on once, as its own timer does. */
   async stepHandoffs(): Promise<void> {
     await this.#handoffs.step();
@@ -361,6 +398,9 @@ export class AgentChatService {
       isHerdrAnswering: true,
       screen: null,
       continuedAs: null,
+      asked: null,
+      questionHook: null,
+      questionHookAt: 0,
     };
     this.#fingerprint = '';
   }
@@ -401,7 +441,42 @@ export class AgentChatService {
     if (watched === null) return;
     await this.#readAgent(watched);
     await this.#readTranscript(watched);
+    await this.#readAskedQuestion(watched);
+    await this.#readQuestionHook(watched);
     if (this.#watched === watched) this.#publish();
+  }
+
+  /**
+   * Reads the question the hook saw the session ask, while it waits at a prompt the transcript holds no open question
+   * for: Claude Code writes a question asked on its own to the transcript only once it is answered (ADR 0040). It
+   * counts only while the terminal shows it, so a question left over from a session that ended mid-question never
+   * stands in for another prompt.
+   */
+  async #readAskedQuestion(watched: Watched): Promise<void> {
+    const { screen } = watched;
+    const isWaitingUnseen =
+      watched.agent?.status === 'blocked' && screen !== null && openQuestionOf(watched.entries) === null;
+    const asked = isWaitingUnseen
+      ? await this.#options.askedQuestions
+          .latest(watched.record.sessionId, (toolUseId) => isInConversation(watched.entries, toolUseId))
+          .catch(() => null)
+      : null;
+    watched.asked =
+      asked !== null && screen !== null && questionShownOn(asked.questions, screen) !== null ? asked : null;
+  }
+
+  async #readQuestionHook(watched: Watched): Promise<void> {
+    const { elapsed, questionHook } = this.#options;
+    if (elapsed() < watched.questionHookAt) return;
+    watched.questionHookAt = elapsed() + QUESTION_HOOK_CHECK_MS;
+    watched.questionHook = await questionHook
+      .status(watched.record.configDir)
+      .catch((): QuestionHookStatus => 'unreadable');
+  }
+
+  /** The conversation as the drawer shows it: the transcript's, with the question the hook saw Claude ask. */
+  #entriesOf(watched: Watched): ChatEntry[] {
+    return withAskedQuestion(watched.entries, watched.asked);
   }
 
   async #readTranscript(watched: Watched): Promise<void> {
@@ -558,17 +633,19 @@ export class AgentChatService {
         continuedAs: null,
         isHerdrAnswering: true,
         unsentNote: null,
+        questionHook: null,
       };
     }
     return {
       key: watched.key,
-      entries: watched.entries,
+      entries: this.#entriesOf(watched),
       status: watched.agent?.status ?? null,
       screen: watched.screen,
       handoff: this.#handoffs.stageOf(watched.paneId),
       continuedAs: watched.continuedAs,
       isHerdrAnswering: watched.isHerdrAnswering,
       unsentNote: this.#handoffs.unsentNoteOf(watched.record.sessionId),
+      questionHook: watched.questionHook,
     };
   }
 
@@ -586,6 +663,7 @@ export class AgentChatService {
       snapshot.continuedAs,
       snapshot.isHerdrAnswering,
       snapshot.unsentNote,
+      snapshot.questionHook,
     ]);
     if (fingerprint === this.#fingerprint) return;
     this.#fingerprint = fingerprint;

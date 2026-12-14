@@ -262,6 +262,7 @@ function agentChatHandlers({ agentChat, chatImages }: InvokeHandlerDependencies)
     },
     listAgentChatCommands: async (...args: unknown[]) =>
       agentChat.slashCommands(readAgentSessionKey(expectArguments(args, 1)[0])),
+    setUpQuestionHook: withoutArguments(() => agentChat.setUpQuestionHook()),
     saveChatImage: async (...args: unknown[]) => {
       const [type, bytes] = expectArguments(args, 2);
       const image = readChatImage(type, bytes);

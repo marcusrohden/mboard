@@ -24,6 +24,7 @@ import {
   questionShownOn,
   type ChatQuestionEntry,
   type QuestionChoice,
+  type QuestionHookStatus,
 } from '../../domain';
 import type {
   AgentChatSnapshot,
@@ -32,6 +33,7 @@ import type {
   ChatEntry,
   ChatKey,
   MboardApi,
+  QuestionHookSetup,
 } from '../../shared/contract';
 import { MarkdownText } from '../markdown/MarkdownText';
 import { getMboardApi } from '../mboard-api';
@@ -131,7 +133,25 @@ interface AgentChatDrawerProps {
 }
 
 /** A request to main that is under way, which disables what would send another. */
-type InFlight = 'stop' | 'answer' | 'command' | null;
+type InFlight = 'stop' | 'answer' | 'command' | 'setup' | null;
+
+const QUESTION_HOOK_SETUP = {
+  title: 'Show Claude’s questions as cards?',
+  message:
+    'Claude Code saves a question Claude asks on its own only once it is answered, so mboard can’t show it as a card. mboard adds a hook to the settings.json of each Claude profile that copies each question to mboard’s folder as Claude asks it, where it is kept for at most a day. The hook prints nothing and can’t block or change a question. Sessions already running may need a restart to pick it up.',
+  confirm: 'Add the hook',
+};
+
+/** What setting up the question hook did, for the person to read. */
+function questionHookSetupNotice({ added, failed }: QuestionHookSetup): string {
+  const problems = failed.map(({ file, reason }) => `${file}: ${reason}`).join(' ');
+  if (failed.length === 0) {
+    return added.length === 0
+      ? 'The question hook was already set up.'
+      : 'Claude’s questions will show as cards. Restart a running session if its next question doesn’t.';
+  }
+  return `mboard couldn’t add the question hook to every profile. ${problems}`;
+}
 
 /**
  * The chat drawer (ADR 0027): one session's conversation, and, for one running in Herdr, a box to reply, Stop to
@@ -157,6 +177,7 @@ export function AgentChatDrawer({
   const drawerId = useId();
   const notify = useToasts();
   const [confirming, setConfirming] = useState<ChatCommand | null>(null);
+  const [isConfirmingHook, setConfirmingHook] = useState(false);
   const [pending, setPending] = useState<PendingMessage | null>(null);
   const [inFlight, setInFlight] = useState<InFlight>(null);
   const [draft, setDraftState] = useState(initialDraft);
@@ -181,8 +202,8 @@ export function AgentChatDrawer({
   }, [focusRequest, hasComposer]);
 
   useEffect(() => {
-    if (confirming === null && isFocusLost()) titleRef.current?.focus();
-  }, [confirming]);
+    if (confirming === null && !isConfirmingHook && isFocusLost()) titleRef.current?.focus();
+  }, [confirming, isConfirmingHook]);
 
   const hasDetails = details !== undefined && details !== null && details !== false;
   useEffect(() => {
@@ -238,7 +259,7 @@ export function AgentChatDrawer({
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>): void {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
-    if (confirming !== null) return;
+    if (confirming !== null || isConfirmingHook) return;
     const target = event.target;
     const isTextField = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement;
     if (isTextField && target.value !== '') return;
@@ -332,6 +353,8 @@ export function AgentChatDrawer({
             void runOnce('answer', () => getMboardApi().answerAgentChat(chatKey, keys, shown))
           }
           onAnswerQuestion={(toolUseId, questionIndex, choice) => answerQuestion({ toolUseId, questionIndex, choice })}
+          questionHook={chat.questionHook}
+          onSetUpQuestionHook={() => setConfirmingHook(true)}
         />
       )}
       {status === null && chat !== null && (
@@ -374,6 +397,20 @@ export function AgentChatDrawer({
             const command = confirming;
             setConfirming(null);
             void runOnce('command', () => getMboardApi().commandAgentChat(chatKey, command));
+          }}
+        />
+      )}
+      {isConfirmingHook && (
+        <ConfirmDialog
+          title={QUESTION_HOOK_SETUP.title}
+          message={QUESTION_HOOK_SETUP.message}
+          confirmLabel={QUESTION_HOOK_SETUP.confirm}
+          onCancel={() => setConfirmingHook(false)}
+          onConfirm={() => {
+            setConfirmingHook(false);
+            void runOnce('setup', async () =>
+              notify(questionHookSetupNotice(await getMboardApi().setUpQuestionHook())),
+            );
           }}
         />
       )}
@@ -526,18 +563,27 @@ function WaitingPrompt({
   isEnabled,
   onAnswerKeys,
   onAnswerQuestion,
+  questionHook,
+  onSetUpQuestionHook,
 }: {
   question: ChatQuestionEntry | null;
   screen: string;
   isEnabled: boolean;
   onAnswerKeys: (keys: ChatKey[], shown: string) => void;
   onAnswerQuestion: (toolUseId: string, questionIndex: number, choice: QuestionChoice) => Promise<boolean>;
+  questionHook: QuestionHookStatus | null;
+  onSetUpQuestionHook: () => void;
 }) {
   const toolUseId = question?.toolUseId ?? null;
   const activeIndex = question === null || toolUseId === null ? null : questionShownOn(question.questions, screen);
   const active = activeIndex === null ? undefined : question?.questions[activeIndex];
   if (question === null || toolUseId === null || activeIndex === null || active === undefined) {
-    return <BlockedPrompt screen={screen} isEnabled={isEnabled} onAnswer={onAnswerKeys} />;
+    return (
+      <>
+        <BlockedPrompt screen={screen} isEnabled={isEnabled} onAnswer={onAnswerKeys} />
+        <QuestionHookOffer status={questionHook} isEnabled={isEnabled} onSetUp={onSetUpQuestionHook} />
+      </>
+    );
   }
   return (
     <>
@@ -555,6 +601,39 @@ function WaitingPrompt({
         <BlockedPrompt screen={screen} isEnabled={isEnabled} onAnswer={onAnswerKeys} />
       </details>
     </>
+  );
+}
+
+/**
+ * Below the terminal, while the session's profile doesn't run the question hook: how to have Claude's questions show
+ * as cards (ADR 0040), or why mboard can't set it up.
+ */
+function QuestionHookOffer({
+  status,
+  isEnabled,
+  onSetUp,
+}: {
+  status: QuestionHookStatus | null;
+  isEnabled: boolean;
+  onSetUp: () => void;
+}) {
+  if (status === 'unreadable') {
+    return (
+      <p className={styles.notice}>
+        mboard can’t read this profile’s settings.json, so a question Claude asks on its own shows as the terminal.
+      </p>
+    );
+  }
+  if (status !== 'off') return null;
+  return (
+    <div className={styles.hookOffer}>
+      <p className={styles.notice}>
+        A question Claude asks on its own shows as the terminal until mboard’s question hook is set up.
+      </p>
+      <Button variant="quiet" disabled={!isEnabled} onClick={onSetUp}>
+        Show questions as cards…
+      </Button>
+    </div>
   );
 }
 

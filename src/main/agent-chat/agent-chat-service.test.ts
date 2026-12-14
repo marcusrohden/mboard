@@ -1,9 +1,16 @@
 import { appendFile, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { openQuestionOf, type AgentChatSnapshot, type AgentSessionRecord, type HerdrAgentStatus } from '../../domain';
+import {
+  openQuestionOf,
+  type AgentChatSnapshot,
+  type AskedQuestion,
+  type QuestionHookStatus,
+  type AgentSessionRecord,
+  type HerdrAgentStatus,
+} from '../../domain';
 import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError } from '../agent-sessions/herdr';
 import { createClaudeConfig, prompt, type ClaudeConfigFixture } from '../test-support/claude-config';
-import { AgentChatService, ChatMessage } from './agent-chat-service';
+import { AgentChatService, ChatMessage, type AgentChatServiceOptions } from './agent-chat-service';
 import { HANDOFF_PROMPT, HandoffMessage, continuationPrompt } from './handoffs';
 import type { HerdrAgent } from './herdr-agents';
 
@@ -110,8 +117,10 @@ let notices: string[];
 function createService(
   fake: ReturnType<typeof fakeHerdr>,
   recordOf = (key: string) => (key === KEY() ? record() : undefined),
+  extra: Pick<AgentChatServiceOptions, 'askedQuestions' | 'questionHook'> = {},
 ) {
   const chat = new AgentChatService({
+    ...extra,
     herdr: fake.herdr,
     recordOf,
     elapsed: () => elapsed,
@@ -379,6 +388,125 @@ describe('AgentChatService', () => {
       chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'option', index: 0 } }),
     ).rejects.toThrow(ChatMessage.questionNotShown);
     expect(fake.pressed).toEqual([['2']]);
+    chat.close();
+  });
+
+  it('shows and answers a question Claude asked on its own, which only the question hook has seen', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = 'Which layout?\n❯ 1. City\n  2. HQ\n  3. Type something else';
+    const asked: AskedQuestion = {
+      sessionId: SESSION_ID,
+      toolUseId: 'toolu_q',
+      questions: [
+        {
+          header: 'Layout',
+          question: 'Which layout?',
+          isMultiSelect: false,
+          options: [
+            { label: 'City', description: null },
+            { label: 'HQ', description: null },
+          ],
+        },
+      ],
+    };
+    const lookedUp: string[] = [];
+    const chat = createService(fake, undefined, {
+      askedQuestions: {
+        latest: async (sessionId, isInTranscript) => {
+          lookedUp.push(sessionId);
+          return isInTranscript(asked.toolUseId) ? null : asked;
+        },
+      },
+    });
+
+    const snapshot = await chat.watch(KEY());
+
+    expect(lookedUp).toEqual([SESSION_ID]);
+    expect(openQuestionOf(snapshot.entries)).toMatchObject({ toolUseId: 'toolu_q', questions: asked.questions });
+    await chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'option', index: 1 } });
+    expect(fake.pressed).toEqual([['2']]);
+
+    fake.pane.status = 'working';
+    await appendFile(transcript, askLine('Which layout?', ['City', 'HQ']));
+    await chat.poll();
+    const questions = (await chat.watch(KEY())).entries.filter((entry) => entry.kind === 'question');
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.id).not.toBe('asked:toolu_q');
+    chat.close();
+  });
+
+  it('never shows a question the hook saw while the terminal shows another prompt, nor answers it', async () => {
+    const fake = fakeHerdr('blocked');
+    const leftOver: AskedQuestion = {
+      sessionId: SESSION_ID,
+      toolUseId: 'toolu_old',
+      questions: [
+        {
+          header: null,
+          question: 'Which layout?',
+          isMultiSelect: false,
+          options: [
+            { label: 'City', description: null },
+            { label: 'HQ', description: null },
+          ],
+        },
+      ],
+    };
+    const chat = createService(fake, undefined, { askedQuestions: { latest: async () => leftOver } });
+
+    const snapshot = await chat.watch(KEY());
+
+    expect(openQuestionOf(snapshot.entries)).toBeNull();
+    await expect(
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_old', questionIndex: 0, choice: { kind: 'option', index: 0 } }),
+    ).rejects.toThrow(ChatMessage.questionGone);
+    expect(fake.pressed).toEqual([]);
+    chat.close();
+  });
+
+  it('asks the question hook only while blocked with no open question in the transcript', async () => {
+    const fake = fakeHerdr('working');
+    const lookedUp: string[] = [];
+    const chat = createService(fake, undefined, {
+      askedQuestions: {
+        latest: async (sessionId) => {
+          lookedUp.push(sessionId);
+          return null;
+        },
+      },
+    });
+    await chat.watch(KEY());
+    fake.pane.status = 'blocked';
+    await appendFile(transcript, askLine('Which layout?', ['City', 'HQ']));
+    await chat.poll();
+    expect(lookedUp).toEqual([]);
+    chat.close();
+  });
+
+  it('says whether the session’s profile runs the question hook, and reads it again once set up', async () => {
+    const fake = fakeHerdr('blocked');
+    let status: QuestionHookStatus = 'off';
+    const checked: string[] = [];
+    const chat = createService(fake, undefined, {
+      questionHook: {
+        status: async (configDir) => {
+          checked.push(configDir);
+          return status;
+        },
+        setUp: async () => {
+          status = 'on';
+          return { added: [`${config.root}/settings.json`], failed: [] };
+        },
+      },
+    });
+
+    expect((await chat.watch(KEY())).questionHook).toBe('off');
+    await chat.poll();
+    expect(checked).toEqual([config.root]);
+
+    expect(await chat.setUpQuestionHook()).toEqual({ added: [`${config.root}/settings.json`], failed: [] });
+    await chat.poll();
+    expect((await chat.watch(KEY())).questionHook).toBe('on');
     chat.close();
   });
 
