@@ -77,7 +77,15 @@ describe('the chat drawer', () => {
     expect(drawer.getByText('it').tagName).toBe('STRONG');
     expect(drawer.getByText('Bash')).toBeTruthy();
     expect(drawer.getByText('Idle')).toBeTruthy();
-    expect(drawer.getByText('42% context').getAttribute('data-high')).toBe('true');
+    const meter = drawer.getByRole('meter', { name: 'Context used' });
+    expect(meter.getAttribute('aria-valuenow')).toBe('42');
+    expect(meter.getAttribute('aria-valuetext')).toBe('42% of the context window, high');
+    const composer = drawer.getByRole('textbox', { name: 'Message' }).closest('form');
+    expect(meter.compareDocumentPosition(composer as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      drawer.getByRole('log', { name: 'Conversation' }).compareDocumentPosition(meter) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it('sends a message on Enter, shows it as sending until the transcript has it, and keeps Shift+Enter for new lines', async () => {

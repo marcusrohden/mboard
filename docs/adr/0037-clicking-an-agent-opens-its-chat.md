@@ -15,6 +15,7 @@ Since ADR 0027 the chat drawer is where the person works with an agent. A click 
 - **A card says what its agent is doing in the city's words and colours.** Its label is the agent's stage (researching, executing, delegating, planning, waiting on you or idle), on a pill in its district's colour from the active city theme, the colours of the city's signs and the HQ's stations. The orange border for a working card is gone.
 - **A card's dot is in the agent's colour**, the one the city and chat give it, as a ring while idle and filled, pulsing, while it works. The colour is blended a little towards the text colour, so a pale hue still shows on a light card.
 - **Stop sits beside the reply box**, above Send, and presses Esc while Claude works, as Stop turn in the drawer's header did. It stays in place, disabled, otherwise.
+- **A context bar sits between the conversation and the reply box**, showing how full the session's context window is, in the agent's colour and amber once past 30% (ADR 0026), with its percentage beside it. It replaces the figure in the drawer's header.
 - **The drawer can't show a question without its transcript entry.** Each poll reads the screen first and the transcript second, since Claude Code writes a question to the transcript before it draws it: a question on the screen always comes with the entry the card is built from. And a renewed watch's answer that arrives after a newer push is dropped, so the drawer never goes back to an older picture and stays there until something changes.
 
 ## Consequences

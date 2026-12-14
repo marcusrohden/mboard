@@ -269,7 +269,6 @@ export function AgentChatDrawer({
             <span data-status={status ?? 'none'} className={styles.status}>
               {status !== null ? STATUS_LABELS[status] : isAnswering ? 'Not in Herdr' : 'Herdr not answering'}
             </span>
-            {session !== undefined && !hasDetails && <ContextFigure session={session} />}
           </p>
         </div>
         <Button variant="quiet" aria-label="Close chat" onClick={onClose}>
@@ -330,6 +329,7 @@ export function AgentChatDrawer({
             : "Herdr isn't answering, so mboard can only show this session for now. It keeps trying."}
         </p>
       )}
+      {session !== undefined && <ContextBar session={session} />}
       {hasComposer && (
         <Composer
           inputRef={inputRef}
@@ -368,13 +368,30 @@ export function AgentChatDrawer({
   );
 }
 
-function ContextFigure({ session }: { session: AgentSession }) {
+/**
+ * How full the session's context window is, as a bar between the conversation and the reply box, in the agent's
+ * colour and amber once it is high (ADR 0026). Nothing until a reply has said how many tokens it holds.
+ */
+function ContextBar({ session }: { session: AgentSession }) {
   const share = contextShare(session.activity);
   if (share === null) return null;
+  const percent = contextPercent(share);
+  const isHigh = isContextHigh(session.activity);
   return (
-    <span className={styles.context} data-high={isContextHigh(session.activity)}>
-      {`${contextPercent(share)}% context`}
-    </span>
+    <div className={styles.contextBar} data-high={isHigh}>
+      <div
+        className={styles.contextTrack}
+        role="meter"
+        aria-label="Context used"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-valuetext={`${percent}% of the context window${isHigh ? ', high' : ''}`}
+      >
+        <div className={styles.contextFill} style={{ transform: `scaleX(${share})` }} />
+      </div>
+      <span className={styles.context} data-high={isHigh}>{`${percent}% context`}</span>
+    </div>
   );
 }
 
