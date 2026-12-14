@@ -14,6 +14,7 @@ import type {
   LocalDate,
   LocalDateTime,
   QuestionAnswerRequest,
+  SlashCommand,
   NewTaskInput,
   ProfileId,
   ProfileList,
@@ -48,6 +49,7 @@ export type {
   ChatQuestionEntry,
   ChatQuestionOption,
   QuestionAnswerRequest,
+  SlashCommand,
   QuestionChoice,
   HandoffStage,
   HerdrAgentStatus,
@@ -291,6 +293,8 @@ export interface MboardInvokeApi {
    * saved file's absolute path, for the message to name (ADR 0032).
    */
   saveChatImage(type: string, bytes: Uint8Array): Promise<string>;
+  /** The skills and commands the session with this key can run by typing `/name`, for the chat's picker (ADR 0038). */
+  listAgentChatCommands(key: string): Promise<SlashCommand[]>;
   /** The Claude config folders a new agent can run under (ADR 0029). */
   getAgentStartChoices(): Promise<AgentStartChoices>;
   /** Asks for the folder to start an agent in with the system's folder picker. Resolves `null` when cancelled. */
@@ -439,6 +443,7 @@ export const IPC = {
     commandAgentChat: 'chat:commandAgentChat',
     answerAgentQuestion: 'chat:answerAgentQuestion',
     saveChatImage: 'chat:saveChatImage',
+    listAgentChatCommands: 'chat:listAgentChatCommands',
     getAgentStartChoices: 'agents:getAgentStartChoices',
     pickAgentFolder: 'agents:pickAgentFolder',
     chooseAgentStartFolder: 'agents:chooseAgentStartFolder',

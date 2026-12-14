@@ -29,6 +29,7 @@ import type {
   ChatCommand,
   ChatKey,
   QuestionAnswerRequest,
+  SlashCommand,
   BoardSettings,
   ProfileId,
   ProfileLibrary,
@@ -399,5 +400,7 @@ export interface AgentChat {
   /** @throws Error with a user-presentable message when the question can't be answered from the chat now. */
   answerQuestion(key: string, request: QuestionAnswerRequest): Promise<void>;
   command(key: string, command: ChatCommand): Promise<void>;
+  /** The skills and commands the session can run with `/name` (ADR 0038). @throws Error when the session is gone. */
+  slashCommands(key: string): Promise<SlashCommand[]>;
   close(): void;
 }

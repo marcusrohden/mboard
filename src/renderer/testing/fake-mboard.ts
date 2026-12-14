@@ -47,6 +47,7 @@ import type {
   ProfileList,
   ProjectColours,
   ReminderBannerItem,
+  SlashCommand,
   Status,
   Task,
   TaskEdit,
@@ -557,6 +558,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     interruptAgentChat: vi.fn(async () => undefined),
     answerAgentChat: vi.fn(async () => undefined),
     commandAgentChat: vi.fn(async () => undefined),
+    listAgentChatCommands: vi.fn(async (): Promise<SlashCommand[]> => []),
     answerAgentQuestion: vi.fn(async () => undefined),
     saveChatImage: vi.fn(async (type: string) => `/tmp/mboard-chat-images/pasted.${type.split('/')[1] ?? 'png'}`),
     getAgentStartChoices: vi.fn(async () => ({

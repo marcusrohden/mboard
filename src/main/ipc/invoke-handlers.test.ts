@@ -150,6 +150,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
       answer: vi.fn(async () => undefined),
       answerQuestion: vi.fn(async () => undefined),
       command: vi.fn(async () => undefined),
+      slashCommands: vi.fn(async () => []),
       close: vi.fn(() => undefined),
     },
     chatImages: { save: vi.fn(async () => '/tmp/mboard-chat-images/a.png') },

@@ -12,6 +12,7 @@ import {
   type ChatEntry,
   type ChatKey,
   type QuestionAnswerRequest,
+  type SlashCommand,
 } from '../../domain';
 import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError } from '../agent-sessions/herdr';
 import { TranscriptLocator } from '../agent-sessions/transcript-locator';
@@ -35,9 +36,17 @@ export interface AgentChatServiceOptions {
   handoffClearTimeoutMs?: number;
   /** How long to give the terminal to draw between the steps of writing an answer: picking the row, typing, Enter. */
   answerStepMs?: number;
+  /** The skills and commands the session with this key can run with `/name` (ADR 0038); none when not given. */
+  slashCommandsOf?: (key: string) => Promise<SlashCommand[]>;
 }
 
-const DEFAULTS = { pollMs: 1000, watchMs: 30_000, lookupMs: 10_000, answerStepMs: 150 };
+const DEFAULTS = {
+  pollMs: 1000,
+  watchMs: 30_000,
+  lookupMs: 10_000,
+  answerStepMs: 150,
+  slashCommandsOf: async (): Promise<SlashCommand[]> => [],
+};
 const MAX_CONTINUATIONS = 16;
 
 export const ChatMessage = {
@@ -190,6 +199,12 @@ export class AgentChatService {
     if (this.#polling !== null) await this.#polling.catch(() => undefined);
     await this.poll();
     return this.#snapshot();
+  }
+
+  /** The skills and commands the session with `key` can run by typing `/name`, for the chat's picker (ADR 0038). */
+  async slashCommands(key: string): Promise<SlashCommand[]> {
+    if (this.#options.recordOf(key) === undefined) throw new Error(ChatMessage.gone);
+    return this.#options.slashCommandsOf(key);
   }
 
   /** Stops following, when the drawer closes. Handoffs carry on. */

@@ -40,7 +40,9 @@ import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { ChatResizeHandle } from './ChatResizeHandle';
 import { QuestionCard } from './QuestionCard';
+import { SlashCommandPicker } from './SlashCommandPicker';
 import { useChatWidth } from './use-chat-width';
+import { useSlashPicker } from './use-slash-picker';
 import { attachFiles, pathOfFile, type ChatAttachment } from './chat-attachments';
 import { useAgentChat } from './use-agent-chat';
 import styles from './AgentChatDrawer.module.css';
@@ -332,6 +334,7 @@ export function AgentChatDrawer({
       {session !== undefined && <ContextBar session={session} />}
       {hasComposer && (
         <Composer
+          chatKey={chatKey}
           inputRef={inputRef}
           draft={draft}
           onDraftChange={setDraft}
@@ -586,6 +589,7 @@ function BlockedPrompt({
  * attaches them, shown above the box until sent or removed; the message names each by its path (ADR 0032).
  */
 function Composer({
+  chatKey,
   inputRef,
   draft,
   onDraftChange,
@@ -596,6 +600,7 @@ function Composer({
   onProblem,
   stop,
 }: {
+  chatKey: string;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   draft: string;
   onDraftChange: (text: string) => void;
@@ -608,6 +613,7 @@ function Composer({
   /** Stops Claude's turn, as Esc in the terminal does, for a session in Herdr; usable only while Claude works. */
   stop: { isEnabled: boolean; onStop: () => void } | null;
 }) {
+  const picker = useSlashPicker(chatKey, draft, onDraftChange, isEnabled);
   const [isSending, setIsSending] = useState(false);
   const [pendingAttaches, setPendingAttaches] = useState(0);
   const latestAttachments = useRef<readonly ChatAttachment[]>(attachments);
@@ -659,6 +665,7 @@ function Composer({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+    if (picker.onKeyDown(event)) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void submit();
@@ -719,13 +726,21 @@ function Composer({
           )}
         </ul>
       )}
+      <SlashCommandPicker picker={picker} />
       <div className={styles.composerRow}>
         <textarea
           ref={inputRef}
           className={styles.input}
           aria-label="Message"
+          aria-autocomplete="list"
+          aria-controls={picker.isOpen ? picker.listId : undefined}
+          aria-activedescendant={
+            picker.isOpen && (picker.matches?.length ?? 0) > 0 ? picker.optionId(picker.activeIndex) : undefined
+          }
           placeholder={
-            isEnabled ? 'Reply to Claude… paste or drop files to attach them' : 'Claude can’t take a message right now'
+            isEnabled
+              ? 'Reply to Claude… / for skills, paste or drop files to attach them'
+              : 'Claude can’t take a message right now'
           }
           rows={3}
           value={draft}

@@ -246,6 +246,49 @@ describe('the chat drawer', () => {
     await waitFor(() => expect(fake.api.watchAgentChat).toHaveBeenLastCalledWith(next));
   });
 
+  it('opens the session’s skills and commands on a slash, and puts the one picked in the box', async () => {
+    const { drawer, fake, user } = await openChat();
+    fake.api.listAgentChatCommands.mockResolvedValue([
+      { name: 'code-review', kind: 'skill', description: 'Review the branch', argumentHint: '<base>' },
+      { name: 'grilling', kind: 'skill', description: 'Grill me', argumentHint: null },
+      { name: 'review', kind: 'command', description: null, argumentHint: null },
+    ]);
+    const box = drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+    await user.type(box, '/rev');
+    const list = await drawer.findByRole('listbox', { name: 'Skills and commands' });
+    expect(fake.api.listAgentChatCommands).toHaveBeenCalledWith(KEY);
+    expect(
+      within(list)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['/review', '/code-review <base>Review the branch']);
+    expect(box.getAttribute('aria-activedescendant')).toBe(within(list).getAllByRole('option')[0]?.id);
+
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(box.value).toBe('/code-review ');
+    expect(drawer.queryByRole('listbox')).toBeNull();
+    expect(fake.api.sendAgentChat).not.toHaveBeenCalled();
+
+    await user.clear(box);
+    await user.type(box, '/g');
+    await user.click(await drawer.findByRole('option', { name: /grilling/ }));
+    expect(box.value).toBe('/grilling ');
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('closes the picker on Esc without closing the chat, and sends a slash message as typed', async () => {
+    const { drawer, fake, user } = await openChat();
+    fake.api.listAgentChatCommands.mockResolvedValue([]);
+    const box = drawer.getByRole('textbox', { name: 'Message' });
+    await user.type(box, '/zz');
+    expect(await drawer.findByText('No skill or command matches.')).toBeTruthy();
+    await user.keyboard('{Escape}');
+    expect(drawer.queryByText('No skill or command matches.')).toBeNull();
+    expect(screen.getByRole('complementary', { name: 'Chat with mboard' })).toBeTruthy();
+    await user.type(box, ' now{Enter}');
+    expect(fake.api.sendAgentChat).toHaveBeenCalledWith(KEY, '/zz now');
+  });
+
   it('keeps the newer picture when a renewed watch answers after a push', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
