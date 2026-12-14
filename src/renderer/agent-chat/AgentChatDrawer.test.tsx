@@ -161,12 +161,33 @@ describe('the chat drawer', () => {
     expect(await screen.findByText(/Claude’s questions will show as cards/)).toBeTruthy();
   });
 
+  it('says which profiles got the question hook and why the others didn’t', async () => {
+    const blocked = chat({ status: 'blocked', screen: 'Which project?\n❯ 1. mboard', questionHook: 'off' });
+    const { drawer, fake, user } = await openChat(blocked);
+    fake.api.setUpQuestionHook.mockResolvedValueOnce({
+      added: ['/Users/me/.claude/settings.json'],
+      failed: [{ file: '/Users/me/.claude-work/settings.json', reason: 'It isn’t valid JSON.' }],
+    });
+    await user.click(drawer.getByRole('button', { name: 'Show questions as cards…' }));
+    await user.click(
+      within(await screen.findByRole('alertdialog', { name: 'Show Claude’s questions as cards?' })).getByRole(
+        'button',
+        { name: /^Add the hook/ },
+      ),
+    );
+    expect(
+      await screen.findByText(
+        'mboard couldn’t add the question hook to every profile. /Users/me/.claude-work/settings.json: It isn’t valid JSON. It was added to /Users/me/.claude/settings.json.',
+      ),
+    ).toBeTruthy();
+  });
+
   it('offers no question hook set-up once it is on, and says why it can’t when settings can’t be read', async () => {
     const blocked = chat({ status: 'blocked', screen: 'Which project?\n❯ 1. mboard' });
     const { drawer, fake } = await openChat(blocked);
     expect(drawer.queryByRole('button', { name: 'Show questions as cards…' })).toBeNull();
     act(() => fake.pushAgentChat({ ...blocked, questionHook: 'unreadable' }));
-    expect(await drawer.findByText(/can’t read this profile’s settings.json/)).toBeTruthy();
+    expect(await drawer.findByText(/doesn’t understand this profile’s settings.json/)).toBeTruthy();
     expect(drawer.queryByRole('button', { name: 'Show questions as cards…' })).toBeNull();
   });
 

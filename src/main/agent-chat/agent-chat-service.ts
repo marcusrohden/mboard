@@ -41,6 +41,8 @@ export interface AgentChatServiceOptions {
   handoffClearTimeoutMs?: number;
   /** How long to give the terminal to draw between the steps of writing an answer: picking the row, typing, Enter. */
   answerStepMs?: number;
+  /** How often to sweep away saved questions no session will ask about again (ADR 0040). */
+  askedQuestionsSweepMs?: number;
   /**
    * The skills and commands the session with this key can run with `/name` (ADR 0038), given its record, which is a
    * continuation's right after a clear or a handoff; none when not given.
@@ -52,6 +54,8 @@ export interface AgentChatServiceOptions {
    */
   askedQuestions?: {
     latest(sessionId: string, isInTranscript: (toolUseId: string) => boolean): Promise<AskedQuestion | null>;
+    /** Removes saved questions older than a day, and files that aren't questions, whichever session saved them. */
+    sweep(): Promise<void>;
   };
   /** The question hook in Claude Code's settings (ADR 0040); taken as on everywhere when not given. */
   questionHook?: { status(configDir: string): Promise<QuestionHookStatus>; setUp(): Promise<QuestionHookSetup> };
@@ -63,7 +67,11 @@ const DEFAULTS = {
   lookupMs: 10_000,
   answerStepMs: 150,
   slashCommandsOf: async (): Promise<SlashCommand[]> => [],
-  askedQuestions: { latest: async (): Promise<AskedQuestion | null> => null },
+  askedQuestions: {
+    latest: async (): Promise<AskedQuestion | null> => null,
+    sweep: async (): Promise<void> => undefined,
+  },
+  askedQuestionsSweepMs: 60 * 60 * 1000,
   questionHook: {
     status: async (): Promise<QuestionHookStatus> => 'on',
     setUp: async (): Promise<QuestionHookSetup> => ({ added: [], failed: [] }),
@@ -183,6 +191,7 @@ export class AgentChatService {
   #watched: Watched | null = null;
   #watchedUntil = 0;
   #timer: ReturnType<typeof setInterval> | null = null;
+  readonly #sweepTimer: ReturnType<typeof setInterval>;
   #polling: Promise<void> | null = null;
   #fingerprint = '';
 
@@ -198,6 +207,9 @@ export class AgentChatService {
       writeTimeoutMs: options.handoffTimeoutMs,
       clearTimeoutMs: options.handoffClearTimeoutMs,
     });
+    this.#sweepAskedQuestions();
+    this.#sweepTimer = setInterval(() => this.#sweepAskedQuestions(), this.#options.askedQuestionsSweepMs);
+    this.#sweepTimer.unref?.();
   }
 
   /** Tells `listener` what the person should hear, such as a handoff that failed, whether or not it is watched. */
@@ -378,6 +390,11 @@ export class AgentChatService {
   close(): void {
     this.unwatch();
     this.#handoffs.close();
+    clearInterval(this.#sweepTimer);
+  }
+
+  #sweepAskedQuestions(): void {
+    this.#options.askedQuestions.sweep().catch(() => undefined);
   }
 
   /** Follows the session with `key`, found before the one followed now is let go. */
