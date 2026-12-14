@@ -45,8 +45,8 @@ export interface AgentSessionActivity {
   /** Work started in the background that hasn't reported back, oldest first. */
   backgroundTasks: BackgroundTask[];
   /**
-   * The folder Claude works in, as the latest entry that names one records it. It moves when Claude changes folder,
-   * unlike the session record's, which stays where the session started.
+   * The folder Claude works in, as the latest entry of the main thread that names one records it. It moves with every
+   * change of folder, unlike the session record's, which stays where the session started.
    */
   cwd: string | null;
 }
@@ -95,6 +95,11 @@ export interface AgentSession {
   /** What the views call it: its project folder's name, or the Claude app's chat title (`labelAgentSessions`). */
   label: string;
   record: AgentSessionRecord;
+  /**
+   * The project Claude works in now: the root of the repository holding the folder it last worked in, when that is
+   * where the session started, inside it, or around it (`nextProjectFolder`). `null` until there is one.
+   */
+  projectFolder: string | null;
   state: AgentSessionState;
   activity: AgentSessionActivity;
   subagents: Subagent[];
@@ -190,6 +195,7 @@ function applyEntry(activity: AgentSessionActivity, entry: TranscriptEntry): Age
 
 /** The absolute folder an entry says Claude worked in, or `null` when it names none. */
 function workingFolderIn(entry: TranscriptEntry): string | null {
+  if (entry['isSidechain'] === true) return null;
   const cwd = stringAt(entry, 'cwd');
   return cwd !== null && cwd.startsWith('/') ? cwd : null;
 }
@@ -385,21 +391,43 @@ export function isUnusedSpare({ record, activity }: Pick<AgentSession, 'record' 
   return !usedSinceStart;
 }
 
+/** Whether `folder` is `parent` or inside it. Both are absolute paths. */
+function isWithin(folder: string, parent: string): boolean {
+  const base = parent.replace(/\/+$/, '');
+  return folder === base || folder.startsWith(`${base}/`);
+}
+
 /**
- * The folder a session works in now: where Claude last said it worked, else where the session started.
+ * The project a session works in after Claude's latest change of folder: `root`, the repository holding that folder,
+ * when it is where the session started, inside it, or around it; else the project it worked in before. So an agent
+ * started in a parent folder takes the project it moves into, while looking into a subfolder, a folder outside any
+ * repository, or another project elsewhere, such as Claude's own config, doesn't rename it.
  */
-export function workingFolder({ record, activity }: Pick<AgentSession, 'record' | 'activity'>): string | null {
-  return activity.cwd ?? record.cwd;
+export function nextProjectFolder(
+  startedIn: string | null,
+  root: string | null,
+  previous: string | null,
+): string | null {
+  if (root === null || startedIn === null) return previous;
+  return isWithin(root, startedIn) || isWithin(startedIn, root) ? root : previous;
+}
+
+/** The folder a session works in now: its project, else where the session started. */
+export function workingFolder({
+  record,
+  projectFolder,
+}: Pick<AgentSession, 'record' | 'projectFolder'>): string | null {
+  return projectFolder ?? record.cwd;
 }
 
 /**
  * Names sessions by the project folder they work in now, such as `mboard`, so the person can tell which agent is
- * which. A session started in a parent folder takes the name of the folder Claude moves into. A Claude
+ * which. A session started in a parent folder takes the name of the project Claude moves into. A Claude
  * app session runs in a scratch folder, so it keeps its chat title. Sessions that would share a name, such as agents
  * started in the projects folder (ADR 0030), go by their chat titles when each has its own, else by the name with the
  * start of their session id after it, such as `mboard #3172`.
  */
-export function labelAgentSessions<Session extends Pick<AgentSession, 'record' | 'activity'>>(
+export function labelAgentSessions<Session extends Pick<AgentSession, 'record' | 'projectFolder'>>(
   sessions: readonly Session[],
 ): (Session & { label: string })[] {
   const counts = countsOf(sessions.map((session) => baseLabel(session)));
@@ -420,7 +448,7 @@ function countsOf(labels: readonly string[]): Map<string, number> {
   return counts;
 }
 
-function baseLabel(session: Pick<AgentSession, 'record' | 'activity'>): string {
+function baseLabel(session: Pick<AgentSession, 'record' | 'projectFolder'>): string {
   const { record } = session;
   const fallback = record.name ?? record.sessionId.slice(0, 8);
   const cwd = workingFolder(session);

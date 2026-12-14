@@ -56,6 +56,7 @@ export function AgentSessionCard({
   onChat,
 }: AgentSessionCardProps) {
   const { record, activity, state } = session;
+  const folder = workingFolder(session);
   const name = sessionName(session);
   const openTitle = openDescription(session);
   const model = shortModel(activity.model);
@@ -101,8 +102,8 @@ export function AgentSessionCard({
           </span>
         )}
         <span>{`pid ${record.pid}`}</span>
-        <span className={styles.path} title={workingFolder(session) ?? ''}>
-          {shortenPath(workingFolder(session))}
+        <span className={styles.path} title={folder ?? ''}>
+          {shortenPath(folder)}
         </span>
       </div>
       <ActivityLine activity={activity} now={now} />

@@ -9,11 +9,15 @@ An agent went by the name of the folder its session started in, which Claude Cod
 
 ## Decision
 
-- **An agent goes by the folder it works in now.** Each transcript entry carries the folder Claude worked in when it was written. The latest absolute one is kept with the session's activity, and the agent's name and its card's path come from it. Until an entry names one, the record's folder stands, as before.
-- **The transcript is still found by the folder the session started in**, since Claude Code keeps it there whatever folder Claude moves to.
+- **An agent goes by the project it works in now.** Each transcript entry carries the folder Claude worked in when it was written, which moves with every change of folder, into a subfolder to look at code or out to Claude's own config. So the name doesn't follow that folder itself, but the project holding it: the nearest folder at or above it with `.git`, a folder in a clone or a file in a worktree. Main finds it, caching the answer by folder.
+- **A project counts only where the session started, inside it, or around it.** An agent started in the projects folder takes the project it moves into; one started in a project's subfolder takes the project; a repository elsewhere, such as Claude's own config, doesn't rename it. A folder in no repository keeps the project the agent had. Until there is one, the agent goes by the folder it started in, as before.
+- **The card's path and the stop dialog show the same folder.**
+- **The transcript is still found by the folder the session started in**, since Claude Code keeps it there whatever folder Claude moves to. Entries of a subagent's thread, marked `isSidechain`, are left out, as the chat leaves them out.
 - Telling apart agents that share a name, and a Claude app session's chat title, are unchanged.
 
 ## Consequences
 
-- An agent's name changes when Claude changes folder, so two agents can come to share a name, or stop sharing one, mid-session; the rule for telling them apart follows.
+- An agent's name changes when Claude moves to another project, so two agents can come to share a name, or stop sharing one, mid-session; the rule for telling them apart follows.
+- After `/clear` or a handoff the session is new, so its name goes back to the folder it started in until its first entry names a folder.
+- A folder that becomes a repository after mboard first asked about it is seen as one only once the cache starts over, after 1,000 folders, or mboard restarts.
 - The Herdr tab's own label, set when mboard starts an agent, isn't changed.
