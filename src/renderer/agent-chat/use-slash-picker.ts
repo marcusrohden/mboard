@@ -23,8 +23,8 @@ export interface SlashPicker {
 /**
  * The picker that opens when the person types `/` in the reply box (ADR 0038): the session's skills and commands,
  * read from main the first time it opens, and again after a failed read, matching what follows the slash. ↑ and ↓
- * move through them, Enter or Tab puts the one picked in the box, Enter on a name typed in full sends it as Claude
- * Code runs it, and Esc closes the picker until the message changes.
+ * move through them, Enter or Tab puts the one picked in the box, Enter on a name typed in full, still highlighted,
+ * sends it as Claude Code runs it, and Esc closes the picker until the message changes.
  */
 export function useSlashPicker(
   chatKey: string,
@@ -43,7 +43,9 @@ export function useSlashPicker(
   const activeIndex = active.query === query ? active.index : 0;
 
   useEffect(() => {
-    if (!isOpen && failedFor !== null) setFailedFor(null);
+    if (isOpen) return;
+    setActive({ query: null, index: 0 });
+    if (failedFor !== null) setFailedFor(null);
   }, [isOpen, failedFor]);
 
   useEffect(() => {
@@ -88,7 +90,7 @@ export function useSlashPicker(
       return true;
     }
     const picked = matches?.[activeIndex];
-    const isExactName = matches?.some((command) => command.name === query) === true;
+    const isExactName = picked?.name === query;
     if ((event.key === 'Enter' && !event.shiftKey && !isExactName) || event.key === 'Tab') {
       if (picked === undefined) return false;
       event.preventDefault();

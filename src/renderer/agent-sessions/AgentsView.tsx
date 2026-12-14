@@ -77,6 +77,11 @@ export function AgentsView({
   const chatOpener = useRef<HTMLElement | null>(null);
   const focusRequests = useRef(0);
   const drafts = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (snapshot === null) return;
+    const running = new Set(snapshot.sessions.map((session) => session.key));
+    for (const key of drafts.current.keys()) if (!running.has(key)) drafts.current.delete(key);
+  }, [snapshot]);
   const showChatFor = useCallback((key: string, agentKey: string, opener: HTMLElement | null) => {
     if (!chatRef.current?.contains(opener)) chatOpener.current = opener;
     focusRequests.current += 1;

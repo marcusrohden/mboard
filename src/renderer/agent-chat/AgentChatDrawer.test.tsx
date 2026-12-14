@@ -253,6 +253,7 @@ describe('the chat drawer', () => {
       { name: 'code-review', kind: 'skill', description: 'Review the branch', argumentHint: '<base>' },
       { name: 'grilling', kind: 'skill', description: 'Grill me', argumentHint: null },
       { name: 'review', kind: 'command', description: null, argumentHint: null },
+      { name: 'review-pr', kind: 'command', description: null, argumentHint: null },
     ]);
     const box = drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
     await user.type(box, '/rev');
@@ -262,14 +263,18 @@ describe('the chat drawer', () => {
       within(list)
         .getAllByRole('option')
         .map((option) => option.textContent),
-    ).toEqual(['/review', '/code-review <base>Review the branch']);
+    ).toEqual(['/review', '/review-pr', '/code-review <base>Review the branch']);
     expect(box.getAttribute('aria-activedescendant')).toBe(within(list).getAllByRole('option')[0]?.id);
 
-    await user.keyboard('{ArrowDown}{Enter}');
+    await user.keyboard('{ArrowDown}{ArrowDown}{Enter}');
     expect(box.value).toBe('/code-review ');
     expect(drawer.queryByRole('listbox')).toBeNull();
     expect(fake.api.sendAgentChat).not.toHaveBeenCalled();
 
+    await user.clear(box);
+    await user.type(box, '/review{ArrowDown}{Enter}');
+    expect(box.value).toBe('/review-pr ');
+    expect(fake.api.sendAgentChat).not.toHaveBeenCalled();
     await user.clear(box);
     await user.type(box, '/review{Enter}');
     expect(fake.api.sendAgentChat).toHaveBeenCalledWith(KEY, '/review');
