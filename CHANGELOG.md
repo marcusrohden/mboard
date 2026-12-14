@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.32.0](https://github.com/marcusrohden/mboard/compare/v0.31.1...v0.32.0) (2026-12-14)
+
+### Features
+
+* click an agent to chat, stage and colour on cards, / skills picker, and agent keys ([#73](https://github.com/marcusrohden/mboard/pull/73)) ([3a51475](https://github.com/marcusrohden/mboard/commit/3a514750ed142338635e56a409f5d3baa1d4c436))
+
 ## [0.31.1](https://github.com/marcusrohden/mboard/compare/v0.31.0...v0.31.1) (2026-12-14)
 
 ### Bug Fixes
