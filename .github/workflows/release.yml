@@ -14,6 +14,8 @@ jobs:
   release:
     name: Release what was merged into main
     runs-on: macos-latest
+    # Runs take about 1.5 minutes; this only stops a hung run from holding the release queue for 6 hours.
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:

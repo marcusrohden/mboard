@@ -13,7 +13,7 @@ mboard is built with Electron Forge 8 (Vite plugin), Electron 45, React 19 and T
 | `src/renderer/`      | React UI                                                                                                                | domain, shared (never node or electron) |
 | `tests/e2e/`         | Playwright Electron tests against the built app                                                                         | anything                                |
 | `assets/brand/`      | the app icon (`.icns` and its SVG sources), the menu bar icon's SVG and the README wordmarks                            |                                         |
-| `.github/workflows/` | `pr.yml` checks pull requests; `release.yml` releases every feature or fix merged into `main` (`scripts/release/`)      |                                         |
+| `.github/workflows/` | `pr.yml` and `pr-title.yml` check PRs; `release.yml` releases each feature or fix merged to `main` (`scripts/release/`) |                                         |
 
 Unit tests sit beside the code as `*.test.ts` and run in node (see `vitest.config.mts`).
 
@@ -77,7 +77,7 @@ The sources live in `assets/brand/`. They are SVGs, with the rendered images kep
 
 Every feature or fix merged into `main` is released by itself: one pull request, one merge (ADR 0008).
 
-1. Open a pull request into `main`. Its title must be a [conventional commit](https://www.conventionalcommits.org/) such as `feat: add settings and app updates` or `fix: keep the drawer open after a rename`. `pr.yml` checks the title, and runs typecheck, oxlint, the oxfmt check and the tests on `macos-latest`.
+1. Open a pull request into `main`. Its title must be a [conventional commit](https://www.conventionalcommits.org/) such as `feat: add settings and app updates` or `fix: keep the drawer open after a rename`. `pr-title.yml` checks the title, and `pr.yml` runs typecheck, oxlint, the oxfmt check and the tests on `macos-latest`.
 2. Squash-merge it. The squash commit takes the PR title, and that decides the release:
    - `fix` releases a patch version and `feat` a minor one. A breaking change (`feat!:`, or a `BREAKING CHANGE:` footer) releases a major version, or a minor one before 1.0.
    - Anything else, such as `chore`, `docs`, `ci` or `refactor`, releases nothing. It goes out with the next feature or fix.

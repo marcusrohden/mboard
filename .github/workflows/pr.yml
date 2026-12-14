@@ -1,26 +1,23 @@
 name: Pull request
 
+# No `edited`: a title or description edit doesn't change the code. pr-title.yml re-checks the title.
 on:
   pull_request:
     branches: [main]
-    types: [opened, edited, synchronize, reopened]
+    types: [opened, synchronize, reopened]
 
 permissions: {}
 
-jobs:
-  title:
-    name: Conventional PR title
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: read
-    steps:
-      - uses: amannn/action-semantic-pull-request@2252a14e810aa9b85c2d560bd7070c802206ecf6 # v6.1.2
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+# A new push to the same PR cancels the checks of the push it replaces.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
+jobs:
   checks:
     name: Typecheck, lint and test
     runs-on: macos-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -30,10 +27,11 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10.29.2
+      # No pnpm cache: a PR branch can only restore a cache saved on that branch or on main, and main saves none,
+      # so it missed on most runs and then spent ~7s saving one. A cold install takes ~6s.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - name: Lint
