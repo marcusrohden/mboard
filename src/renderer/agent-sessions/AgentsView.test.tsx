@@ -26,6 +26,7 @@ function session(overrides: Partial<AgentSession> & { name: string; pid: number;
       lastEventAt: NOW - 12_000,
       toolCalls: 3,
     },
+    projectFolder: null,
     subagents: [],
     record: {
       configDir: '/Users/me/.claude',
@@ -239,6 +240,21 @@ describe('the Agents view', () => {
     fake.api.openAgentSession.mockRejectedValueOnce(new Error("Process 4242 isn't running in a Herdr pane."));
     await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Deploy the API' }));
     expect(await screen.findByText("Process 4242 isn't running in a Herdr pane.")).toBeTruthy();
+  });
+
+  it('shows the project Claude moved into on the card and when stopping, not the folder it started in', async () => {
+    const [deploy] = SESSIONS.sessions;
+    if (deploy === undefined) throw new Error('missing fixture');
+    const moved = {
+      ...deploy,
+      projectFolder: '/Users/me/Projects/web',
+      record: { ...deploy.record, cwd: '/Users/me/Projects' },
+    };
+    const { user } = await openAgentsView({ ...SESSIONS, sessions: [moved] });
+    expect(within(card('Deploy the API')).getByText('~/Projects/web')).toBeTruthy();
+    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Stop Deploy the API' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Stop Deploy the API?' });
+    expect(dialog.textContent).toContain('Process 4242, in ~/Projects/web.');
   });
 
   it('asks before stopping, then sends the pid it showed', async () => {

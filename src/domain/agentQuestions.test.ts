@@ -68,6 +68,105 @@ describe('questionShownOn', () => {
   });
 });
 
+describe('questionShownOn, when a long question’s start has scrolled off the top of the terminal', () => {
+  const long: ChatQuestion = {
+    header: 'Project',
+    question:
+      'Which project folder should I work on? (April9: autogami-app, BSA, Eagers, GB, Internal, LQ, Novations, speckit-deprecation, Surf · Personal: 3D_Models, CubeCoach, mboard, PokeBinder, PokePop, PokeSwap, rag, TribeApp) — pick Other to type any name.',
+    options: [
+      { label: 'PokeSwap', description: 'Personal/PokeSwap' },
+      { label: 'PokeBinder', description: 'Personal/PokeBinder' },
+      { label: 'autogami-app', description: 'April9/autogami-app' },
+      { label: 'Surf', description: 'April9/Surf' },
+    ],
+    isMultiSelect: false,
+  };
+  const answers = [
+    ' ❯ 1. PokeSwap',
+    '     Personal/PokeSwap',
+    '   2. PokeBinder',
+    '     Personal/PokeBinder',
+    '   3. autogami-app',
+    '     April9/autogami-app',
+    '   4. Surf',
+    '     April9/Surf',
+    '   5. Type something else',
+  ].join('\n');
+
+  it('finds it from as much of its end as shows above its answers', () => {
+    const cutOff =
+      '  Novations, speckit-deprecation, Surf · Personal:\n  │ 3D_Models, CubeCoach, mboard, PokeBinder,\nPokePop, PokeSwap, rag, TribeApp) — pick Other to\ntype any name.\n';
+    expect(questionShownOn([long], cutOff + answers)).toBe(0);
+    expect(questionShownOn([long], 'PokeSwap, rag, TribeApp) — pick Other to\ntype any name.\n' + answers)).toBe(0);
+  });
+
+  it('wants enough of the end that a few common words above a matching list don’t pass for it', () => {
+    expect(questionShownOn([long], 'type any name.\n' + answers)).toBeNull();
+    expect(questionShownOn([long], answers)).toBeNull();
+  });
+
+  it('still finds none on the review screen, nor a list of other answers under its end', () => {
+    const review = `Review your answers\n● ${long.question}\n  → PokeSwap\n❯ 1. Submit answers\n  2. Cancel`;
+    expect(questionShownOn([long], review)).toBeNull();
+    const otherList = 'PokeSwap, rag, TribeApp) — pick Other to\ntype any name.\n❯ 1. Yes\n  2. No';
+    expect(questionShownOn([long], otherList)).toBeNull();
+  });
+
+  it('counts an end only as the first thing on the screen, not under Claude’s text or another prompt', () => {
+    const quoted = `⏺ I asked: ${long.question.slice(-60)}\n${answers}`;
+    expect(questionShownOn([long], quoted)).toBeNull();
+  });
+
+  it('picks the question shown whole over one that only ends the same way', () => {
+    const ending = 'should I keep the existing behaviour or change it as discussed?';
+    const keepOrChange = (subject: string): ChatQuestion => ({
+      header: null,
+      question: `For the ${subject}, ${ending}`,
+      options: [
+        { label: 'Keep', description: null },
+        { label: 'Change', description: null },
+      ],
+      isMultiSelect: false,
+    });
+    const frontend = keepOrChange('frontend');
+    const backend = keepOrChange('backend service');
+    const rows = '\n❯ 1. Keep\n  2. Change\n  3. Type something else';
+    expect(questionShownOn([frontend, backend], `☐ Frontend  ☐ Backend\n\n${backend.question}${rows}`)).toBe(1);
+    expect(questionShownOn([frontend, backend], `☐ Frontend  ☐ Backend\n\n${frontend.question}${rows}`)).toBe(0);
+    expect(questionShownOn([frontend, backend], `existing behaviour or change it as discussed?${rows}`)).toBeNull();
+  });
+
+  it('takes no question whose text only appears inside the one shown', () => {
+    const short: ChatQuestion = {
+      ...question('Ship it?'),
+      options: [
+        { label: 'Yes', description: null },
+        { label: 'No', description: null },
+      ],
+    };
+    const longer: ChatQuestion = {
+      ...short,
+      question: 'The tests pass and the review is done, so should I ship it to main now or wait for the release?',
+    };
+    const rows = '\n❯ 1. Yes\n  2. No\n  3. Type something else';
+    expect(questionShownOn([short, longer], `☐ Ship  ☐ When\n\n${longer.question}${rows}`)).toBe(1);
+    expect(questionShownOn([short, longer], `so should I ship it to main now or wait for the release?${rows}`)).toBe(1);
+    expect(questionShownOn([short, longer], `☐ Ship  ☐ When\n\nShip it?${rows}`)).toBe(0);
+  });
+
+  it('finds a question the terminal cut short by its start right above its answers', () => {
+    expect(
+      questionShownOn([long], `☐ Project\n\nWhich project folder should I work on? (April9: autogami-app…\n${answers}`),
+    ).toBe(0);
+  });
+
+  it('takes the lowest prompt when two of a call’s questions show', () => {
+    const second = question('Ship the fix to the question card now or wait for the review?');
+    const screen = `${long.question}\n${answers}\n\n…ship the fix to the question card now or wait for the review?\n❯ 1. Option 1\n  2. Option 2`;
+    expect(questionShownOn([long, second], screen)).toBe(1);
+  });
+});
+
 describe('isQuestionPickable', () => {
   it('takes one answer by number, not several, nor more than the digits reach', () => {
     expect(isQuestionPickable(question('Go?'))).toBe(true);

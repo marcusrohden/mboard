@@ -9,9 +9,11 @@ import {
   foldAgentSessionActivity,
   isUnusedSpare,
   labelAgentSessions,
+  nextProjectFolder,
   oneRecordPerSession,
   subagentState,
   summariseToolInput,
+  workingFolder,
   type AgentSession,
   type AgentSessionRecord,
 } from './agentSessions';
@@ -229,6 +231,7 @@ describe('compareAgentSessions', () => {
     record: record({ startedAt, statusUpdatedAt: 0 }),
     state,
     activity: { ...emptyAgentSessionActivity(), lastEventAt },
+    projectFolder: null,
     subagents: [],
   });
 
@@ -369,13 +372,54 @@ describe('foldAgentSessionActivity: context and background work', () => {
   });
 });
 
+describe('the folder Claude works in', () => {
+  it('follows the main thread’s latest absolute folder, not a subagent’s nor a relative one', () => {
+    const activity = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      { type: 'user', cwd: '/Users/me/Projects', message: { role: 'user', content: 'which project?' } },
+      { type: 'user', cwd: '/Users/me/Projects/mboard/src', message: { role: 'user', content: 'mboard' } },
+      { type: 'assistant', cwd: 'relative/ignored', message: { model: 'claude-opus-5-5', content: [] } },
+      { type: 'assistant', isSidechain: true, cwd: '/elsewhere', message: { model: 'claude-opus-5-5', content: [] } },
+    ]);
+    expect(activity.cwd).toBe('/Users/me/Projects/mboard/src');
+  });
+});
+
+describe('nextProjectFolder', () => {
+  const projects = '/Users/me/Projects';
+
+  it('takes the repository Claude moved into, at or inside where the session started', () => {
+    expect(nextProjectFolder(projects, `${projects}/Personal/mboard`, null)).toBe(`${projects}/Personal/mboard`);
+    expect(nextProjectFolder(`${projects}/mboard`, `${projects}/mboard`, null)).toBe(`${projects}/mboard`);
+  });
+
+  it('keeps the folder it started in for a repository around it, so one started inside a project keeps its name', () => {
+    expect(nextProjectFolder(`${projects}/monorepo/packages/api`, `${projects}/monorepo`, null)).toBeNull();
+  });
+
+  it('keeps the project it had for a folder outside any repository or a repository elsewhere', () => {
+    expect(nextProjectFolder(projects, null, `${projects}/mboard`)).toBe(`${projects}/mboard`);
+    expect(nextProjectFolder(projects, '/Users/me/.claude-personal', `${projects}/mboard`)).toBe(`${projects}/mboard`);
+    expect(nextProjectFolder(projects, '/Users/me/ProjectsOld/x', null)).toBeNull();
+    expect(nextProjectFolder(null, `${projects}/mboard`, null)).toBeNull();
+  });
+});
+
 describe('labelAgentSessions', () => {
   const labelled = (...overrides: Partial<AgentSessionRecord>[]) =>
-    labelAgentSessions(overrides.map((override) => ({ record: record(override) }))).map((session) => session.label);
+    labelAgentSessions(overrides.map((override) => ({ record: record(override), projectFolder: null }))).map(
+      (session) => session.label,
+    );
 
   it('names a session by its project folder', () => {
     expect(labelled({ cwd: '/Users/me/Projects/mboard', name: 'Fix build' })).toEqual(['mboard']);
     expect(labelled({ cwd: '/Users/me/Projects/3D_Models/' })).toEqual(['3D_Models']);
+  });
+
+  it('names a session by the project Claude moved into, not the folder it started in', () => {
+    const started = record({ cwd: '/Users/me/Projects' });
+    const sessions = labelAgentSessions([{ record: started, projectFolder: '/Users/me/Projects/Personal/mboard' }]);
+    expect(sessions.map((session) => session.label)).toEqual(['mboard']);
+    expect(workingFolder({ record: started, projectFolder: null })).toBe('/Users/me/Projects');
   });
 
   it("keeps a Claude app session's chat title, since it runs in a scratch folder", () => {

@@ -1,9 +1,10 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { emptyAgentSessionActivity } from '../../domain';
 import type { AgentChatSnapshot, AgentSession } from '../../shared/contract';
 import { AGENTS_LAYOUT_STORAGE_KEY } from '../agent-sessions/use-agents-layout';
 import { PENDING_MESSAGE_MS } from './AgentChatDrawer';
+import { CHAT_WIDTH_STORAGE_KEY, DEFAULT_CHAT_WIDTH, MIN_CHAT_WIDTH } from './use-chat-width';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
 
@@ -17,6 +18,7 @@ const session: AgentSession = {
   label: 'mboard',
   state: 'working',
   activity: { ...emptyAgentSessionActivity(), model: 'claude-opus-5-5', contextTokens: 420_000 },
+  projectFolder: null,
   subagents: [],
   record: {
     configDir: '/Users/me/.claude',
@@ -125,11 +127,85 @@ describe('the chat drawer', () => {
     fake.api.answerAgentChat.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
     await user.click(drawer.getByRole('button', { name: 'Press 1' }));
     expect(fake.api.answerAgentChat).toHaveBeenCalledWith(KEY, ['1'], 'Do you want to proceed?\n❯ 1. Yes');
-    expect((drawer.getByRole('button', { name: 'Press 2' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((drawer.getByRole('button', { name: 'Press Enter' }) as HTMLButtonElement).disabled).toBe(true);
     act(() => finish());
     await waitFor(() =>
-      expect((drawer.getByRole('button', { name: 'Press 2' }) as HTMLButtonElement).disabled).toBe(false),
+      expect((drawer.getByRole('button', { name: 'Press Enter' }) as HTMLButtonElement).disabled).toBe(false),
     );
+  });
+
+  it('offers a digit for each row the prompt shows', async () => {
+    const rows = [
+      '❯ 1. PokeSwap',
+      '    Personal/PokeSwap',
+      '  2. PokeBinder',
+      '  3. mboard',
+      '  4. Surf',
+      '  5. Type something else',
+    ];
+    const { drawer } = await openChat(
+      chat({ status: 'blocked', screen: ['…the start scrolled off', ...rows].join('\n') }),
+    );
+    expect(drawer.getByRole('button', { name: 'Press 5' })).toBeTruthy();
+    expect(drawer.queryByRole('button', { name: 'Press 6' })).toBeNull();
+  });
+
+  it('resizes from its left edge with the keys, remembers the width, and resets on a double click', async () => {
+    const { drawer, user } = await openChat();
+    const edge = drawer.getByRole('separator', { name: 'Resize chat' });
+    expect(edge.getAttribute('aria-valuenow')).toBe(String(DEFAULT_CHAT_WIDTH));
+    edge.focus();
+    await user.keyboard('{ArrowLeft}{Shift>}{ArrowLeft}{/Shift}');
+    expect(edge.getAttribute('aria-valuenow')).toBe(String(DEFAULT_CHAT_WIDTH + 16 + 64));
+    expect(window.localStorage.getItem(CHAT_WIDTH_STORAGE_KEY)).toBe(String(DEFAULT_CHAT_WIDTH + 80));
+    expect(screen.getByRole('complementary', { name: 'Chat with mboard' }).style.getPropertyValue('--chat-width')).toBe(
+      `${DEFAULT_CHAT_WIDTH + 80}px`,
+    );
+    await user.keyboard('{Home}');
+    expect(edge.getAttribute('aria-valuenow')).toBe(String(MIN_CHAT_WIDTH));
+    await user.dblClick(edge);
+    expect(edge.getAttribute('aria-valuenow')).toBe(String(DEFAULT_CHAT_WIDTH));
+  });
+
+  it('previews a drag from its left edge and remembers the width only when it ends', async () => {
+    const { drawer } = await openChat();
+    const edge = drawer.getByRole('separator', { name: 'Resize chat' });
+    fireEvent.pointerDown(edge, { pointerId: 1, button: 0, clientX: 600 });
+    fireEvent.pointerMove(edge, { pointerId: 1, clientX: 500 });
+    expect(edge.getAttribute('aria-valuenow')).toBe(String(DEFAULT_CHAT_WIDTH + 100));
+    expect(window.localStorage.getItem(CHAT_WIDTH_STORAGE_KEY)).toBeNull();
+    expect(document.documentElement.hasAttribute('data-chat-resizing')).toBe(true);
+    fireEvent.pointerUp(edge, { pointerId: 1, clientX: 500 });
+    expect(window.localStorage.getItem(CHAT_WIDTH_STORAGE_KEY)).toBe(String(DEFAULT_CHAT_WIDTH + 100));
+    expect(document.documentElement.hasAttribute('data-chat-resizing')).toBe(false);
+
+    fireEvent.pointerDown(edge, { pointerId: 2, button: 0, clientX: 500 });
+    fireEvent.pointerMove(edge, { pointerId: 2, clientX: 540 });
+    fireEvent.lostPointerCapture(edge, { pointerId: 2 });
+    expect(window.localStorage.getItem(CHAT_WIDTH_STORAGE_KEY)).toBe(String(DEFAULT_CHAT_WIDTH + 60));
+    fireEvent.doubleClick(edge);
+    expect(edge.getAttribute('aria-valuenow')).toBe(String(DEFAULT_CHAT_WIDTH + 60));
+  });
+
+  it('keeps the width within what a smaller window allows, and gives it back when the window grows', async () => {
+    window.localStorage.setItem(CHAT_WIDTH_STORAGE_KEY, '700');
+    const { drawer } = await openChat();
+    const edge = drawer.getByRole('separator', { name: 'Resize chat' });
+    const resizeTo = (width: number) =>
+      act(() => {
+        window.innerWidth = width;
+        window.dispatchEvent(new Event('resize'));
+      });
+    const original = window.innerWidth;
+    try {
+      resizeTo(800);
+      expect(edge.getAttribute('aria-valuenow')).toBe('560');
+      expect(edge.getAttribute('aria-valuemax')).toBe('560');
+      resizeTo(1_400);
+      expect(edge.getAttribute('aria-valuenow')).toBe('700');
+    } finally {
+      resizeTo(original);
+    }
   });
 
   it('stops Claude’s turn while it works, once at a time', async () => {

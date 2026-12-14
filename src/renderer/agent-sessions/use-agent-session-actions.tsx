@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AgentSession } from '../../shared/contract';
+import { workingFolder } from '../../domain';
 import { getMboardApi } from '../mboard-api';
 import { useToasts } from '../notices/ToastProvider';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -164,7 +165,7 @@ export function useAgentSessionActions(sessions: readonly AgentSession[] | undef
 }
 
 function stopMessage(session: AgentSession, force: boolean): string {
-  const which = `Process ${session.record.pid}, in ${shortenPath(session.record.cwd) || 'an unknown folder'}.`;
+  const which = `Process ${session.record.pid}, in ${shortenPath(workingFolder(session)) || 'an unknown folder'}.`;
   if (force) return `${which} It ends at once, so Claude Code can't save or clean up.`;
   const owner =
     session.record.entrypoint === 'claude-desktop'

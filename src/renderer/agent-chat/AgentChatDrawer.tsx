@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useId,
   useRef,
   useState,
   type ClipboardEvent,
@@ -19,6 +20,7 @@ import {
   isQuestionPickable,
   messageWithAttachments,
   openQuestionOf,
+  promptDigitKeys,
   questionShownOn,
   type ChatQuestionEntry,
   type QuestionChoice,
@@ -36,7 +38,9 @@ import { getMboardApi } from '../mboard-api';
 import { useToasts } from '../notices/ToastProvider';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { ChatResizeHandle } from './ChatResizeHandle';
 import { QuestionCard } from './QuestionCard';
+import { useChatWidth } from './use-chat-width';
 import { attachFiles, pathOfFile, type ChatAttachment } from './chat-attachments';
 import { useAgentChat } from './use-agent-chat';
 import styles from './AgentChatDrawer.module.css';
@@ -74,10 +78,7 @@ function lastSentId(entries: readonly ChatEntry[] | undefined): string | null {
   return entries?.findLast((entry) => entry.kind === 'you')?.id ?? null;
 }
 
-const ANSWER_KEYS: readonly { key: ChatKey; label: string }[] = [
-  { key: '1', label: '1' },
-  { key: '2', label: '2' },
-  { key: '3', label: '3' },
+const MOVE_KEYS: readonly { key: ChatKey; label: string }[] = [
   { key: 'up', label: '↑' },
   { key: 'down', label: '↓' },
   { key: 'enter', label: 'Enter' },
@@ -144,6 +145,8 @@ export function AgentChatDrawer({
   focusRequest,
 }: AgentChatDrawerProps) {
   const { snapshot: chat, error } = useAgentChat(chatKey);
+  const chatWidth = useChatWidth();
+  const drawerId = useId();
   const notify = useToasts();
   const [confirming, setConfirming] = useState<ChatCommand | null>(null);
   const [pending, setPending] = useState<PendingMessage | null>(null);
@@ -239,11 +242,24 @@ export function AgentChatDrawer({
   const name = session?.label ?? 'Agent';
   return (
     <aside
+      id={drawerId}
       className={styles.drawer}
       aria-label={`Chat with ${name}`}
-      style={hue === undefined ? undefined : ({ '--agent-hue': hue } as CSSProperties)}
+      style={
+        {
+          '--chat-width': `${chatWidth.width}px`,
+          ...(hue === undefined ? {} : { '--agent-hue': hue }),
+        } as CSSProperties
+      }
       onKeyDown={onKeyDown}
     >
+      <ChatResizeHandle
+        width={chatWidth.width}
+        maxWidth={chatWidth.maxWidth}
+        controls={drawerId}
+        onPreview={chatWidth.preview}
+        onCommit={chatWidth.commit}
+      />
       <header className={styles.header}>
         <div className={styles.heading}>
           <h2 ref={titleRef} className={styles.title} tabIndex={-1}>
@@ -512,6 +528,11 @@ function WaitingPrompt({
   );
 }
 
+/** The keys that answer the prompt on `screen`: a digit for each of its rows, then the arrows, Enter and Esc. */
+function answerKeys(screen: string): { key: ChatKey; label: string }[] {
+  return [...promptDigitKeys(screen).map((key) => ({ key, label: key })), ...MOVE_KEYS];
+}
+
 /** What the terminal shows while Claude waits at a prompt, with the keys to answer it. */
 function BlockedPrompt({
   screen,
@@ -526,7 +547,7 @@ function BlockedPrompt({
     <section className={styles.blocked} aria-label="Claude is waiting on you">
       <pre className={styles.screen}>{screen.trimEnd()}</pre>
       <div className={styles.keys} role="group" aria-label="Answer">
-        {ANSWER_KEYS.map(({ key, label }) => (
+        {answerKeys(screen).map(({ key, label }) => (
           <Button
             key={key}
             variant="quiet"

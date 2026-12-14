@@ -110,7 +110,7 @@ test('chats with a session in Herdr from the Agents view', async ({ userDataDir 
 
     const drawer = page.getByRole('complementary', { name: 'Chat with mboard' });
     await expect(drawer.getByText('The build is fixed.')).toBeVisible();
-    await expect(drawer.getByText('Idle')).toBeVisible();
+    await expect(drawer.locator('header').getByText('Idle')).toBeVisible();
 
     await drawer.getByRole('textbox', { name: 'Message' }).fill('--now run the tests');
     await drawer.getByRole('textbox', { name: 'Message' }).press('Enter');

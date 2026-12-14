@@ -1,4 +1,5 @@
-import { appendFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -92,6 +93,36 @@ describe('AgentSessionMonitor', () => {
     expect(
       session?.subagents.map((subagent) => [subagent.agentType, subagent.state, subagent.activity.lastTool]),
     ).toEqual([['Explore', 'running', 'Grep']]);
+  });
+
+  it('names a session by the project Claude moves into, and keeps it through subfolders and folders outside any', async () => {
+    const top = await mkdtemp(path.join(os.tmpdir(), 'mboard-projects-'));
+    try {
+      const projects = path.join(top, 'Projects');
+      const mboard = path.join(projects, 'mboard');
+      await mkdir(path.join(mboard, '.git'), { recursive: true });
+      await mkdir(path.join(mboard, 'src'), { recursive: true });
+      await mkdir(path.join(top, 'notes'), { recursive: true });
+      await config.addSession({ pid: 4242, sessionId: SESSION_ID, cwd: projects, status: 'busy', procStart: START });
+      const at = (cwd: string, text: string) => `${JSON.stringify({ ...prompt(text), cwd })}\n`;
+      const transcript = await config.writeTranscript(SESSION_ID, [{ ...prompt('which project?'), cwd: projects }]);
+      const monitor = createMonitor();
+      const label = async () => {
+        await monitor.poll();
+        return monitor.snapshot().sessions[0]?.label;
+      };
+
+      expect(await label()).toBe('Projects');
+      await appendFile(transcript, at(mboard, 'mboard'));
+      expect(await label()).toBe('mboard');
+      await appendFile(transcript, at(path.join(mboard, 'src'), 'look in src'));
+      expect(await label()).toBe('mboard');
+      await appendFile(transcript, at(path.join(top, 'notes'), 'read the notes'));
+      expect(await label()).toBe('mboard');
+      expect(monitor.snapshot().sessions[0]?.projectFolder).toBe(mboard);
+    } finally {
+      await rm(top, { recursive: true, force: true });
+    }
   });
 
   it('picks up appended lines on the next poll, and tells listeners only of changes', async () => {
