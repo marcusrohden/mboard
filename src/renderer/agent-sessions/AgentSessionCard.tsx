@@ -1,4 +1,11 @@
-import { CONTEXT_WARNING_SHARE, contextPercent, contextShare, isAwaitingBackground, isContextHigh } from '../../domain';
+import {
+  CONTEXT_WARNING_SHARE,
+  contextPercent,
+  contextShare,
+  isAwaitingBackground,
+  isContextHigh,
+  workingFolder,
+} from '../../domain';
 import type { AgentSession, AgentSessionActivity, Subagent } from '../../shared/contract';
 import { Button } from '../ui/Button';
 import { TrashIcon } from '../ui/TrashIcon';
@@ -94,8 +101,8 @@ export function AgentSessionCard({
           </span>
         )}
         <span>{`pid ${record.pid}`}</span>
-        <span className={styles.path} title={record.cwd ?? ''}>
-          {shortenPath(record.cwd)}
+        <span className={styles.path} title={workingFolder(session) ?? ''}>
+          {shortenPath(workingFolder(session))}
         </span>
       </div>
       <ActivityLine activity={activity} now={now} />

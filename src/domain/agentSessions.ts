@@ -44,6 +44,11 @@ export interface AgentSessionActivity {
   contextTokens: number | null;
   /** Work started in the background that hasn't reported back, oldest first. */
   backgroundTasks: BackgroundTask[];
+  /**
+   * The folder Claude works in, as the latest entry that names one records it. It moves when Claude changes folder,
+   * unlike the session record's, which stays where the session started.
+   */
+  cwd: string | null;
 }
 
 /** One `sessions/<pid>.json` record, as Claude Code wrote it, and whether its process still runs. */
@@ -159,6 +164,7 @@ export function emptyAgentSessionActivity(): AgentSessionActivity {
     toolCalls: 0,
     contextTokens: null,
     backgroundTasks: [],
+    cwd: null,
   };
 }
 
@@ -177,6 +183,18 @@ export function foldAgentSessionActivity(
 }
 
 function applyEntry(activity: AgentSessionActivity, entry: TranscriptEntry): AgentSessionActivity {
+  const applied = applyEntryOfKind(activity, entry);
+  const cwd = workingFolderIn(entry);
+  return cwd === null || cwd === applied.cwd ? applied : { ...applied, cwd };
+}
+
+/** The absolute folder an entry says Claude worked in, or `null` when it names none. */
+function workingFolderIn(entry: TranscriptEntry): string | null {
+  const cwd = stringAt(entry, 'cwd');
+  return cwd !== null && cwd.startsWith('/') ? cwd : null;
+}
+
+function applyEntryOfKind(activity: AgentSessionActivity, entry: TranscriptEntry): AgentSessionActivity {
   if (entry['type'] === 'assistant') return applyAssistant(activity, entry);
   if (entry['type'] === 'user') return finishBackgroundTasks(applyUser(activity, entry), entry);
   if (entry['type'] === 'queue-operation') return finishBackgroundTasks(activity, entry);
@@ -368,21 +386,29 @@ export function isUnusedSpare({ record, activity }: Pick<AgentSession, 'record' 
 }
 
 /**
- * Names sessions by their project folder, such as `mboard`, so the person can tell which agent is which. A Claude
+ * The folder a session works in now: where Claude last said it worked, else where the session started.
+ */
+export function workingFolder({ record, activity }: Pick<AgentSession, 'record' | 'activity'>): string | null {
+  return activity.cwd ?? record.cwd;
+}
+
+/**
+ * Names sessions by the project folder they work in now, such as `mboard`, so the person can tell which agent is
+ * which. A session started in a parent folder takes the name of the folder Claude moves into. A Claude
  * app session runs in a scratch folder, so it keeps its chat title. Sessions that would share a name, such as agents
  * started in the projects folder (ADR 0030), go by their chat titles when each has its own, else by the name with the
  * start of their session id after it, such as `mboard #3172`.
  */
-export function labelAgentSessions<Session extends Pick<AgentSession, 'record'>>(
+export function labelAgentSessions<Session extends Pick<AgentSession, 'record' | 'activity'>>(
   sessions: readonly Session[],
 ): (Session & { label: string })[] {
-  const counts = countsOf(sessions.map(({ record }) => baseLabel(record)));
+  const counts = countsOf(sessions.map((session) => baseLabel(session)));
   const nameCounts = countsOf(sessions.flatMap(({ record }) => (record.name === null ? [] : [record.name])));
   const hasOwnName = (name: string | null): name is string =>
     name !== null && nameCounts.get(name) === 1 && !counts.has(name);
   return sessions.map((session) => {
     const { record } = session;
-    const base = baseLabel(record);
+    const base = baseLabel(session);
     if ((counts.get(base) ?? 0) <= 1) return { ...session, label: base };
     return { ...session, label: hasOwnName(record.name) ? record.name : `${base} #${record.sessionId.slice(0, 4)}` };
   });
@@ -394,10 +420,12 @@ function countsOf(labels: readonly string[]): Map<string, number> {
   return counts;
 }
 
-function baseLabel(record: Pick<AgentSessionRecord, 'cwd' | 'name' | 'sessionId' | 'entrypoint'>): string {
+function baseLabel(session: Pick<AgentSession, 'record' | 'activity'>): string {
+  const { record } = session;
   const fallback = record.name ?? record.sessionId.slice(0, 8);
-  if (record.entrypoint === 'claude-desktop' || record.cwd === null) return fallback;
-  const folder = record.cwd.replace(/\/+$/, '').split('/').at(-1);
+  const cwd = workingFolder(session);
+  if (record.entrypoint === 'claude-desktop' || cwd === null) return fallback;
+  const folder = cwd.replace(/\/+$/, '').split('/').at(-1);
   return folder === undefined || folder === '' ? fallback : folder;
 }
 

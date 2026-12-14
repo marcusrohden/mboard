@@ -12,6 +12,7 @@ import {
   oneRecordPerSession,
   subagentState,
   summariseToolInput,
+  workingFolder,
   type AgentSession,
   type AgentSessionRecord,
 } from './agentSessions';
@@ -371,11 +372,27 @@ describe('foldAgentSessionActivity: context and background work', () => {
 
 describe('labelAgentSessions', () => {
   const labelled = (...overrides: Partial<AgentSessionRecord>[]) =>
-    labelAgentSessions(overrides.map((override) => ({ record: record(override) }))).map((session) => session.label);
+    labelAgentSessions(
+      overrides.map((override) => ({ record: record(override), activity: emptyAgentSessionActivity() })),
+    ).map((session) => session.label);
 
   it('names a session by its project folder', () => {
     expect(labelled({ cwd: '/Users/me/Projects/mboard', name: 'Fix build' })).toEqual(['mboard']);
     expect(labelled({ cwd: '/Users/me/Projects/3D_Models/' })).toEqual(['3D_Models']);
+  });
+
+  it('names a session by the folder Claude moved into, not the one it started in', () => {
+    const moved = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      { type: 'user', cwd: '/Users/me/Projects', message: { role: 'user', content: 'which project?' } },
+      { type: 'user', cwd: '/Users/me/Projects/Personal/mboard', message: { role: 'user', content: 'mboard' } },
+      { type: 'assistant', cwd: 'relative/ignored', message: { model: 'claude-opus-5-5', content: [] } },
+    ]);
+    expect(moved.cwd).toBe('/Users/me/Projects/Personal/mboard');
+    const sessions = labelAgentSessions([{ record: record({ cwd: '/Users/me/Projects' }), activity: moved }]);
+    expect(sessions.map((session) => session.label)).toEqual(['mboard']);
+    expect(
+      workingFolder({ record: record({ cwd: '/Users/me/Projects' }), activity: emptyAgentSessionActivity() }),
+    ).toBe('/Users/me/Projects');
   });
 
   it("keeps a Claude app session's chat title, since it runs in a scratch folder", () => {
