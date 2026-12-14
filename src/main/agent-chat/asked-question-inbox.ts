@@ -18,15 +18,24 @@ interface Saved {
   asked: AskedQuestion | null;
 }
 
+/** A file read before, kept while its size and time stay the same, so a poll doesn't parse it again. */
+interface Parsed {
+  size: number;
+  modifiedAt: number;
+  asked: AskedQuestion | null;
+}
+
 /**
  * The folder the question hook saves each question Claude asks to (ADR 0040), read for the chat drawer. A session
  * waits on one question at a time, so only its latest counts: an earlier one, or one the transcript already holds,
  * has been answered, and its file is removed. So is any file older than a day, and any that isn't a question mboard
- * can show.
+ * can show. A file is parsed once, and again only if it changes, since the drawer reads the folder every second while
+ * a session waits at a prompt. `now` is the wall clock the files' times are written by.
  */
 export class AskedQuestionInbox {
   readonly #folder: string;
   readonly #now: () => number;
+  readonly #parsed = new Map<string, Parsed>();
 
   constructor(options: { folder: string; now: () => number }) {
     this.#folder = options.folder;
@@ -71,32 +80,64 @@ export class AskedQuestionInbox {
     } catch {
       return [];
     }
-    const files = names.filter((name) => name.startsWith(ASKED_QUESTION_FILE_PREFIX));
+    const files = names
+      .filter((name) => name.startsWith(ASKED_QUESTION_FILE_PREFIX))
+      .map((name) => path.join(this.#folder, name));
     const now = this.#now();
-    const saved = await Promise.all(files.map((name) => readSaved(path.join(this.#folder, name), now)));
+    const saved = await Promise.all(files.map((file) => this.#readSaved(file, now)));
+    const present = new Set(files);
+    for (const file of this.#parsed.keys()) if (!present.has(file)) this.#parsed.delete(file);
     return saved.filter((entry): entry is Saved => entry !== null);
+  }
+
+  /**
+   * One saved question, or `null` when it is gone, isn't a file, or doesn't parse yet because the hook is still
+   * writing it. One that still doesn't parse after a few seconds, or is too large to be a question, reads as no
+   * question, to be removed.
+   */
+  async #readSaved(file: string, now: number): Promise<Saved | null> {
+    let size: number;
+    let modifiedAt: number;
+    try {
+      const stats = await stat(file);
+      if (!stats.isFile()) return null;
+      size = stats.size;
+      modifiedAt = stats.mtimeMs;
+    } catch {
+      return null;
+    }
+    const known = this.#parsed.get(file);
+    if (known !== undefined && known.size === size && known.modifiedAt === modifiedAt) {
+      return { file, modifiedAt, asked: known.asked };
+    }
+    const asked = await parseSaved(file, size, modifiedAt, now);
+    if (asked === undefined) return null;
+    this.#parsed.set(file, { size, modifiedAt, asked });
+    return { file, modifiedAt, asked };
   }
 }
 
 /**
- * One saved question, or `null` when it is gone, or doesn't parse yet because the hook is still writing it. One that
- * still doesn't parse after a few seconds, or is too large to be a question, reads as no question, to be removed.
+ * The question in `file`, `null` when it isn't one, or `undefined` when it can't be read or doesn't parse yet, as
+ * while the hook is still writing it.
  */
-async function readSaved(file: string, now: number): Promise<Saved | null> {
-  let modifiedAt: number;
+async function parseSaved(
+  file: string,
+  size: number,
+  modifiedAt: number,
+  now: number,
+): Promise<AskedQuestion | null | undefined> {
+  if (size > MAX_ASKED_QUESTION_BYTES) return null;
   let text: string;
   try {
-    const { size, mtimeMs } = await stat(file);
-    modifiedAt = mtimeMs;
-    if (size > MAX_ASKED_QUESTION_BYTES) return { file, modifiedAt, asked: null };
     text = await readText(file, size);
   } catch {
-    return null;
+    return undefined;
   }
   try {
-    return { file, modifiedAt, asked: readAskedQuestion(JSON.parse(text)) };
+    return readAskedQuestion(JSON.parse(text));
   } catch {
-    return now - modifiedAt > WRITING_MS ? { file, modifiedAt, asked: null } : null;
+    return now - modifiedAt > WRITING_MS ? null : undefined;
   }
 }
 

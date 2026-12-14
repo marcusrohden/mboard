@@ -3,6 +3,8 @@ import path from 'node:path';
 import {
   hasQuestionHook,
   questionHookCommand,
+  questionHookStatusOf,
+  QuestionHookSettingsError,
   withQuestionHook,
   type QuestionHookSetup,
   type QuestionHookStatus,
@@ -42,7 +44,7 @@ export class QuestionHookSettings {
     if (location.kind === 'unreadable') return 'unreadable';
     const read = await readSettings(location.file);
     if (read.kind === 'unreadable') return 'unreadable';
-    return hasQuestionHook(read.settings, this.#command) ? 'on' : 'off';
+    return questionHookStatusOf(read.settings, this.#command);
   }
 
   /** Adds the question hook to every profile's settings that doesn't have it yet, and says how it went. */
@@ -69,11 +71,21 @@ export class QuestionHookSettings {
         await this.#writer.write(file, `${JSON.stringify(next, null, 2)}\n`, { mode: read.mode });
         setup.added.push(file);
       } catch (error) {
-        setup.failed.push({ file, reason: error instanceof Error ? error.message : String(error) });
+        setup.failed.push({ file, reason: writeFailureReason(error) });
       }
     }
     return setup;
   }
+}
+
+/** Why writing a settings file failed, in plain words for the common causes. */
+function writeFailureReason(error: unknown): string {
+  const code = error instanceof Error && 'code' in error ? error.code : undefined;
+  if (code === 'EACCES' || code === 'EPERM') return 'mboard isn’t allowed to change it.';
+  if (code === 'EROFS') return 'It is on a disk that can’t be written to.';
+  if (code === 'ENOSPC') return 'The disk is full.';
+  if (error instanceof QuestionHookSettingsError) return error.message;
+  return `mboard couldn’t write it: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 /**

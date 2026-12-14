@@ -1,5 +1,5 @@
 import { appendFile, writeFile } from 'node:fs/promises';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   openQuestionOf,
   type AgentChatSnapshot,
@@ -391,6 +391,33 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
+  it('sweeps saved questions when it starts and on its schedule, and stops sweeping once closed', () => {
+    vi.useFakeTimers();
+    try {
+      let sweeps = 0;
+      const chat = new AgentChatService({
+        herdr: fakeHerdr('idle').herdr,
+        recordOf: () => undefined,
+        elapsed: () => elapsed,
+        askedQuestionsSweepMs: 1000,
+        askedQuestions: {
+          latest: async () => null,
+          sweep: async () => {
+            sweeps += 1;
+          },
+        },
+      });
+      expect(sweeps).toBe(1);
+      vi.advanceTimersByTime(2000);
+      expect(sweeps).toBe(3);
+      chat.close();
+      vi.advanceTimersByTime(5000);
+      expect(sweeps).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows and answers a question Claude asked on its own, which only the question hook has seen', async () => {
     const fake = fakeHerdr('blocked');
     fake.terminal.screen = 'Which layout?\n❯ 1. City\n  2. HQ\n  3. Type something else';
@@ -416,6 +443,7 @@ describe('AgentChatService', () => {
           lookedUp.push(sessionId);
           return isInTranscript(asked.toolUseId) ? null : asked;
         },
+        sweep: async () => undefined,
       },
     });
 
@@ -452,7 +480,9 @@ describe('AgentChatService', () => {
         },
       ],
     };
-    const chat = createService(fake, undefined, { askedQuestions: { latest: async () => leftOver } });
+    const chat = createService(fake, undefined, {
+      askedQuestions: { latest: async () => leftOver, sweep: async () => undefined },
+    });
 
     const snapshot = await chat.watch(KEY());
 
@@ -473,6 +503,7 @@ describe('AgentChatService', () => {
           lookedUp.push(sessionId);
           return null;
         },
+        sweep: async () => undefined,
       },
     });
     await chat.watch(KEY());

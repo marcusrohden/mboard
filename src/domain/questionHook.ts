@@ -88,6 +88,21 @@ export function hasQuestionHook(settings: unknown, command: string): boolean {
   }
 }
 
+/**
+ * Whether `settings` run exactly `command` before Claude's question tool: `on`, `off` when the hook can be added, or
+ * `unreadable` when the settings aren't laid out as Claude Code expects, so setting up would refuse to change them.
+ */
+export function questionHookStatusOf(settings: unknown, command: string): QuestionHookStatus {
+  if (hasQuestionHook(settings, command)) return 'on';
+  try {
+    withQuestionHook(settings, command);
+    return 'off';
+  } catch (error) {
+    if (error instanceof QuestionHookSettingsError) return 'unreadable';
+    throw error;
+  }
+}
+
 /** `group` without mboard's hook, or `null` when nothing of the person's own is left in it. */
 function withoutOurHook(group: unknown): unknown {
   if (!isRecord(group) || !Array.isArray(group['hooks']) || !group['hooks'].some(isOurHook)) return group;
