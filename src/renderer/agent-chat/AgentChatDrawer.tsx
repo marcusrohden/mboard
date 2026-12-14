@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useId,
   useRef,
   useState,
   type ClipboardEvent,
@@ -147,6 +148,7 @@ export function AgentChatDrawer({
 }: AgentChatDrawerProps) {
   const { snapshot: chat, error } = useAgentChat(chatKey);
   const chatWidth = useChatWidth();
+  const drawerId = useId();
   const notify = useToasts();
   const [confirming, setConfirming] = useState<ChatCommand | null>(null);
   const [pending, setPending] = useState<PendingMessage | null>(null);
@@ -242,6 +244,7 @@ export function AgentChatDrawer({
   const name = session?.label ?? 'Agent';
   return (
     <aside
+      id={drawerId}
       className={styles.drawer}
       aria-label={`Chat with ${name}`}
       style={
@@ -252,7 +255,13 @@ export function AgentChatDrawer({
       }
       onKeyDown={onKeyDown}
     >
-      <ChatResizeHandle width={chatWidth.width} onPreview={chatWidth.preview} onCommit={chatWidth.commit} />
+      <ChatResizeHandle
+        width={chatWidth.width}
+        maxWidth={chatWidth.maxWidth}
+        controls={drawerId}
+        onPreview={chatWidth.preview}
+        onCommit={chatWidth.commit}
+      />
       <header className={styles.header}>
         <div className={styles.heading}>
           <h2 ref={titleRef} className={styles.title} tabIndex={-1}>

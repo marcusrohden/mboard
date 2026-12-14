@@ -1,9 +1,9 @@
 .handle {
   position: absolute;
   inset-block: 0;
-  left: -4px;
+  left: 0;
   z-index: 1;
-  width: 8px;
+  width: 6px;
   cursor: col-resize;
   touch-action: none;
 }
@@ -11,7 +11,7 @@
 .handle::after {
   position: absolute;
   inset-block: 0;
-  left: 3px;
+  left: 0;
   width: 2px;
   background: transparent;
   content: '';
@@ -24,7 +24,14 @@
 }
 
 .handle:focus-visible {
-  outline: none;
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+:global(html[data-chat-resizing]),
+:global(html[data-chat-resizing] *) {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
