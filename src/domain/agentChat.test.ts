@@ -8,6 +8,8 @@ import {
   openQuestionOf,
   readHandoffNote,
   withoutControlCharacters,
+  promptDigitKeys,
+  promptRowCount,
 } from './agentChat';
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 11, 13, 9, 0, seconds)).toISOString();
@@ -381,5 +383,29 @@ describe('control characters', () => {
     expect(hasControlCharacters('csi\u009b2J')).toBe(true);
     expect(hasControlCharacters('café ü')).toBe(false);
     expect(withoutControlCharacters('a\u0000b\u001bc\nd\u007f')).toBe('abc\nd');
+  });
+});
+
+describe('promptRowCount', () => {
+  it('counts the rows of the prompt at the bottom of the screen, descriptions between them', () => {
+    const permission = 'Do you want to proceed?\n❯ 1. Yes\n  2. Yes, and don’t ask again\n  3. No';
+    expect(promptRowCount(permission)).toBe(3);
+    const question = '│ Which one?\n❯ 1. A\n     about A\n  2. B\n  3. C\n  4. D\n  5. Type something else';
+    expect(promptRowCount(question)).toBe(5);
+  });
+
+  it('leaves out a numbered list in Claude’s text above the prompt', () => {
+    const plan = '⏺ The plan:\n  1. one\n  2. two\n  3. three\n  4. four\n  5. five\n  6. six\n  7. seven';
+    expect(promptRowCount(`${plan}\n\nGo ahead?\n❯ 1. Yes\n  2. No`)).toBe(2);
+  });
+
+  it('gives three when no row shows, and never more than nine', () => {
+    expect(promptRowCount('Press Enter to continue')).toBe(3);
+    const many = Array.from({ length: 12 }, (_, index) => `  ${index + 1}. Row`).join('\n');
+    expect(promptRowCount(many)).toBe(9);
+  });
+
+  it('gives the digit keys for those rows', () => {
+    expect(promptDigitKeys('❯ 1. Yes\n  2. No')).toEqual(['1', '2']);
   });
 });

@@ -361,6 +361,33 @@ export type HerdrAgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknow
 export const CHAT_KEYS = ['esc', 'enter', 'up', 'down', 'tab', '1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 export type ChatKey = (typeof CHAT_KEYS)[number];
 
+/** The digits the chat offers at a prompt whose rows it can't count, as at most permission prompts. */
+const DEFAULT_ROW_COUNT = 3;
+const MAX_ROW_COUNT = 9;
+const NUMBERED_ROW = /^[\s│|]*[❯>›]?\s*([1-9])\.\s/u;
+
+/**
+ * How many numbered rows the prompt at the bottom of a terminal `screen` offers: counted from the last row numbered 1,
+ * through each next number in order, with any lines between, such as an answer's description. A list in Claude's text
+ * above the prompt doesn't count, since the prompt's own first row comes after it. Three when no row shows.
+ */
+export function promptRowCount(screen: string): number {
+  const numbers = screen.split('\n').map((line) => Number(NUMBERED_ROW.exec(line)?.[1] ?? 0));
+  const first = numbers.lastIndexOf(1);
+  if (first < 0) return DEFAULT_ROW_COUNT;
+  let count = 1;
+  for (const number of numbers.slice(first + 1)) {
+    if (number === count + 1) count += 1;
+    else if (number !== 0) break;
+  }
+  return Math.min(count, MAX_ROW_COUNT);
+}
+
+/** The digit keys that pick each of a prompt's rows, one per row the `screen` shows. */
+export function promptDigitKeys(screen: string): ChatKey[] {
+  return CHAT_KEYS.filter((key) => /^[1-9]$/.test(key)).slice(0, promptRowCount(screen));
+}
+
 /** What the chat can ask of a session besides a message: shrink its context, empty it, or hand off and empty it. */
 export const CHAT_COMMANDS = ['compact', 'clear', 'handoff'] as const;
 export type ChatCommand = (typeof CHAT_COMMANDS)[number];

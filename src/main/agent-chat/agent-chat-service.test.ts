@@ -140,6 +140,36 @@ async function clearWithNote(chat: AgentChatService, fake: ReturnType<typeof fak
   await writeNote(chat, fake, note);
 }
 
+/** The transcript line of Claude asking `question` with its question tool, offering `labels`. */
+function askLine(question: string, labels: readonly string[]): string {
+  return line({
+    type: 'assistant',
+    uuid: 'a-ask',
+    timestamp: new Date().toISOString(),
+    message: {
+      model: 'claude-opus-5-5',
+      stop_reason: 'tool_use',
+      content: [
+        {
+          type: 'tool_use',
+          id: 'toolu_q',
+          name: 'AskUserQuestion',
+          input: {
+            questions: [
+              {
+                question,
+                header: 'Layout',
+                multiSelect: false,
+                options: labels.map((label) => ({ label, description: null })),
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+}
+
 describe('AgentChatService', () => {
   it('shows the conversation from the transcript, and what Herdr says the session is doing', async () => {
     const fake = fakeHerdr('working');
@@ -295,38 +325,7 @@ describe('AgentChatService', () => {
 
   it('answers the question Claude asked by its number or in the person’s own words, only while the terminal shows it', async () => {
     const fake = fakeHerdr('blocked');
-    await appendFile(
-      transcript,
-      line({
-        type: 'assistant',
-        uuid: 'a-ask',
-        timestamp: new Date().toISOString(),
-        message: {
-          model: 'claude-opus-5-5',
-          stop_reason: 'tool_use',
-          content: [
-            {
-              type: 'tool_use',
-              id: 'toolu_q',
-              name: 'AskUserQuestion',
-              input: {
-                questions: [
-                  {
-                    question: 'Which layout?',
-                    header: 'Layout',
-                    multiSelect: false,
-                    options: [
-                      { label: 'City', description: 'The street' },
-                      { label: 'HQ', description: 'The room' },
-                    ],
-                  },
-                ],
-              },
-            },
-          ],
-        },
-      }),
-    );
+    await appendFile(transcript, askLine('Which layout?', ['City', 'HQ']));
     fake.terminal.screen = 'Which layout?\n❯ 1. City\n  2. HQ\n  3. Type something else';
     const chat = createService(fake);
     await chat.watch(KEY());
@@ -340,6 +339,24 @@ describe('AgentChatService', () => {
     fake.terminal.screen = 'Review your answers\n❯ 1. Submit answers';
     await expect(answer({ kind: 'option', index: 0 })).rejects.toThrow(ChatMessage.questionNotShown);
     expect(fake.pressed).toEqual([['2'], ['3'], ['text:Both'], ['enter']]);
+    chat.close();
+  });
+
+  it('answers a long question whose start has scrolled off the top of the terminal', async () => {
+    const fake = fakeHerdr('blocked');
+    const question =
+      'Which layout should the Agents view use when the window is narrow, the city or the cards, given what we measured?';
+    await appendFile(transcript, askLine(question, ['City', 'Cards']));
+    fake.terminal.screen = 'cards, given what we\nmeasured?\n❯ 1. City\n  2. Cards\n  3. Type something else';
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    await chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'option', index: 1 } });
+    expect(fake.pressed).toEqual([['2']]);
+    fake.terminal.screen = `⏺ About the layout: cards, given what we\nmeasured?\n❯ 1. City\n  2. Cards`;
+    await expect(
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'option', index: 0 } }),
+    ).rejects.toThrow(ChatMessage.questionNotShown);
+    expect(fake.pressed).toEqual([['2']]);
     chat.close();
   });
 
