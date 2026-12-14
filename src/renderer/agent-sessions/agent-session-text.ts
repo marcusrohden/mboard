@@ -1,9 +1,4 @@
-import type { AgentSession, AgentSessionState, SubagentState } from '../../shared/contract';
-
-export const SESSION_STATE_LABELS: Readonly<Record<AgentSessionState, string>> = {
-  working: 'Working',
-  idle: 'Idle',
-};
+import type { AgentSession, SubagentState } from '../../shared/contract';
 
 export const SUBAGENT_STATE_LABELS: Readonly<Record<SubagentState, string>> = {
   running: 'Running',

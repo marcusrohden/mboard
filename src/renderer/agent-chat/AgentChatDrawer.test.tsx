@@ -328,7 +328,7 @@ describe('the chat drawer', () => {
     expect(fake.api.unwatchAgentChat).toHaveBeenCalled();
   });
 
-  it('puts focus in the reply box when it opens, closes on Esc, and gives focus back to the Chat button', async () => {
+  it('puts focus in the reply box when it opens, closes on Esc, and gives focus back to the agent’s name', async () => {
     const { drawer, user } = await openChat();
     await waitFor(() => expect(document.activeElement).toBe(drawer.getByRole('textbox', { name: 'Message' })));
     await user.type(drawer.getByRole('textbox', { name: 'Message' }), 'draft{Escape}');

@@ -390,7 +390,7 @@ function ContextBar({ session }: { session: AgentSession }) {
       >
         <div className={styles.contextFill} style={{ transform: `scaleX(${share})` }} />
       </div>
-      <span className={styles.context} data-high={isHigh}>{`${percent}% context`}</span>
+      <span className={styles.context} data-high={isHigh} aria-hidden="true">{`${percent}% context`}</span>
     </div>
   );
 }

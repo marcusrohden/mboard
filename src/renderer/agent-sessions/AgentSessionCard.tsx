@@ -44,16 +44,18 @@ interface AgentSessionCardProps {
   onChat?: () => void;
 }
 
+const CONTROLS = 'button, a, input, select, textarea, summary, label, [role="button"], [contenteditable]';
+
 /** Whether a click landed on one of the card's own controls, which act for themselves. */
 function isOnControl(event: MouseEvent<HTMLElement>): boolean {
-  return (
-    event.target instanceof Element && event.target.closest('button, a, input, select, textarea, summary') !== null
-  );
+  return event.target instanceof Element && event.target.closest(CONTROLS) !== null;
 }
 
-/** Whether the person has text selected, as after dragging across the card to copy its folder. */
-function hasSelectedText(): boolean {
-  return (window.getSelection()?.toString() ?? '') !== '';
+/** Whether text on the card is selected, as after dragging across it to copy its folder. */
+function hasSelectedTextIn(card: HTMLElement): boolean {
+  const selection = window.getSelection();
+  if (selection === null || selection.toString() === '' || selection.anchorNode === null) return false;
+  return card.contains(selection.anchorNode);
 }
 
 /**
@@ -86,8 +88,8 @@ export function AgentSessionCard({
   } as CSSProperties;
 
   function openChatFromCard(event: MouseEvent<HTMLElement>): void {
-    if (onChat === undefined || isOnControl(event) || hasSelectedText()) return;
-    titleRef.current?.focus();
+    if (onChat === undefined || isOnControl(event) || hasSelectedTextIn(event.currentTarget)) return;
+    titleRef.current?.focus({ preventScroll: true });
     onChat();
   }
 
@@ -133,7 +135,7 @@ export function AgentSessionCard({
         {model !== null && <span>{model}</span>}
         <span>{formatUptime(record.startedAt, now)}</span>
         <span>{`${activity.toolCalls} tool ${activity.toolCalls === 1 ? 'call' : 'calls'}`}</span>
-        <ContextUse activity={activity} />
+        {onChat !== undefined && <ContextUse activity={activity} />}
         {isAwaitingBackground(session) && (
           <span className={styles.background}>
             {`${activity.backgroundTasks.length} ${activity.backgroundTasks.length === 1 ? 'task' : 'tasks'} in background`}

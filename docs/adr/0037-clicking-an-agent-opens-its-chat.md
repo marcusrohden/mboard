@@ -1,7 +1,7 @@
 # 37. Clicking an agent opens its chat, and cards say what it is doing
 
 - Status: accepted (asked for by the user, 2026-12-14)
-- Supersedes: ADR 0022's opening a session from its name (in the Claude app or its Herdr pane)
+- Supersedes: ADR 0022's opening a session from its name (in the Claude app or its Herdr pane), ADR 0030's bringing an agent's Herdr pane forward on a click, and ADR 0031's Open by the name in an agent's details
 - Qualifies: ADR 0027 (the chat drawer's Stop turn) and ADR 0026 (the card's status)
 
 ## Context
@@ -20,5 +20,6 @@ Since ADR 0027 the chat drawer is where the person works with an agent. A click 
 
 ## Consequences
 
+- Reading the screen first means that for one poll after a question is answered, the screen can still show it while the transcript has moved on, so the drawer shows the terminal's keys for about a second rather than a card. Answering still checks the screen in main.
 - An agent's stage on its card isn't settled as the city's walkers are (ADR 0024), so it can change at once with each tool call.
 - A Claude app session is read in the chat only; replying needs the Claude app, opened by the person.

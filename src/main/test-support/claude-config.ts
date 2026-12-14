@@ -52,13 +52,10 @@ export async function createClaudeConfig(): Promise<ClaudeConfigFixture> {
 }
 
 /** A process inspector for tests: the listed pids exist with the given start times; nothing else does. */
-export function fakeProcesses(
-  processes: Record<number, { startTime?: string | null; parentPid?: number | null }>,
-): ProcessInspector {
+export function fakeProcesses(processes: Record<number, { startTime?: string | null }>): ProcessInspector {
   return {
     exists: (pid) => pid in processes,
     startTimeUtc: async (pid) => processes[pid]?.startTime ?? null,
-    parentPid: async (pid) => processes[pid]?.parentPid ?? null,
   };
 }
 

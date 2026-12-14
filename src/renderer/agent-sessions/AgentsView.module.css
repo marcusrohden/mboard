@@ -137,12 +137,10 @@
   background: var(--age-grey-edge);
 }
 
-.dot[data-state='working'],
 .dot[data-state='running'] {
   background: var(--age-orange-edge);
 }
 
-.dot[data-state='working']::after,
 .dot[data-state='running']::after {
   content: '';
   position: absolute;
@@ -150,10 +148,6 @@
   border-radius: 50%;
   background: var(--age-orange-edge);
   animation: pulse 1.6s ease-out infinite;
-}
-
-.dot[data-state='idle'] {
-  background: var(--color-accent);
 }
 
 .dot[data-state='done'] {
@@ -201,7 +195,7 @@
 }
 
 .card[data-opens-chat='true']:hover .titleButton,
-.titleButton:hover:not(:disabled),
+.titleButton:hover,
 .titleButton:focus-visible {
   text-decoration: underline;
   text-underline-offset: 3px;

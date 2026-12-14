@@ -37,6 +37,7 @@ export function useAgentChat(key: string): AgentChatView {
       if (isCurrent && next.key === key) setView({ snapshot: next, error: null });
     };
     const acceptPush = (next: AgentChatSnapshot): void => {
+      if (next.key !== key) return;
       pushes += 1;
       accept(next);
     };

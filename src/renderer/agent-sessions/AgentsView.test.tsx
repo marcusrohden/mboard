@@ -238,12 +238,18 @@ describe('the Agents view', () => {
     await user.click(within(deploy).getByText('~/Projects/api'));
     expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
     await user.keyboard('{Escape}');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(deploy).getByRole('button', { name: 'Chat with Deploy the API' })),
+    );
 
     await user.click(within(deploy).getByRole('button', { name: 'Stop Deploy the API' }));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
 
-    const selection = vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => '~/Projects' } as Selection);
+    const path = within(deploy).getByText('~/Projects/api');
+    const selection = vi
+      .spyOn(window, 'getSelection')
+      .mockReturnValue({ toString: () => '~/Projects', anchorNode: path.firstChild } as Selection);
     try {
       await user.click(within(deploy).getByText('~/Projects/api'));
       expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
