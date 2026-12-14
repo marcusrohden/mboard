@@ -210,7 +210,7 @@ export class AgentStarter {
       throw new Error(AgentStartMessage.notStarted);
     }
     try {
-      await this.#options.runHerdr(['agent', 'prompt', workspace.paneId, '--', message]);
+      await this.#options.runHerdr(['agent', 'prompt', workspace.paneId, message]);
     } catch (error) {
       if (isTimeout(error)) return { kind: 'sent' };
       await this.#show(workspace);
@@ -306,7 +306,7 @@ export class AgentStarter {
       return;
     }
     try {
-      await runHerdr(['agent', 'prompt', workspace.paneId, '--', message]);
+      await runHerdr(['agent', 'prompt', workspace.paneId, message]);
       onNotice(AgentStartMessage.sentAfterWait(label));
     } catch (error) {
       onNotice(isTimeout(error) ? AgentStartMessage.sentAfterWait(label) : AgentStartMessage.lostTrack(label));

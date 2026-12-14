@@ -59,16 +59,14 @@ describe('createHerdrRunner', () => {
     );
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const run = createHerdrRunner({ override: herdr, home, shell: '/bin/false' });
-    await expect(run(['agent', 'prompt', 'w1:p1', '--', 'my secret message'])).rejects.toMatchObject({ code: null });
+    await expect(run(['agent', 'prompt', 'w1:p1', 'my secret message'])).rejects.toMatchObject({ code: null });
 
     const json = await script(path.join(home, 'herdr-json'), 'echo \'{"error":{"code":"agent_blocked"}}\' >&2; exit 1');
     const runJson = createHerdrRunner({ override: json, home, shell: '/bin/false' });
-    await expect(runJson(['agent', 'prompt', 'w1:p1', '--', 'my secret message'])).rejects.toMatchObject({
+    await expect(runJson(['agent', 'prompt', 'w1:p1', 'my secret message'])).rejects.toMatchObject({
       code: 'agent_blocked',
     });
-    await expect(runJson(['agent', 'prompt', 'w1:p1', '--', 'nul \u0000 secret'])).rejects.toBeInstanceOf(
-      HerdrCommandError,
-    );
+    await expect(runJson(['agent', 'prompt', 'w1:p1', 'nul \u0000 secret'])).rejects.toBeInstanceOf(HerdrCommandError);
     const output = logged.mock.calls.flat().map(String).join('\n');
     expect(output).not.toContain('secret');
     expect(output).toContain('herdr agent prompt failed');

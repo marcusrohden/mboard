@@ -37,8 +37,9 @@ function resultOf(reply: unknown): Reply | null {
 
 /**
  * The coding agents running in Herdr, through its CLI (ADR 0027). Every command names its pane by the id Herdr
- * gave it, never by anything the renderer sent, and message text always follows `--`, so text that looks like an
- * option is typed as it is.
+ * gave it, never by anything the renderer sent. Message text comes straight after the pane id, the place Herdr always
+ * reads as the text, so text that looks like an option is typed as it is. Herdr has no `--` separator: one there
+ * would be typed as the message and the real text refused as an unknown option.
  */
 export class HerdrAgents {
   readonly #run: RunHerdr;
@@ -73,7 +74,7 @@ export class HerdrAgents {
 
   /** Types `text` into the agent and submits it, as the person would. Rejects while the agent is blocked. */
   async prompt(paneId: string, text: string): Promise<void> {
-    await this.#run(['agent', 'prompt', paneId, '--', text]);
+    await this.#run(['agent', 'prompt', paneId, text]);
   }
 
   /** Presses `keys` in the agent's terminal, one after another. */

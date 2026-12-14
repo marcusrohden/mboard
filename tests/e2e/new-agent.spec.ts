@@ -84,7 +84,7 @@ test('starts an agent in a chosen folder, and sends its first message once Claud
       `CLAUDE_CONFIG_DIR=${configDir}`,
     ]);
     expect(commands).toContainEqual(['workspace', 'focus', 'w7']);
-    expect(commands.at(-1)).toEqual(['agent', 'prompt', 'w7:p1', '--', 'Fix the build']);
+    expect(commands.at(-1)).toEqual(['agent', 'prompt', 'w7:p1', 'Fix the build']);
   } finally {
     await app.close();
   }

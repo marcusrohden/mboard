@@ -35,7 +35,11 @@ const agent = ${JSON.stringify(agent)};
 if (args[0] === 'agent' && args[1] === 'list') console.log(JSON.stringify({ result: { agents: [agent] } }));
 else if (args[0] === 'agent' && args[1] === 'get') console.log(JSON.stringify({ result: { agent } }));
 else if (args[0] === 'agent' && args[1] === 'prompt') {
-  const text = args[args.indexOf('--') + 1];
+  const [, , , text, ...extra] = args;
+  if (extra.length > 0) {
+    process.stderr.write('unknown option: ' + extra[0] + '\\n');
+    process.exit(2);
+  }
   fs.appendFileSync(${JSON.stringify(typedLog)}, JSON.stringify(args) + '\\n');
   fs.appendFileSync(${JSON.stringify(transcript)}, JSON.stringify({ type: 'user', uuid: 'typed-' + Date.now(), timestamp: new Date().toISOString(), message: { role: 'user', content: '<pasted_content id="p1">' + text + '</pasted_content>' } }) + '\\n');
 } else console.log('{}');
@@ -116,7 +120,7 @@ test('chats with a session in Herdr from the Agents view', async ({ userDataDir 
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line) as string[]);
-    expect(typed).toEqual([['agent', 'prompt', 'w9:p1', '--', '--now run the tests']]);
+    expect(typed).toEqual([['agent', 'prompt', 'w9:p1', '--now run the tests']]);
 
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();

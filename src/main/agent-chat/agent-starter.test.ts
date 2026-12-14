@@ -175,7 +175,7 @@ describe('AgentStarter', () => {
         `CLAUDE_CONFIG_DIR=${PERSONAL}`,
       ],
       ['agent', 'start', 'my-app-ab12', '--kind', 'claude', '--pane', 'w9:p1', '--timeout', '60000'],
-      ['agent', 'prompt', 'w9:p1', '--', 'Fix the build'],
+      ['agent', 'prompt', 'w9:p1', 'Fix the build'],
     ]);
   });
 
@@ -225,7 +225,7 @@ describe('AgentStarter', () => {
 
     herdr.finishWaiting();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(herdr.commands.at(-1)).toEqual(['agent', 'prompt', 'w9:p1', '--', 'Fix the build']);
+    expect(herdr.commands.at(-1)).toEqual(['agent', 'prompt', 'w9:p1', 'Fix the build']);
     expect(notices).toEqual([AgentStartMessage.sentAfterWait('My App')]);
   });
 
