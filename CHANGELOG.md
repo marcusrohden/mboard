@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.31.0](https://github.com/marcusrohden/mboard/compare/v0.30.0...v0.31.0) (2026-12-14)
+
+### Features
+
+* pick the column whose tasks the Agents view shows ([#68](https://github.com/marcusrohden/mboard/pull/68)) ([5fa3170](https://github.com/marcusrohden/mboard/commit/5fa317057ebda07473443b4d2138a1d960df3325))
+
 ## [0.30.0](https://github.com/marcusrohden/mboard/compare/v0.29.0...v0.30.0) (2026-12-14)
 
 ### Features
