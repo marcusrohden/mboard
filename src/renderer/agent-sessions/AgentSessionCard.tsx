@@ -1,4 +1,11 @@
-import { CONTEXT_WARNING_SHARE, contextPercent, contextShare, isAwaitingBackground, isContextHigh } from '../../domain';
+import {
+  CONTEXT_WARNING_SHARE,
+  contextPercent,
+  contextShare,
+  isAwaitingBackground,
+  isContextHigh,
+  workingFolder,
+} from '../../domain';
 import type { AgentSession, AgentSessionActivity, Subagent } from '../../shared/contract';
 import { Button } from '../ui/Button';
 import { TrashIcon } from '../ui/TrashIcon';
@@ -49,6 +56,7 @@ export function AgentSessionCard({
   onChat,
 }: AgentSessionCardProps) {
   const { record, activity, state } = session;
+  const folder = workingFolder(session);
   const name = sessionName(session);
   const openTitle = openDescription(session);
   const model = shortModel(activity.model);
@@ -94,8 +102,8 @@ export function AgentSessionCard({
           </span>
         )}
         <span>{`pid ${record.pid}`}</span>
-        <span className={styles.path} title={record.cwd ?? ''}>
-          {shortenPath(record.cwd)}
+        <span className={styles.path} title={folder ?? ''}>
+          {shortenPath(folder)}
         </span>
       </div>
       <ActivityLine activity={activity} now={now} />

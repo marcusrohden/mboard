@@ -7,6 +7,7 @@ import {
   foldAgentSessionActivity,
   isUnusedSpare,
   labelAgentSessions,
+  nextProjectFolder,
   oneRecordPerSession,
   runningBackgroundTasks,
   type AgentSession,
@@ -18,6 +19,7 @@ import {
 import { SessionLiveness, type ProcessInspector } from './process-inspector';
 import { readSessionRecords } from './session-records';
 import { SubagentScanner } from './subagent-scanner';
+import { ProjectRoots } from './project-roots';
 import { TranscriptLocator, type TranscriptLocation } from './transcript-locator';
 import { TranscriptTail } from './transcript-tail';
 
@@ -68,6 +70,7 @@ export class AgentSessionMonitor {
   readonly #options: Required<AgentSessionMonitorOptions>;
   readonly #liveness: SessionLiveness;
   readonly #tail = new TranscriptTail();
+  readonly #roots = new ProjectRoots();
   readonly #scanner = new SubagentScanner(this.#tail);
   readonly #locator: TranscriptLocator;
   readonly #sessions = new Map<string, UnlabelledSession>();
@@ -188,7 +191,9 @@ export class AgentSessionMonitor {
             recentDoneMs: this.#options.subagentDoneMs,
             abandonedMs: this.#options.subagentStaleMs * ABANDONED_MULTIPLIER,
           });
-    return { key, record, state: agentSessionState(record, activity, now), activity, subagents };
+    const root = activity.cwd === null ? null : await this.#roots.rootOf(activity.cwd);
+    const projectFolder = nextProjectFolder(record.cwd, root, previous?.projectFolder ?? null);
+    return { key, record, projectFolder, state: agentSessionState(record, activity, now), activity, subagents };
   }
 
   /**

@@ -20,6 +20,7 @@ function session(name: string, overrides: Partial<AgentSession> = {}): AgentSess
     label: name,
     state: 'idle',
     activity: { ...emptyAgentSessionActivity(), lastTool: 'Bash', lastEventAt: NOW - 1000 },
+    projectFolder: null,
     subagents: [],
     record: {
       configDir: '/Users/me/.claude',
