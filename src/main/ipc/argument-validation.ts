@@ -2,7 +2,10 @@ import {
   AGENT_PROMPT_MAX_LENGTH,
   CHAT_COMMANDS,
   CHAT_KEYS,
+  MAX_CHAT_IMAGE_BYTES,
   MAX_CHAT_MESSAGE_LENGTH,
+  MAX_QUESTION_ANSWER_LENGTH,
+  isChatImageType,
   hasControlCharacters,
   AGENT_PROMPT_NAME_MAX_LENGTH,
   AGENT_TERMINALS,
@@ -27,6 +30,8 @@ import type {
   ChatCommand,
   ChatKey,
   LocalDate,
+  QuestionAnswerRequest,
+  QuestionChoice,
   NewTaskInput,
   ProfileId,
   ProjectColour,
@@ -378,4 +383,50 @@ export function readChatCommand(value: unknown): ChatCommand {
     throw invalidRequest(`the command must be one of ${CHAT_COMMANDS.join(', ')}`);
   }
   return value as ChatCommand;
+}
+
+const QUESTION_ANSWER_KEYS = ['choice', 'questionIndex', 'toolUseId'] as const;
+const OPTION_CHOICE_KEYS = ['index', 'kind'] as const;
+const OWN_CHOICE_KEYS = ['kind', 'text'] as const;
+const TOOL_USE_ID_MAX_LENGTH = 200;
+
+function readQuestionChoice(value: unknown): QuestionChoice {
+  if (isPlainObject(value) && value['kind'] === 'option' && hasExactKeys(value, OPTION_CHOICE_KEYS)) {
+    return { kind: 'option', index: readCount(value['index'], 'the answer picked') };
+  }
+  if (isPlainObject(value) && value['kind'] === 'own' && hasExactKeys(value, OWN_CHOICE_KEYS)) {
+    const text = readBoundedString(value['text'], 'the answer', MAX_QUESTION_ANSWER_LENGTH);
+    if (text.trim() === '') throw invalidRequest('the answer must not be empty');
+    if (text.trim().length > MAX_QUESTION_ANSWER_LENGTH) throw invalidRequest('the answer is too long');
+    if (hasControlCharacters(text) || /[\n\t]/.test(text)) {
+      throw invalidRequest('the answer must be one line, with no control characters');
+    }
+    return { kind: 'own', text: text.trim() };
+  }
+  throw invalidRequest("the choice must pick an answer by its index, or give the person's own text");
+}
+
+/** An answer to one of Claude's questions: which call and question it answers, and the answer picked or written. */
+export function readQuestionAnswerRequest(value: unknown): QuestionAnswerRequest {
+  if (!isPlainObject(value) || !hasExactKeys(value, QUESTION_ANSWER_KEYS)) {
+    throw invalidRequest(`an answer needs exactly ${QUESTION_ANSWER_KEYS.join(', ')}`);
+  }
+  const toolUseId = readBoundedString(value['toolUseId'], 'the question', TOOL_USE_ID_MAX_LENGTH);
+  if (toolUseId === '') throw invalidRequest('the question must be named');
+  return {
+    toolUseId,
+    questionIndex: readCount(value['questionIndex'], 'the question'),
+    choice: readQuestionChoice(value['choice']),
+  };
+}
+
+/** A picture pasted into the chat: one of the types the chat takes, and its bytes, no bigger than the chat allows. */
+export function readChatImage(type: unknown, bytes: unknown): { type: string; bytes: Uint8Array } {
+  const mimeType = readString(type, "the picture's type");
+  if (!isChatImageType(mimeType)) throw invalidRequest('the picture must be a PNG, JPEG, GIF or WebP');
+  if (!(bytes instanceof Uint8Array)) throw invalidRequest('the picture must be bytes');
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_CHAT_IMAGE_BYTES) {
+    throw invalidRequest(`the picture must hold between 1 byte and ${MAX_CHAT_IMAGE_BYTES / 1024 / 1024} MB`);
+  }
+  return { type: mimeType, bytes };
 }

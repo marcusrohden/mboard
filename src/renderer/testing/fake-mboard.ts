@@ -558,6 +558,8 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     interruptAgentChat: vi.fn(async () => undefined),
     answerAgentChat: vi.fn(async () => undefined),
     commandAgentChat: vi.fn(async () => undefined),
+    answerAgentQuestion: vi.fn(async () => undefined),
+    saveChatImage: vi.fn(async (type: string) => `/tmp/mboard-chat-images/pasted.${type.split('/')[1] ?? 'png'}`),
     getAgentStartChoices: vi.fn(async () => ({
       configDirs: [
         { path: '/Users/me/.claude', label: '~/.claude' },

@@ -1,0 +1,131 @@
+.card {
+  display: grid;
+  flex: none;
+  gap: var(--space-2);
+  max-height: 55%;
+  padding: var(--space-3);
+  overflow-y: auto;
+  border: 1px solid color-mix(in srgb, var(--chat-hue) 60%, transparent);
+  border-radius: var(--radius-medium);
+  background: color-mix(in srgb, var(--chat-hue) 8%, var(--color-surface));
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.header {
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--chat-hue) 30%, var(--color-surface));
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+.progress {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.question {
+  margin: 0;
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.options {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-small);
+  background: var(--color-surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.option:hover:not(:disabled) {
+  border-color: var(--chat-hue);
+  background: color-mix(in srgb, var(--chat-hue) 14%, var(--color-surface));
+}
+
+.option:focus-visible {
+  outline: 2px solid var(--color-focus);
+}
+
+.option:disabled {
+  opacity: 0.6;
+}
+
+.number {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--chat-hue) 35%, var(--color-surface));
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+.optionText,
+.listedOption {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.listedOption {
+  padding: var(--space-1) var(--space-2);
+  border-left: 2px solid var(--chat-hue);
+}
+
+.label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.description {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+
+.note {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.own {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.ownInput {
+  flex: 1;
+  min-width: 0;
+  padding: 4px var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-small);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}

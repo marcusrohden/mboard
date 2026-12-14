@@ -6,6 +6,7 @@ import { TerminalAgentLauncher } from './agent/agent-launcher';
 import { loginShell } from './agent/login-shell';
 import { ProfileAgentPromptStore } from './agent/profile-agent-prompt-store';
 import { createTerminalOpener } from './agent/terminal-opener';
+import { ChatImages } from './agent-chat/chat-images';
 import { createAgentSessions } from './agent-sessions';
 import { registerAppSchemeAsPrivileged, serveRendererBundle } from './app-protocol';
 import { createAppUpdateService } from './app-update';
@@ -192,6 +193,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       agentPrompts,
       agentSessions,
       agentChat,
+      chatImages: new ChatImages({ folder: path.join(app.getPath('temp'), 'mboard-chat-images') }),
       agentStarter,
       appUpdates,
       settingsRequests,

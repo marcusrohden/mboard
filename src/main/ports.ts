@@ -29,6 +29,7 @@ import type {
   AgentSessionsSnapshot,
   ChatCommand,
   ChatKey,
+  QuestionAnswerRequest,
   BoardSettings,
   ProfileId,
   ProfileLibrary,
@@ -402,6 +403,8 @@ export interface AgentChat {
   send(key: string, text: string): Promise<void>;
   interrupt(key: string): Promise<void>;
   answer(key: string, keys: readonly ChatKey[], shown: string): Promise<void>;
+  /** @throws Error with a user-presentable message when the question can't be answered from the chat now. */
+  answerQuestion(key: string, request: QuestionAnswerRequest): Promise<void>;
   command(key: string, command: ChatCommand): Promise<void>;
   close(): void;
 }

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import {
   EVENT_SUBSCRIBERS,
   IPC,
@@ -6,6 +6,7 @@ import {
   type InvokeMethod,
   type MboardApi,
   type MboardEventPayloads,
+  type MboardFiles,
 } from '../shared/contract';
 
 const REMOTE_ERROR_PREFIX = /^Error invoking remote method '[^']*': (?:Error: )?/;
@@ -56,3 +57,10 @@ function buildMboardApi(): MboardApi {
 }
 
 contextBridge.exposeInMainWorld('mboard', buildMboardApi());
+
+/**
+ * Tells the renderer where a pasted or dropped file lives, which the page can't see for itself (ADR 0032). A file
+ * with no file of its own, such as a screenshot on the clipboard, gives `''`.
+ */
+const mboardFiles: MboardFiles = { pathOf: (file) => webUtils.getPathForFile(file) };
+contextBridge.exposeInMainWorld('mboardFiles', mboardFiles);

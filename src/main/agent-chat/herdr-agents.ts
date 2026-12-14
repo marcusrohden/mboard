@@ -77,6 +77,14 @@ export class HerdrAgents {
     await this.#run(['agent', 'prompt', paneId, text]);
   }
 
+  /**
+   * Types `text` into the pane as it is, without submitting it, as when writing an answer at a prompt, which `prompt`
+   * refuses while the agent is blocked.
+   */
+  async typeText(paneId: string, text: string): Promise<void> {
+    await this.#run(['pane', 'send-text', paneId, text]);
+  }
+
   /** Presses `keys` in the agent's terminal, one after another. */
   async sendKeys(paneId: string, keys: readonly ChatKey[]): Promise<void> {
     await this.#run(['agent', 'send-keys', paneId, ...keys]);

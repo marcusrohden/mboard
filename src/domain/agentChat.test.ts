@@ -5,6 +5,7 @@ import {
   foldChat,
   handoffNoteOf,
   hasControlCharacters,
+  openQuestionOf,
   readHandoffNote,
   withoutControlCharacters,
 } from './agentChat';
@@ -83,6 +84,67 @@ describe('foldChat', () => {
       [typed('u1', 'look at this: <pasted_content id="c0fd">\nMap<string, number>\n</pasted_content>')],
     );
     expect(chat).toMatchObject([{ kind: 'you', text: 'look at this: Map<string, number>' }]);
+  });
+
+  it('shows a question Claude asks, waiting, then with the answer the person gave', () => {
+    const ask = reply('a1', [
+      {
+        type: 'tool_use',
+        id: 'q1',
+        name: 'AskUserQuestion',
+        input: {
+          questions: [
+            {
+              question: 'Which layout?',
+              header: 'Layout',
+              multiSelect: false,
+              options: [
+                { label: 'City', description: 'The street' },
+                { label: 'HQ', description: 'The room' },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+    const asked = foldChat([], [ask]);
+    expect(asked).toMatchObject([
+      {
+        kind: 'question',
+        toolUseId: 'q1',
+        answer: null,
+        questions: [{ header: 'Layout', question: 'Which layout?', isMultiSelect: false }],
+      },
+    ]);
+    expect(openQuestionOf(asked)?.toolUseId).toBe('q1');
+
+    const answered = foldChat(asked, [
+      typed('u1', [{ type: 'tool_result', tool_use_id: 'q1', content: 'The user answered' }], {
+        toolUseResult: { questions: [], answers: { 'Which layout?': 'HQ' } },
+      }),
+    ]);
+    expect(answered).toMatchObject([
+      { kind: 'question', answer: { kind: 'answered', answers: { 'Which layout?': 'HQ' } } },
+    ]);
+    expect(openQuestionOf(answered)).toBeNull();
+  });
+
+  it('marks a question declined when its result is an error', () => {
+    const chat = foldChat(
+      [],
+      [
+        reply('a1', [
+          {
+            type: 'tool_use',
+            id: 'q1',
+            name: 'AskUserQuestion',
+            input: { questions: [{ question: 'Go?', options: [{ label: 'Yes' }] }] },
+          },
+        ]),
+        typed('u1', [{ type: 'tool_result', tool_use_id: 'q1', content: 'rejected', is_error: true }]),
+      ],
+    );
+    expect(chat).toMatchObject([{ kind: 'question', answer: { kind: 'declined' } }]);
   });
 
   it('unwraps pasted text whose closing tag carries the id too', () => {

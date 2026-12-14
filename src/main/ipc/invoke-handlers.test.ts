@@ -149,9 +149,11 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
       send: vi.fn(async () => undefined),
       interrupt: vi.fn(async () => undefined),
       answer: vi.fn(async () => undefined),
+      answerQuestion: vi.fn(async () => undefined),
       command: vi.fn(async () => undefined),
       close: vi.fn(() => undefined),
     },
+    chatImages: { save: vi.fn(async () => '/tmp/mboard-chat-images/a.png') },
     agentStarter: {
       choices: vi.fn(async () => ({ configDirs: [], folder: null, configDir: null })),
       pickFolder: vi.fn(async () => '/Users/me/proj'),
@@ -374,6 +376,39 @@ describe('createInvokeHandlers', () => {
     await handlers.startAgent({ ...request, taskTitle: 'Fix login' });
     expect(dependencies.agentStarter.start).toHaveBeenLastCalledWith({ ...request, taskTitle: 'Fix login' });
     await expect(handlers.startAgent({ ...request, taskTitle: 42 })).rejects.toThrow(/task title/);
+  });
+
+  it('answers a question only with a request naming the call, the question and one choice', async () => {
+    const { dependencies } = fakeDependencies();
+    const handlers = createInvokeHandlers(dependencies);
+    const pick = { toolUseId: 'toolu_1', questionIndex: 0, choice: { kind: 'option', index: 1 } };
+    await handlers.answerAgentQuestion(SESSION_KEY, pick);
+    expect(dependencies.agentChat.answerQuestion).toHaveBeenCalledWith(SESSION_KEY, pick);
+    await handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'own', text: ' Both ' } });
+    expect(dependencies.agentChat.answerQuestion).toHaveBeenLastCalledWith(SESSION_KEY, {
+      ...pick,
+      choice: { kind: 'own', text: 'Both' },
+    });
+    await expect(
+      handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'own', text: 'two\nlines' } }),
+    ).rejects.toThrow('one line');
+    await expect(
+      handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'option', index: -1 } }),
+    ).rejects.toThrow(/whole number/);
+    await expect(handlers.answerAgentQuestion(SESSION_KEY, { ...pick, extra: true })).rejects.toThrow(
+      'exactly choice, questionIndex, toolUseId',
+    );
+  });
+
+  it('saves a pasted picture only of a type and size the chat takes', async () => {
+    const { dependencies } = fakeDependencies();
+    const handlers = createInvokeHandlers(dependencies);
+    const bytes = new Uint8Array([137, 80, 78, 71]);
+    await expect(handlers.saveChatImage('image/png', bytes)).resolves.toBe('/tmp/mboard-chat-images/a.png');
+    expect(dependencies.chatImages.save).toHaveBeenCalledWith('image/png', bytes);
+    await expect(handlers.saveChatImage('application/x-sh', bytes)).rejects.toThrow('PNG, JPEG, GIF or WebP');
+    await expect(handlers.saveChatImage('image/png', 'not bytes')).rejects.toThrow('bytes');
+    await expect(handlers.saveChatImage('image/png', new Uint8Array())).rejects.toThrow('between');
   });
 
   it('watches, stops and opens agent sessions by key', async () => {
