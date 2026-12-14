@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.30.0](https://github.com/marcusrohden/mboard/compare/v0.29.0...v0.30.0) (2026-12-14)
+
+### Features
+
+* answer Claude's questions from a card in the chat, and paste or drop files into it ([#67](https://github.com/marcusrohden/mboard/pull/67)) ([2f3a537](https://github.com/marcusrohden/mboard/commit/2f3a537f3237b80fdf68bff6d51458e1271e6768))
+
 ## [0.29.0](https://github.com/marcusrohden/mboard/compare/v0.28.0...v0.29.0) (2026-12-14)
 
 ### Features
