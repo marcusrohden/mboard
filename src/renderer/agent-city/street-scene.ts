@@ -60,14 +60,8 @@ export class StreetScene implements CityScene {
   readonly width = CITY_WIDTH;
   readonly height = CITY_HEIGHT;
   readonly anchor = 'bottom';
-  readonly labelSpace = Infinity;
-  /** The Docker pool sits on the roof of the delegating district's building, under open sky. */
-  readonly poolArea = {
-    left: districtLeft('delegate') + 10,
-    top: STREET_TOP - (BUILDING_HEIGHTS[CITY_STAGES.indexOf('delegate')] ?? 150) - 16,
-    width: 60,
-    height: 16,
-  };
+  /** Room over an agent on the pavement for its labels, before they would reach the top of the sky. */
+  readonly labelSpace = 190;
   readonly #theme: CityTheme;
   readonly #flyingCars: Car[] = [
     { x: 0, y: 58, speed: 46, width: 10, height: 3, trail: true },

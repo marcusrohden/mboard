@@ -157,8 +157,6 @@ export class HqScene implements CityScene {
   readonly anchor = 'centre';
   /** Room over a bottom-row agent's head before its labels would reach the top row's pills. */
   readonly labelSpace = 36;
-  /** The Docker pool fills the empty corner by the bottom wall, under the planning station. */
-  readonly poolArea = { left: 22, top: 232, width: 72, height: 22 };
   readonly #theme: CityTheme;
   #bounds: SceneBounds = { left: 0, right: HQ_WIDTH, top: 0, bottom: HQ_HEIGHT };
   #racks: { x: number; lights: RackLight[] }[] = [];

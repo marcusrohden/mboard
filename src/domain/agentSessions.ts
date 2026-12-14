@@ -120,9 +120,12 @@ const CLAUDE_APP_SESSION_ID = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 const INJECTED_BLOCK =
   /<(system-reminder|task-notification|command-[a-z]+|local-command-[a-z]+|user-prompt-submit-hook|[a-z]+-event|agent-message|relay)\b[^>]*>[\s\S]*?<\/\1>/g;
 
-/** Text the person pasted, which Claude Code wraps in a tag. Herdr types every message it sends as a paste. */
-const PASTED_BLOCK = /<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content>/g;
-const PASTED_PARTS = /<pasted_content\b[^>]*>([\s\S]*?)<\/pasted_content>/;
+/**
+ * Text the person pasted, which Claude Code wraps in a tag. Herdr types every message it sends as a paste. Both
+ * tags may carry the paste's id, the closing one as well as the opening one.
+ */
+const PASTED_BLOCK = /<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content\b[^>]*>/g;
+const PASTED_PARTS = /<pasted_content\b[^>]*>([\s\S]*?)<\/pasted_content\b[^>]*>/;
 
 /** The fields of a tool call's input that describe it best, most telling first. */
 const TOOL_INPUT_SUMMARY_KEYS = [

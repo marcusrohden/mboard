@@ -176,22 +176,19 @@ describe('the agents’ names above the city', () => {
   it('selects an agent from its name, brings its Herdr pane forward, and switches to another at one click', async () => {
     const { fake, user, names } = await openCity();
     await user.click(names.getByRole('button', { name: 'api, idle' }));
-    expect(await screen.findByRole('dialog', { name: 'api' })).toBeTruthy();
+    expect(await screen.findByRole('region', { name: 'About api' })).toBeTruthy();
     expect(fake.api.openAgentSession).toHaveBeenCalledWith('/Users/me/.claude:api');
 
     await user.click(names.getByRole('button', { name: 'web, idle' }));
-    expect(await screen.findByRole('dialog', { name: 'web' })).toBeTruthy();
-    expect(screen.queryByRole('dialog', { name: 'api' })).toBeNull();
+    expect(await screen.findByRole('region', { name: 'About web' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'About api' })).toBeNull();
   });
 
-  it('clears an agent’s context from its card, and stops it from the bin', async () => {
+  it('stops an agent from the bin in its details above the chat', async () => {
     const { fake, user, names } = await openCity();
     await user.click(names.getByRole('button', { name: 'api, idle' }));
-    const popover = within(await screen.findByRole('dialog', { name: 'api' }));
-    await user.click(popover.getByRole('button', { name: 'Clear the context of api' }));
-    expect(fake.api.commandAgentChat).toHaveBeenCalledWith('/Users/me/.claude:api', 'clear');
-
-    await user.click(popover.getByRole('button', { name: 'Stop api' }));
+    const details = within(await screen.findByRole('region', { name: 'About api' }));
+    await user.click(details.getByRole('button', { name: 'Stop api' }));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /^Stop/ }));
     expect(fake.api.stopAgentSession).toHaveBeenCalledWith('/Users/me/.claude:api', 1003, false);
   });

@@ -64,26 +64,20 @@ test('shows a running session, stops it after asking, and drops its card', async
       .getByRole('list', { name: 'Agents in the city' })
       .getByRole('button', { name: `${SESSION_LABEL}, executing` })
       .press('Enter');
-    await expect(page.getByRole('dialog', { name: SESSION_LABEL })).toBeVisible();
-    await expect(page.getByRole('complementary', { name: `Chat with ${SESSION_LABEL}` })).toBeVisible();
+    await expect(page.getByRole('region', { name: `About ${SESSION_LABEL}` })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('complementary', { name: `Chat with ${SESSION_LABEL}` })).toBeHidden();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: SESSION_LABEL })).toBeHidden();
 
-    await page.getByRole('button', { name: 'HQ' }).click();
+    await page.getByRole('combobox', { name: 'Show agents as' }).selectOption('HQ');
     await expect(page.getByRole('region', { name: 'Agents HQ' })).toBeVisible();
     await page
       .getByRole('list', { name: 'Agents in the HQ' })
       .getByRole('button', { name: `${SESSION_LABEL}, executing` })
       .press('Enter');
-    await expect(page.getByRole('dialog', { name: SESSION_LABEL })).toBeVisible();
-    await expect(page.getByRole('complementary', { name: `Chat with ${SESSION_LABEL}` })).toBeVisible();
+    await expect(page.getByRole('region', { name: `About ${SESSION_LABEL}` })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('complementary', { name: `Chat with ${SESSION_LABEL}` })).toBeHidden();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog', { name: SESSION_LABEL })).toBeHidden();
-    await page.getByRole('button', { name: 'Cards' }).click();
+    await page.getByRole('combobox', { name: 'Show agents as' }).selectOption('Cards');
 
     const card = page.getByRole('article', { name: `${SESSION_LABEL}, Working` });
     await expect(card).toBeVisible();

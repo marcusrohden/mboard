@@ -57,19 +57,6 @@
   image-rendering: pixelated;
 }
 
-.popover {
-  position: absolute;
-  z-index: 2;
-  max-width: 100%;
-  overflow-y: auto;
-  border-radius: var(--radius-medium);
-  outline: none;
-}
-
-.popover:focus-visible {
-  box-shadow: 0 0 0 2px var(--color-focus);
-}
-
 .agentList {
   display: flex;
   flex-wrap: wrap;
@@ -105,7 +92,7 @@
   background: color-mix(in srgb, var(--agent-hue, transparent) 24%, var(--color-surface));
 }
 
-.agentEntry[aria-expanded='true'] {
+.agentEntry[aria-current='true'] {
   box-shadow: 0 0 0 2px var(--agent-hue, var(--color-focus));
 }
 
@@ -132,28 +119,4 @@
   flex: none;
   color: var(--color-text-muted);
   font-size: 11px;
-}
-
-.subagent {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-medium);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-card);
-}
-
-.subagent p {
-  margin: 0;
-}
-
-.subagentTitle {
-  margin: 0;
-  font-size: var(--font-size-base);
-}
-
-.subagentMeta {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
 }

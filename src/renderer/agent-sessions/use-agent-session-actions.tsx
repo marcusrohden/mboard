@@ -20,7 +20,7 @@ interface StopInProgress {
   progress: Exclude<StopProgress, 'none'>;
 }
 
-/** Opening and stopping agent sessions, the same from a card in the grid and from the city's popover. */
+/** Opening and stopping agent sessions, the same from a card in the grid and from an agent's details above its chat. */
 export interface AgentSessionActions {
   stopProgressOf(session: AgentSession): StopProgress;
   isOpening(key: string): boolean;

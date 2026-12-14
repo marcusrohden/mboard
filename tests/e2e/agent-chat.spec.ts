@@ -105,7 +105,7 @@ test('chats with a session in Herdr from the Agents view', async ({ userDataDir 
   try {
     const page = await app.firstWindow();
     await page.getByRole('button', { name: /^Agents/ }).click();
-    await page.getByRole('button', { name: 'Cards' }).click();
+    await page.getByRole('combobox', { name: 'Show agents as' }).selectOption('Cards');
     await page.getByRole('button', { name: 'Chat with mboard' }).click();
 
     const drawer = page.getByRole('complementary', { name: 'Chat with mboard' });

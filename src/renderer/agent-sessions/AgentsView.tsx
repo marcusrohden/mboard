@@ -4,9 +4,13 @@ import type { AgentSessionsSnapshot } from '../../shared/contract';
 import { AgentChatDrawer } from '../agent-chat/AgentChatDrawer';
 import { Button } from '../ui/Button';
 import { AgentsCity } from '../agent-city/AgentsCity';
+import { ACTIVE_CITY_THEME } from '../agent-city/themes';
+import { useAgentColours } from '../agent-city/use-agent-colours';
 import { AgentSessionCard } from './AgentSessionCard';
 import { InProgressTasks } from './InProgressTasks';
 import { LiveAgents } from './LiveAgents';
+import { findSelectedAgent } from './selected-agent';
+import { SubagentDetails } from './SubagentDetails';
 import { useAgentSessionActions } from './use-agent-session-actions';
 import { useAgentsLayout, type AgentsLayout } from './use-agents-layout';
 import styles from './AgentsView.module.css';
@@ -35,39 +39,45 @@ interface AgentsViewProps {
   chatRequest: ChatRequest | null;
 }
 
-/** The session the chat shows, and the person's latest request to type to it, or `null` when it followed a pane. */
+/** The chat shown: its session, the agent picked for it, and the person's latest request to type to it. */
 interface ShownChat {
   key: string;
+  /** The agent whose details show above the chat: the session, or a subagent of it picked in the city. */
+  agentKey: string;
+  /** A new number each time the person asks to type to the session, or `null` when the chat followed a pane. */
   focusRequest: number | null;
 }
 
 /**
  * The Agents view: every Claude Code session running on this Mac, with its subagents, in place of the board
- * (ADR 0022), in a Live agents box under the In progress tasks' (ADR 0030). It shows them as a neon street (ADR 0024) or
- * a top-down HQ room (ADR 0028), where agents walk to what they are doing, or as a grid of cards, remembered between
- * launches. Clicking an agent in Herdr brings its pane forward there and opens its chat, ready to type to; a session's
- * name opens it where it lives; Stop asks first.
+ * (ADR 0022), in a Live agents box under the In progress tasks' (ADR 0030), whose heading holds New agent and the
+ * choice of layout. It shows them as a neon street (ADR 0024) or a top-down HQ room (ADR 0028), where agents walk to
+ * what they are doing, or as a grid of cards, remembered between launches. Each session keeps one colour everywhere,
+ * its chat included. Clicking an agent brings its Herdr pane forward and opens its chat, ready to type to, with the
+ * agent's details, Open and Stop on top; a session's name opens it where it lives; Stop asks first.
  */
 export function AgentsView({ snapshot, inProgress, today, onOpenTask, onNewAgent, chatRequest }: AgentsViewProps) {
   const { layout, setLayout } = useAgentsLayout();
   const actions = useAgentSessionActions(snapshot?.sessions);
+  const { colours, hueOf } = useAgentColours(snapshot?.sessions, ACTIVE_CITY_THEME);
   const [chat, setChat] = useState<ShownChat | null>(null);
   const chatRef = useRef<HTMLDivElement>(null);
   const chatOpener = useRef<HTMLElement | null>(null);
   const focusRequests = useRef(0);
-  const showChatFor = useCallback((key: string, opener: HTMLElement | null) => {
+  const showChatFor = useCallback((key: string, agentKey: string, opener: HTMLElement | null) => {
     if (!chatRef.current?.contains(opener)) chatOpener.current = opener;
     focusRequests.current += 1;
-    setChat({ key, focusRequest: focusRequests.current });
+    setChat({ key, agentKey, focusRequest: focusRequests.current });
   }, []);
   const openChat = useCallback(
-    (key: string) => showChatFor(key, document.activeElement instanceof HTMLElement ? document.activeElement : null),
+    (key: string, agentKey: string = key) =>
+      showChatFor(key, agentKey, document.activeElement instanceof HTMLElement ? document.activeElement : null),
     [showChatFor],
   );
-  const continueChat = useCallback((key: string) => setChat({ key, focusRequest: null }), []);
+  const continueChat = useCallback((key: string) => setChat({ key, agentKey: key, focusRequest: null }), []);
   const newAgentButton = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (chatRequest !== null) showChatFor(chatRequest.key, newAgentButton.current);
+    if (chatRequest !== null) showChatFor(chatRequest.key, chatRequest.key, newAgentButton.current);
   }, [chatRequest, showChatFor]);
   const closeChat = useCallback(() => {
     setChat(null);
@@ -83,55 +93,80 @@ export function AgentsView({ snapshot, inProgress, today, onOpenTask, onNewAgent
     );
   }
 
+  const sessions = snapshot.sessions;
+  const selectAgent = (agentKey: string): void => {
+    const picked = findSelectedAgent(sessions, agentKey);
+    if (picked === null) return;
+    actions.reveal(agentKey);
+    openChat(picked.session.key, agentKey);
+  };
   const inProgressTasks = (
     <InProgressTasks tasks={inProgress} today={today} onOpen={onOpenTask} onStartAgent={(id) => onNewAgent(id)} />
+  );
+  const liveAgentsActions = (
+    <>
+      <Button
+        className={styles.newAgent}
+        shortcut="newAgent"
+        onClick={(event) => {
+          newAgentButton.current = event.currentTarget;
+          onNewAgent(null);
+        }}
+      >
+        New agent
+      </Button>
+      <select
+        className={styles.layoutPicker}
+        aria-label="Show agents as"
+        value={layout}
+        onChange={(event) => setLayout(event.target.value as AgentsLayout)}
+      >
+        {LAYOUTS.map((option) => (
+          <option key={option.layout} value={option.layout}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+  const shownSession = chat === null ? undefined : sessions.find((session) => session.key === chat.key);
+  const shownAgent = chat === null ? null : findSelectedAgent(sessions, chat.agentKey);
+  const chatDetails = shownSession !== undefined && (
+    <>
+      {shownAgent?.kind === 'subagent' && <SubagentDetails subagent={shownAgent.subagent} parent={shownSession} />}
+      <AgentSessionCard
+        session={shownSession}
+        now={snapshot.now}
+        stopProgress={actions.stopProgressOf(shownSession)}
+        isOpening={actions.isOpening(shownSession.key)}
+        onOpen={() => actions.open(shownSession.key)}
+        onStop={(force) => actions.requestStop(shownSession, force)}
+      />
+    </>
   );
 
   return (
     <div className={styles.layout}>
       <div className={styles.view} data-scroll-container>
-        <div className={styles.toolbar}>
-          <Button
-            shortcut="newAgent"
-            onClick={(event) => {
-              newAgentButton.current = event.currentTarget;
-              onNewAgent(null);
-            }}
-          >
-            New agent
-          </Button>
-          <div className={styles.layouts} role="group" aria-label="Show agents as">
-            {LAYOUTS.map((option) => (
-              <button
-                key={option.layout}
-                type="button"
-                className={styles.layoutButton}
-                aria-pressed={layout === option.layout}
-                onClick={() => setLayout(option.layout)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        </div>
         {layout !== 'cards' ? (
           <AgentsCity
             scene={layout === 'hq' ? 'hq' : 'street'}
-            sessions={snapshot.sessions}
+            sessions={sessions}
             containers={snapshot.containers}
-            now={snapshot.now}
-            actions={actions}
-            onChat={openChat}
-            chatRef={chatRef}
+            colours={colours}
+            hueOf={(key) => hueOf(key) ?? ACTIVE_CITY_THEME.billboard.neon}
+            selectedKey={chat === null ? null : shownAgent !== null ? chat.agentKey : chat.key}
+            onSelect={selectAgent}
+            liveAgentsActions={liveAgentsActions}
           >
             {inProgressTasks}
           </AgentsCity>
         ) : (
           <div className={styles.sections}>
             {inProgressTasks}
-            <LiveAgents count={snapshot.sessions.length}>
+            <LiveAgents count={sessions.length} actions={liveAgentsActions}>
               <div className={styles.grid}>
-                {snapshot.sessions.map((session) => (
+                {sessions.map((session) => (
                   <AgentSessionCard
                     key={session.key}
                     session={session}
@@ -156,7 +191,9 @@ export function AgentsView({ snapshot, inProgress, today, onOpenTask, onNewAgent
           <AgentChatDrawer
             key={chat.key}
             chatKey={chat.key}
-            session={snapshot.sessions.find((session) => session.key === chat.key)}
+            session={shownSession}
+            hue={hueOf(chat.key)}
+            details={chatDetails}
             onClose={closeChat}
             onContinue={continueChat}
             focusRequest={chat.focusRequest}

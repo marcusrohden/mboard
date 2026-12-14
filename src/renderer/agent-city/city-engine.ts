@@ -1,6 +1,6 @@
 import type { DockerContainer } from '../../domain';
 import type { CityTheme } from './city-theme';
-import { paintDockerPool } from './docker-pool';
+import { paintDockerOverlay } from './docker-overlay';
 import { CityWalkers, isWalking, type CityAgent, type Walker } from './city-walkers';
 import { CONTEXT_GAUGE_HEIGHT, ContextGauges } from './context-gauge';
 import { drawText, drawableText, textWidth } from './pixel-font';
@@ -30,8 +30,6 @@ export interface CityEngineOptions {
   createCanvas?: CanvasFactory;
   now?: () => number;
   isDocumentHidden?: () => boolean;
-  /** Told where the selected agent stands whenever that changes, in the canvas's own pixels at 1×. */
-  onSelectedMoved?: (point: Point | undefined) => void;
 }
 
 interface NameTag {
@@ -65,7 +63,6 @@ function resized(canvas: HTMLCanvasElement | null, width: number, height: number
 }
 
 const TAG_HEIGHT = 9;
-const UNCROWDED_DISTRICT = 2;
 const PLACES_PER_LINE = 4;
 const TAG_MAX_CHARACTERS = 14;
 const ID_SUFFIX = / #\w+$/;
@@ -111,7 +108,6 @@ export class CityEngine {
   readonly #now: () => number;
   readonly #isDocumentHidden: () => boolean;
   readonly #factory: CanvasFactory;
-  readonly #onSelectedMoved: (point: Point | undefined) => void;
   #isReducedMotion = false;
   #isWanted = false;
   #timer: ReturnType<typeof setTimeout> | null = null;
@@ -121,14 +117,11 @@ export class CityEngine {
   #strideSeconds = 0;
   #walkingSpeed = 1;
   #selectedKey: string | null = null;
-  #hoveredKey: string | null = null;
-  #selectedAnchor: Point | undefined;
 
   constructor(canvas: HTMLCanvasElement, options: CityEngineOptions) {
     this.#factory = options.createCanvas ?? defaultCanvasFactory;
     this.#now = options.now ?? (() => performance.now());
     this.#isDocumentHidden = options.isDocumentHidden ?? (() => document.hidden);
-    this.#onSelectedMoved = options.onSelectedMoved ?? (() => undefined);
     this.#theme = options.theme;
     this.#scene = (options.createScene ?? createStreetScene)(options.theme);
     this.#placement = { width: this.#scene.width, height: this.#scene.height, offsetX: 0, offsetY: 0, pixelScale: 1 };
@@ -163,7 +156,6 @@ export class CityEngine {
     });
     this.#walkers.rerouteLeavers();
     this.#paintLayer();
-    if (this.#selectedKey !== null) this.#reportSelectedAnchor(true);
     if (this.#timer !== null) this.frame(0);
   }
 
@@ -192,7 +184,7 @@ export class CityEngine {
     this.#walkers.sync(agents);
   }
 
-  /** Takes in the Docker containers running now, which swim in the scene's pool. */
+  /** Takes in the Docker containers running now, which the overlay in the top right corner shows. */
   setContainers(containers: readonly DockerContainer[]): void {
     this.#containers = containers;
   }
@@ -210,11 +202,9 @@ export class CityEngine {
     this.#walkers.setSpeed(coefficient);
   }
 
-  /** Outlines the agent with this key, or none, at once, and reports where it stands. */
+  /** Outlines the agent with this key, or none, at once. */
   select(key: string | null): void {
     this.#selectedKey = key;
-    this.#selectedAnchor = undefined;
-    this.#reportSelectedAnchor();
     if (this.#timer !== null) this.frame(0);
   }
 
@@ -238,13 +228,6 @@ export class CityEngine {
   dispose(): void {
     this.stop();
     this.#tags.clear();
-  }
-
-  /** Shows the name tag of the agent under the pointer, or none, even in a crowded district. */
-  hover(key: string | null): void {
-    if (key === this.#hoveredKey) return;
-    this.#hoveredKey = key;
-    if (this.#timer !== null) this.frame(0);
   }
 
   /** The agent drawn at `point`, in the canvas's own pixels. */
@@ -277,17 +260,16 @@ export class CityEngine {
     this.#seconds += sceneryStep;
     this.#strideSeconds += sceneryStep * this.#walkingSpeed;
     for (const key of this.#walkers.advance(this.#now(), step)) this.#tags.delete(key);
-    this.#reportSelectedAnchor();
     const context = this.#context;
     if (context === null || this.#layer === null) return;
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.drawImage(this.#layer, 0, 0);
     context.translate(this.#placement.offsetX, this.#placement.offsetY);
     this.#scene.paintBehind(context, this.#seconds, sceneryStep);
-    paintDockerPool(context, this.#scene.poolArea, this.#containers, this.#seconds, this.#theme);
     for (const walker of this.#walkers.inDrawingOrder()) this.#drawWalker(context, walker);
     this.#scene.paintInFront(context, this.#seconds, sceneryStep);
     context.setTransform(1, 0, 0, 1, 0, 0);
+    paintDockerOverlay(context, this.#placement.width, this.#containers, this.#theme);
     this.#copyUp();
   }
 
@@ -297,18 +279,6 @@ export class CityEngine {
     const { width, height, pixelScale } = this.#placement;
     output.imageSmoothingEnabled = false;
     output.drawImage(this.#pixels, 0, 0, width * pixelScale, height * pixelScale);
-  }
-
-  #reportSelectedAnchor(isForced = false): void {
-    const anchor = this.#selectedKey === null ? undefined : this.anchorOf(this.#selectedKey);
-    const previous = this.#selectedAnchor;
-    const isSamePoint =
-      anchor === previous ||
-      (anchor !== undefined && previous !== undefined && anchor.x === previous.x && anchor.y === previous.y);
-    const isUnchanged = !isForced && isSamePoint;
-    if (isUnchanged) return;
-    this.#selectedAnchor = anchor;
-    this.#onSelectedMoved(anchor);
   }
 
   #resume(): void {
@@ -386,19 +356,21 @@ export class CityEngine {
       context.strokeRect(x - 1.5, y - 1.5, sprite.width + 3, sprite.height + 3);
     }
     const gaugeTop = this.#drawContextGauge(context, walker, y);
-    if (this.#showsTag(walker, isWalkingNow)) this.#drawLabel(context, walker, gaugeTop);
+    if (this.#showsTag(walker)) this.#drawLabel(context, walker, gaugeTop);
   }
 
   /**
-   * Draws the agent's context gauge over its head, and returns the top of what it drew. Every other place in a
-   * district is a row higher, by a gauge and a name tag together, so neighbours' gauges and tags never overlap.
+   * Draws the agent's context gauge over its head, and returns the top of what it drew, or of the row its name tag
+   * goes over when it has no gauge. Each session's place in a district has a row of its own, a gauge and a name tag
+   * high, so their tags never overlap while the scene has room for the rows.
    */
   #drawContextGauge(context: CanvasRenderingContext2D, walker: Walker, spriteTop: number): number {
-    if (walker.context === null || walker.isLeaving) return spriteTop;
-    const gauge = this.#gauges.gauge(walker.context);
-    if (gauge === undefined) return spriteTop;
+    if (walker.isLeaving) return spriteTop;
     const { row, rowHeight } = this.#gaugeRow(walker);
-    const top = spriteTop - CONTEXT_GAUGE_HEIGHT - 1 - row * rowHeight;
+    const rowBottom = spriteTop - row * rowHeight;
+    const gauge = walker.context === null ? undefined : this.#gauges.gauge(walker.context);
+    if (gauge === undefined) return rowBottom;
+    const top = rowBottom - CONTEXT_GAUGE_HEIGHT - 1;
     const left = Math.round(walker.x - gauge.width / 2);
     context.drawImage(gauge, left, top);
     const hourglass = walker.isAwaitingBackground ? this.#gauges.hourglass() : undefined;
@@ -409,41 +381,40 @@ export class CityEngine {
   }
 
   /**
-   * Which row over the agent its gauge takes, and how tall a row is. Next to each other, places alternate between
-   * two rows; places in the line behind, in a crowd, take rows of their own, as many as the scene has room for over
-   * an agent's head before they wrap. A row holds a gauge and, where tags show, a tag.
+   * Which row over the agent its gauge and tag take, and how tall a row is. A session's place has a row of its own,
+   * as many as the scene has room for over an agent's head before they wrap, and then shares one; a row holds its
+   * gauge and its name tag. Drones, which have no tag, take rows a gauge high: next to each other they alternate
+   * between two, and those in the line behind take rows of their own.
    */
   #gaugeRow(walker: Walker): { row: number; rowHeight: number } {
     const slot = Math.max(0, walker.slot);
-    const isCrowded =
-      walker.kind === 'subagent' ||
-      (walker.district !== null && this.#walkers.crowdOf(walker.district, 'session') > UNCROWDED_DISTRICT);
-    const rowHeight = CONTEXT_GAUGE_HEIGHT + 1 + (isCrowded ? 0 : TAG_HEIGHT + 1);
-    const row = (slot % 2) + 2 * Math.floor(slot / PLACES_PER_LINE);
-    const fitting = Math.floor(this.#scene.labelSpace / rowHeight);
-    const rows = Math.max(2, fitting - (fitting % 2));
-    return { row: Number.isFinite(rows) ? row % rows : row, rowHeight };
+    if (walker.kind === 'subagent') {
+      const rowHeight = CONTEXT_GAUGE_HEIGHT + 1;
+      const fitting = Math.floor(this.#scene.labelSpace / rowHeight);
+      const rows = Math.max(2, fitting - (fitting % 2));
+      return { row: ((slot % 2) + 2 * Math.floor(slot / PLACES_PER_LINE)) % rows, rowHeight };
+    }
+    const rowHeight = CONTEXT_GAUGE_HEIGHT + 1 + TAG_HEIGHT + 1;
+    const rows = Math.max(1, Math.floor(this.#scene.labelSpace / rowHeight));
+    return { row: slot % rows, rowHeight };
   }
 
-  /**
-   * Whether a session at work shows its name tag: always where its district holds two sessions at most, and
-   * otherwise only while it is pointed at or selected, since tags in a crowd would cover one another.
-   */
-  #showsTag(walker: Walker, isWalkingNow: boolean): boolean {
-    if (walker.kind !== 'session' || isWalkingNow || walker.district === null || walker.isLeaving) return false;
-    if (walker.key === this.#selectedKey || walker.key === this.#hoveredKey) return true;
-    return this.#walkers.crowdOf(walker.district, 'session') <= UNCROWDED_DISTRICT;
+  /** Whether an agent shows its name tag: every session always does, walking or not, until it leaves. */
+  #showsTag(walker: Walker): boolean {
+    return walker.kind === 'session' && !walker.isLeaving;
   }
 
+  /** Draws the agent's name tag over `aboveTop`, with its district's icon beside it once it has one. */
   #drawLabel(context: CanvasRenderingContext2D, walker: Walker, aboveTop: number): void {
     const tag = this.#tagOf(walker)?.canvas;
+    if (tag === undefined) return;
     const icon = walker.district === null ? undefined : this.#sprites.icon(walker.district);
-    if (tag === undefined || icon === undefined) return;
-    const left = Math.round(walker.x - (tag.width + icon.width + 1) / 2);
+    const width = tag.width + (icon === undefined ? 0 : icon.width + 1);
+    const left = Math.round(walker.x - width / 2);
     const top = aboveTop - TAG_HEIGHT - 1;
     context.drawImage(tag, left, top);
     const isBlinkedOff = walker.district === 'waiting' && Math.floor(this.#seconds * 3) % 2 === 1;
-    if (!isBlinkedOff) context.drawImage(icon, left + tag.width + 1, top);
+    if (icon !== undefined && !isBlinkedOff) context.drawImage(icon, left + tag.width + 1, top);
   }
 
   #tagOf(walker: Walker): NameTag | undefined {
