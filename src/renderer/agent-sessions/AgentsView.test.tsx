@@ -246,6 +246,18 @@ describe('the Agents view', () => {
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
 
+    const elsewhere = screen.getByRole('heading', { name: /Live agents/ });
+    const outside = vi
+      .spyOn(window, 'getSelection')
+      .mockReturnValue({ toString: () => 'Live', anchorNode: elsewhere.firstChild } as Selection);
+    try {
+      await user.click(within(deploy).getByText('~/Projects/api'));
+      expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+      await user.keyboard('{Escape}');
+    } finally {
+      outside.mockRestore();
+    }
+
     const path = within(deploy).getByText('~/Projects/api');
     const selection = vi
       .spyOn(window, 'getSelection')
@@ -271,6 +283,26 @@ describe('the Agents view', () => {
     expect(await chatWith('Plan the release')).toBeTruthy();
     await user.keyboard('{Meta>}9{/Meta}');
     expect(await chatWith('Plan the release')).toBeTruthy();
+  });
+
+  it('keeps what was typed to an agent while another’s chat shows, and puts it back', async () => {
+    window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
+    const { user } = await renderBoard({ agentSessions: SESSIONS, agentChat: IDLE_CHAT });
+    await user.click(screen.getByRole('button', { name: /^Agents/ }));
+    await screen.findByText('Deploy the API');
+    await user.keyboard('{Meta>}1{/Meta}');
+    const first = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
+    await user.type(within(first).getByRole('textbox', { name: 'Message' }), 'half a thought');
+    await user.keyboard('{Meta>}2{/Meta}');
+    const second = await screen.findByRole('complementary', { name: 'Chat with Plan the release' });
+    expect(
+      (within(second).queryByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement | null)?.value ?? '',
+    ).toBe('');
+    await user.keyboard('{Meta>}1{/Meta}');
+    const back = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
+    expect((within(back).getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toBe(
+      'half a thought',
+    );
   });
 
   it('says what an agent is doing in its district’s words and colour, with a dot in the agent’s colour', async () => {

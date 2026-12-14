@@ -77,6 +77,7 @@ describe('the chat drawer', () => {
     expect(drawer.getByText('it').tagName).toBe('STRONG');
     expect(drawer.getByText('Bash')).toBeTruthy();
     expect(drawer.getByText('Idle')).toBeTruthy();
+    expect(drawer.getByRole('region', { name: 'About mboard' }).textContent).not.toContain('% context');
     const meter = drawer.getByRole('meter', { name: 'Context used' });
     expect(meter.getAttribute('aria-valuenow')).toBe('42');
     expect(meter.getAttribute('aria-valuetext')).toBe('42% of the context window, high');
@@ -270,13 +271,16 @@ describe('the chat drawer', () => {
     expect(fake.api.sendAgentChat).not.toHaveBeenCalled();
 
     await user.clear(box);
+    await user.type(box, '/review{Enter}');
+    expect(fake.api.sendAgentChat).toHaveBeenCalledWith(KEY, '/review');
+
     await user.type(box, '/g');
     await user.click(await drawer.findByRole('option', { name: /grilling/ }));
     expect(box.value).toBe('/grilling ');
     expect(document.activeElement).toBe(box);
   });
 
-  it('closes the picker on Esc without closing the chat, and sends a slash message as typed', async () => {
+  it('closes the picker on Esc, and sends a slash message as typed', async () => {
     const { drawer, fake, user } = await openChat();
     fake.api.listAgentChatCommands.mockResolvedValue([]);
     const box = drawer.getByRole('textbox', { name: 'Message' });
@@ -284,7 +288,6 @@ describe('the chat drawer', () => {
     expect(await drawer.findByText('No skill or command matches.')).toBeTruthy();
     await user.keyboard('{Escape}');
     expect(drawer.queryByText('No skill or command matches.')).toBeNull();
-    expect(screen.getByRole('complementary', { name: 'Chat with mboard' })).toBeTruthy();
     await user.type(box, ' now{Enter}');
     expect(fake.api.sendAgentChat).toHaveBeenCalledWith(KEY, '/zz now');
   });

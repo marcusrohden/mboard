@@ -36,8 +36,11 @@ export interface AgentChatServiceOptions {
   handoffClearTimeoutMs?: number;
   /** How long to give the terminal to draw between the steps of writing an answer: picking the row, typing, Enter. */
   answerStepMs?: number;
-  /** The skills and commands the session with this key can run with `/name` (ADR 0038); none when not given. */
-  slashCommandsOf?: (key: string) => Promise<SlashCommand[]>;
+  /**
+   * The skills and commands the session with this key can run with `/name` (ADR 0038), given its record, which is a
+   * continuation's right after a clear or a handoff; none when not given.
+   */
+  slashCommandsOf?: (key: string, record: AgentSessionRecord) => Promise<SlashCommand[]>;
 }
 
 const DEFAULTS = {
@@ -203,8 +206,9 @@ export class AgentChatService {
 
   /** The skills and commands the session with `key` can run by typing `/name`, for the chat's picker (ADR 0038). */
   async slashCommands(key: string): Promise<SlashCommand[]> {
-    if (this.#options.recordOf(key) === undefined) throw new Error(ChatMessage.gone);
-    return this.#options.slashCommandsOf(key);
+    const record = this.#options.recordOf(key) ?? this.#continuations.get(key)?.record;
+    if (record === undefined) throw new Error(ChatMessage.gone);
+    return this.#options.slashCommandsOf(key, record);
   }
 
   /** Stops following, when the drawer closes. Handoffs carry on. */

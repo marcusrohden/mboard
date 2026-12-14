@@ -114,8 +114,12 @@ interface AgentChatDrawerProps {
   session: AgentSession | undefined;
   /** The session's colour, which tints the conversation's bubbles, or `undefined` to use the accent colour. */
   hue?: string;
-  /** The agent's details, shown above the conversation: what it is doing, with Open and Stop. */
+  /** The agent's details, shown above the conversation: what it is doing, with Stop. */
   details?: ReactNode;
+  /** What was typed for this session before the drawer last showed another, put back in the reply box. */
+  initialDraft?: string;
+  /** Told each change to what is typed, so it outlives switching to another agent and back (ADR 0039). */
+  onDraftChange?: (text: string) => void;
   onClose: () => void;
   /** Called when the conversation goes on in another session, after a clear or a handoff. */
   onContinue: (key: string) => void;
@@ -145,6 +149,8 @@ export function AgentChatDrawer({
   onClose,
   onContinue,
   focusRequest,
+  initialDraft = '',
+  onDraftChange,
 }: AgentChatDrawerProps) {
   const { snapshot: chat, error } = useAgentChat(chatKey);
   const chatWidth = useChatWidth();
@@ -153,7 +159,11 @@ export function AgentChatDrawer({
   const [confirming, setConfirming] = useState<ChatCommand | null>(null);
   const [pending, setPending] = useState<PendingMessage | null>(null);
   const [inFlight, setInFlight] = useState<InFlight>(null);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraftState] = useState(initialDraft);
+  const setDraft = (text: string): void => {
+    setDraftState(text);
+    onDraftChange?.(text);
+  };
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -614,6 +624,7 @@ function Composer({
   stop: { isEnabled: boolean; onStop: () => void } | null;
 }) {
   const picker = useSlashPicker(chatKey, draft, onDraftChange, isEnabled);
+  const hasPickerList = picker.isOpen && !picker.hasFailed && (picker.matches?.length ?? 0) > 0;
   const [isSending, setIsSending] = useState(false);
   const [pendingAttaches, setPendingAttaches] = useState(0);
   const latestAttachments = useRef<readonly ChatAttachment[]>(attachments);
@@ -733,10 +744,8 @@ function Composer({
           className={styles.input}
           aria-label="Message"
           aria-autocomplete="list"
-          aria-controls={picker.isOpen ? picker.listId : undefined}
-          aria-activedescendant={
-            picker.isOpen && (picker.matches?.length ?? 0) > 0 ? picker.optionId(picker.activeIndex) : undefined
-          }
+          aria-controls={hasPickerList ? picker.listId : undefined}
+          aria-activedescendant={hasPickerList ? picker.optionId(picker.activeIndex) : undefined}
           placeholder={
             isEnabled
               ? 'Reply to Claude… / for skills, paste or drop files to attach them'

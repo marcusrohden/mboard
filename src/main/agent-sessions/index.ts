@@ -69,13 +69,11 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     herdr: new HerdrAgents(runHerdr),
     recordOf: (key) => monitor.session(key)?.record,
     elapsed: () => performance.now(),
-    slashCommandsOf: async (key) => {
-      const session = monitor.session(key);
-      if (session === undefined) return [];
-      const folders = [session.projectFolder, session.record.cwd].filter(
+    slashCommandsOf: async (key, record) => {
+      const folders = [monitor.session(key)?.projectFolder ?? null, record.cwd].filter(
         (folder, index, all): folder is string => folder !== null && all.indexOf(folder) === index,
       );
-      return slashCommands.list({ configDir: session.record.configDir, folders });
+      return slashCommands.list({ configDir: record.configDir, folders });
     },
   });
   const starter = new AgentStarter({

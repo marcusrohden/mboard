@@ -76,6 +76,7 @@ export function AgentsView({
   const chatRef = useRef<HTMLDivElement>(null);
   const chatOpener = useRef<HTMLElement | null>(null);
   const focusRequests = useRef(0);
+  const drafts = useRef(new Map<string, string>());
   const showChatFor = useCallback((key: string, agentKey: string, opener: HTMLElement | null) => {
     if (!chatRef.current?.contains(opener)) chatOpener.current = opener;
     focusRequests.current += 1;
@@ -229,6 +230,11 @@ export function AgentsView({
             onClose={closeChat}
             onContinue={continueChat}
             focusRequest={chat.focusRequest}
+            initialDraft={drafts.current.get(chat.key) ?? ''}
+            onDraftChange={(text) => {
+              if (text === '') drafts.current.delete(chat.key);
+              else drafts.current.set(chat.key, text);
+            }}
           />
         )}
       </div>

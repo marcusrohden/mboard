@@ -8,6 +8,8 @@ export interface SlashPicker {
   isOpen: boolean;
   /** `null` while the session's commands are being read. */
   matches: readonly SlashCommand[] | null;
+  /** Whether reading them failed; the next time the picker opens, they are asked for again. */
+  hasFailed: boolean;
   activeIndex: number;
   /** The listbox's id, and each option's, for the reply box's `aria-controls` and `aria-activedescendant`. */
   listId: string;
@@ -20,8 +22,9 @@ export interface SlashPicker {
 
 /**
  * The picker that opens when the person types `/` in the reply box (ADR 0038): the session's skills and commands,
- * read from main the first time it opens, matching what follows the slash. ↑ and ↓ move through them, Enter or Tab
- * puts the one picked in the box, and Esc closes the picker until the message changes.
+ * read from main the first time it opens, and again after a failed read, matching what follows the slash. ↑ and ↓
+ * move through them, Enter or Tab puts the one picked in the box, Enter on a name typed in full sends it as Claude
+ * Code runs it, and Esc closes the picker until the message changes.
  */
 export function useSlashPicker(
   chatKey: string,
@@ -32,13 +35,19 @@ export function useSlashPicker(
   const listId = useId();
   const query = isEnabled ? slashQueryOf(draft) : null;
   const [commands, setCommands] = useState<SlashCommand[] | null>(null);
+  const [failedFor, setFailedFor] = useState<string | null>(null);
   const [dismissedFor, setDismissedFor] = useState<string | null>(null);
   const [active, setActive] = useState({ query, index: 0 });
   const isOpen = query !== null && dismissedFor !== draft;
+  const hasFailed = isOpen && failedFor !== null;
   const activeIndex = active.query === query ? active.index : 0;
 
   useEffect(() => {
-    if (!isOpen || commands !== null) return;
+    if (!isOpen && failedFor !== null) setFailedFor(null);
+  }, [isOpen, failedFor]);
+
+  useEffect(() => {
+    if (!isOpen || commands !== null || failedFor !== null) return;
     let isCurrent = true;
     getMboardApi()
       .listAgentChatCommands(chatKey)
@@ -47,12 +56,12 @@ export function useSlashPicker(
       })
       .catch((error: unknown) => {
         console.error('mboard could not list the session’s commands:', error instanceof Error ? error.message : error);
-        if (isCurrent) setCommands([]);
+        if (isCurrent) setFailedFor(chatKey);
       });
     return () => {
       isCurrent = false;
     };
-  }, [isOpen, commands, chatKey]);
+  }, [isOpen, commands, failedFor, chatKey]);
 
   const matches = useMemo(
     () => (commands === null || query === null ? null : matchSlashCommands(commands, query)),
@@ -79,7 +88,8 @@ export function useSlashPicker(
       return true;
     }
     const picked = matches?.[activeIndex];
-    if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+    const isExactName = matches?.some((command) => command.name === query) === true;
+    if ((event.key === 'Enter' && !event.shiftKey && !isExactName) || event.key === 'Tab') {
       if (picked === undefined) return false;
       event.preventDefault();
       choose(picked);
@@ -91,6 +101,7 @@ export function useSlashPicker(
   return {
     isOpen,
     matches,
+    hasFailed,
     activeIndex,
     listId,
     optionId: (index) => `${listId}-${index}`,

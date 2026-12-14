@@ -15,12 +15,13 @@ export function SlashCommandPicker({ picker }: { picker: SlashPicker }) {
   }, [activeIndex, matches]);
 
   if (!picker.isOpen) return null;
-  if (matches === null || matches.length === 0) {
-    return (
-      <p className={styles.empty} role="status">
-        {matches === null ? 'Looking for skills and commands…' : 'No skill or command matches.'}
-      </p>
-    );
+  if (picker.hasFailed || matches === null || matches.length === 0) {
+    const notice = picker.hasFailed
+      ? 'Couldn’t list the skills and commands. Type / again to retry.'
+      : matches === null
+        ? 'Looking for skills and commands…'
+        : 'No skill or command matches.';
+    return <p className={styles.empty}>{notice}</p>;
   }
   return (
     <ul ref={listRef} id={picker.listId} className={styles.list} role="listbox" aria-label="Skills and commands">

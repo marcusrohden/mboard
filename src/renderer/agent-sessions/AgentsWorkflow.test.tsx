@@ -166,6 +166,22 @@ describe('the Agents view and its tasks', () => {
     expect(await screen.findByRole('dialog', { name: 'New agent' })).toBeTruthy();
   });
 
+  it('leaves ⌘ and a number to an open task, moving it, rather than opening an agent’s chat', async () => {
+    window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
+    const { fake, user } = await renderWithStartFolder({ agentSessions: snapshot(session('api')) });
+    await user.click(screen.getByRole('button', { name: /^Agents/ }));
+    const tasks = within(await screen.findByRole('region', { name: /^Tasks/ }));
+    await user.click(tasks.getByRole('button', { name: /^Ship the API/ }));
+    await screen.findByRole('complementary', { name: 'Task details' });
+
+    await user.keyboard('{Meta>}1{/Meta}');
+    await answerMoveComment(user, 'To do');
+    await waitFor(() =>
+      expect(fake.api.moveTask).toHaveBeenCalledWith('tasks/Ship the API.md', 'To do', 'tasks/Fix login.md', null),
+    );
+    expect(screen.queryByRole('complementary', { name: 'Chat with api' })).toBeNull();
+  });
+
   it('shows the tasks of the column picked along the top, highlighted, and remembers it', async () => {
     const { user } = await renderWithStartFolder({ agentSessions: snapshot(session('api')) });
     await user.click(screen.getByRole('button', { name: /^Agents/ }));

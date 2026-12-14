@@ -382,6 +382,22 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
+  it('lists a session’s slash commands from its record, and refuses for one that has gone', async () => {
+    const asked: [string, string][] = [];
+    const chat = new AgentChatService({
+      herdr: fakeHerdr().herdr,
+      recordOf: (key) => (key === KEY() ? record() : undefined),
+      elapsed: () => elapsed,
+      slashCommandsOf: async (key, found) => {
+        asked.push([key, found.sessionId]);
+        return [{ name: 'tdd', kind: 'skill', description: null, argumentHint: null }];
+      },
+    });
+    expect((await chat.slashCommands(KEY())).map(({ name }) => name)).toEqual(['tdd']);
+    expect(asked).toEqual([[KEY(), SESSION_ID]]);
+    await expect(chat.slashCommands(NEXT_KEY())).rejects.toThrow(ChatMessage.gone);
+  });
+
   it('stops Claude’s turn only while it is working', async () => {
     const fake = fakeHerdr('idle');
     const chat = createService(fake);

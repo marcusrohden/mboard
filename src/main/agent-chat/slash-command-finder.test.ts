@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -74,6 +74,35 @@ describe('SlashCommandFinder', () => {
     expect(await finder.list({ configDir: config, folders: ['/work/app/src'] })).toHaveLength(1);
     now += 30_000;
     expect(await finder.list({ configDir: config, folders: ['/work/app/src'] })).toHaveLength(2);
+  });
+
+  it('reads only regular files and only their start, and never follows a linked command folder', async () => {
+    const config = path.join(top, 'claude');
+    const project = path.join(top, 'proj');
+    const commands = path.join(project, '.claude', 'commands');
+    await put(path.join(commands, 'big.md'), `---\ndescription: big\n---\n${'x'.repeat(5 * 1024 * 1024)}`);
+    await symlink('/dev/zero', path.join(commands, 'zero.md'));
+    await symlink('/dev/null', path.join(commands, 'null.md'));
+    await put(path.join(top, 'elsewhere', 'stolen.md'), 'Should not be listed');
+    await symlink(path.join(top, 'elsewhere'), path.join(commands, 'linked'));
+    await put(path.join(config, 'settings.json'), '{ not json');
+
+    const listed = await new SlashCommandFinder().list({ configDir: config, folders: [project] });
+    expect(listed.map(({ name, description }) => [name, description])).toEqual([['big', 'big']]);
+  });
+
+  it('stops at a bounded number of files however many there are', async () => {
+    const config = path.join(top, 'claude');
+    await Promise.all(
+      Array.from({ length: 30 }, (_, folder) =>
+        Promise.all(
+          Array.from({ length: 50 }, (_, file) => put(path.join(config, 'commands', `f${folder}`, `c${file}.md`), 'x')),
+        ),
+      ),
+    );
+    const listed = await new SlashCommandFinder().list({ configDir: config, folders: [] });
+    expect(listed.length).toBeLessThanOrEqual(500);
+    expect(listed.length).toBeGreaterThan(0);
   });
 
   it('lists nothing for folders that don’t exist', async () => {
