@@ -7,7 +7,7 @@ import { AgentsCity } from '../agent-city/AgentsCity';
 import { ACTIVE_CITY_THEME } from '../agent-city/themes';
 import { useAgentColours } from '../agent-city/use-agent-colours';
 import { AgentSessionCard } from './AgentSessionCard';
-import { InProgressTasks } from './InProgressTasks';
+import { ColumnTasks } from './ColumnTasks';
 import { LiveAgents } from './LiveAgents';
 import { findSelectedAgent } from './selected-agent';
 import { SubagentDetails } from './SubagentDetails';
@@ -30,8 +30,8 @@ export interface ChatRequest {
 interface AgentsViewProps {
   /** The agent sessions, watched by the board screen, or `null` until the first snapshot. */
   snapshot: AgentSessionsSnapshot | null;
-  /** The active profile's live In progress tasks, shown beside the agents (ADR 0030). */
-  inProgress: readonly Task[];
+  /** The active profile's tasks, shown above the agents a column at a time (ADR 0030, ADR 0033). */
+  tasks: readonly Task[];
   today: LocalDate;
   onOpenTask: (id: TaskId) => void;
   /** Opens the New agent dialog: for a task, or for an agent on its own. */
@@ -50,13 +50,13 @@ interface ShownChat {
 
 /**
  * The Agents view: every Claude Code session running on this Mac, with its subagents, in place of the board
- * (ADR 0022), in a Live agents box under the In progress tasks' (ADR 0030), whose heading holds New agent and the
+ * (ADR 0022), in a Live agents box under the tasks of a column the person picks (ADR 0030, ADR 0033), whose heading holds New agent and the
  * choice of layout. It shows them as a neon street (ADR 0024) or a top-down HQ room (ADR 0028), where agents walk to
  * what they are doing, or as a grid of cards, remembered between launches. Each session keeps one colour everywhere,
  * its chat included. Clicking an agent brings its Herdr pane forward and opens its chat, ready to type to, with the
  * agent's details, Open and Stop on top; a session's name opens it where it lives; Stop asks first.
  */
-export function AgentsView({ snapshot, inProgress, today, onOpenTask, onNewAgent, chatRequest }: AgentsViewProps) {
+export function AgentsView({ snapshot, tasks, today, onOpenTask, onNewAgent, chatRequest }: AgentsViewProps) {
   const { layout, setLayout } = useAgentsLayout();
   const actions = useAgentSessionActions(snapshot?.sessions);
   const { colours, hueOf } = useAgentColours(snapshot?.sessions, ACTIVE_CITY_THEME);
@@ -100,8 +100,8 @@ export function AgentsView({ snapshot, inProgress, today, onOpenTask, onNewAgent
     actions.reveal(agentKey);
     openChat(picked.session.key, agentKey);
   };
-  const inProgressTasks = (
-    <InProgressTasks tasks={inProgress} today={today} onOpen={onOpenTask} onStartAgent={(id) => onNewAgent(id)} />
+  const columnTasksBox = (
+    <ColumnTasks tasks={tasks} today={today} onOpen={onOpenTask} onStartAgent={(id) => onNewAgent(id)} />
   );
   const liveAgentsActions = (
     <>
@@ -159,11 +159,11 @@ export function AgentsView({ snapshot, inProgress, today, onOpenTask, onNewAgent
             onSelect={selectAgent}
             liveAgentsActions={liveAgentsActions}
           >
-            {inProgressTasks}
+            {columnTasksBox}
           </AgentsCity>
         ) : (
           <div className={styles.sections}>
-            {inProgressTasks}
+            {columnTasksBox}
             <LiveAgents count={sessions.length} actions={liveAgentsActions}>
               <div className={styles.grid}>
                 {sessions.map((session) => (

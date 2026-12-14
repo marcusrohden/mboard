@@ -7,6 +7,7 @@ import { answerMoveComment } from '../testing/move-comment';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
 import { AGENTS_LAYOUT_STORAGE_KEY } from './use-agents-layout';
+import { TASKS_COLUMN_STORAGE_KEY } from './use-tasks-column';
 
 useDomEnvironment();
 
@@ -148,11 +149,12 @@ describe('the Agents view and its tasks', () => {
     expect(screen.queryByRole('button', { name: /waiting on you/ })).toBeNull();
   });
 
-  it('shows the In progress tasks above the agents, opens one, and starts an agent on one', async () => {
+  it('shows the In progress tasks above the agents first, opens one, and starts an agent on one', async () => {
     window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'city');
     const { user } = await renderWithStartFolder({ agentSessions: snapshot(session('api')) });
     await user.click(screen.getByRole('button', { name: /^Agents/ }));
-    const tasks = within(await screen.findByRole('region', { name: /^In progress/ }));
+    const tasks = within(await screen.findByRole('region', { name: /^Tasks/ }));
+    expect(tasks.getByRole('button', { name: /^In progress/ }).getAttribute('aria-pressed')).toBe('true');
     expect(tasks.queryByText('Fix login')).toBeNull();
 
     await user.click(tasks.getByRole('button', { name: /^Ship the API/ }));
@@ -161,6 +163,19 @@ describe('the Agents view and its tasks', () => {
 
     await user.click(tasks.getByRole('button', { name: 'Start an agent on Ship the API' }));
     expect(await screen.findByRole('dialog', { name: 'New agent' })).toBeTruthy();
+  });
+
+  it('shows the tasks of the column picked along the top, highlighted, and remembers it', async () => {
+    const { user } = await renderWithStartFolder({ agentSessions: snapshot(session('api')) });
+    await user.click(screen.getByRole('button', { name: /^Agents/ }));
+    const tasks = within(await screen.findByRole('region', { name: /^Tasks/ }));
+    const toDo = tasks.getByRole('button', { name: /^To do/ });
+    await user.click(toDo);
+    expect(toDo.getAttribute('aria-pressed')).toBe('true');
+    expect(tasks.getByRole('button', { name: /^In progress/ }).getAttribute('aria-pressed')).toBe('false');
+    expect(tasks.getByText('Fix login')).toBeTruthy();
+    expect(tasks.queryByText('Ship the API')).toBeNull();
+    expect(window.localStorage.getItem(TASKS_COLUMN_STORAGE_KEY)).toBe('To do');
   });
 });
 

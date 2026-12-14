@@ -26,7 +26,7 @@ interface AgentsCityProps {
   onSelect: (key: string) => void;
   /** What sits in the Live agents box's heading, such as New agent and the layout picker. */
   liveAgentsActions?: ReactNode;
-  /** What shows above the live agents' names, such as the In progress tasks. */
+  /** What shows above the live agents' names, such as the tasks of a column. */
   children?: ReactNode;
 }
 

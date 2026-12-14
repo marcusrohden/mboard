@@ -12,7 +12,7 @@ interface LiveAgentsProps {
 }
 
 /**
- * The Agents view's box of the Claude Code sessions running on this Mac, under the In progress tasks, saying so when
+ * The Agents view's box of the Claude Code sessions running on this Mac, under the tasks, saying so when
  * there are none, with `actions` beside its title.
  */
 export function LiveAgents({ count, actions, children }: LiveAgentsProps) {
