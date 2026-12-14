@@ -36,7 +36,9 @@ import { getMboardApi } from '../mboard-api';
 import { useToasts } from '../notices/ToastProvider';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { ChatResizeHandle } from './ChatResizeHandle';
 import { QuestionCard } from './QuestionCard';
+import { useChatWidth } from './use-chat-width';
 import { attachFiles, pathOfFile, type ChatAttachment } from './chat-attachments';
 import { useAgentChat } from './use-agent-chat';
 import styles from './AgentChatDrawer.module.css';
@@ -144,6 +146,7 @@ export function AgentChatDrawer({
   focusRequest,
 }: AgentChatDrawerProps) {
   const { snapshot: chat, error } = useAgentChat(chatKey);
+  const chatWidth = useChatWidth();
   const notify = useToasts();
   const [confirming, setConfirming] = useState<ChatCommand | null>(null);
   const [pending, setPending] = useState<PendingMessage | null>(null);
@@ -241,9 +244,15 @@ export function AgentChatDrawer({
     <aside
       className={styles.drawer}
       aria-label={`Chat with ${name}`}
-      style={hue === undefined ? undefined : ({ '--agent-hue': hue } as CSSProperties)}
+      style={
+        {
+          '--chat-width': `${chatWidth.width}px`,
+          ...(hue === undefined ? {} : { '--agent-hue': hue }),
+        } as CSSProperties
+      }
       onKeyDown={onKeyDown}
     >
+      <ChatResizeHandle width={chatWidth.width} onPreview={chatWidth.preview} onCommit={chatWidth.commit} />
       <header className={styles.header}>
         <div className={styles.heading}>
           <h2 ref={titleRef} className={styles.title} tabIndex={-1}>

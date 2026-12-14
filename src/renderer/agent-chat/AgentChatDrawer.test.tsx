@@ -4,6 +4,7 @@ import { emptyAgentSessionActivity } from '../../domain';
 import type { AgentChatSnapshot, AgentSession } from '../../shared/contract';
 import { AGENTS_LAYOUT_STORAGE_KEY } from '../agent-sessions/use-agents-layout';
 import { PENDING_MESSAGE_MS } from './AgentChatDrawer';
+import { CHAT_WIDTH_STORAGE_KEY, DEFAULT_CHAT_WIDTH, MIN_CHAT_WIDTH } from './use-chat-width';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
 
@@ -130,6 +131,23 @@ describe('the chat drawer', () => {
     await waitFor(() =>
       expect((drawer.getByRole('button', { name: 'Press 2' }) as HTMLButtonElement).disabled).toBe(false),
     );
+  });
+
+  it('resizes from its left edge with the keys, remembers the width, and resets on a double click', async () => {
+    const { drawer, user } = await openChat();
+    const edge = drawer.getByRole('separator', { name: 'Resize chat' });
+    expect(edge.getAttribute('aria-valuenow')).toBe(String(DEFAULT_CHAT_WIDTH));
+    edge.focus();
+    await user.keyboard('{ArrowLeft}{Shift>}{ArrowLeft}{/Shift}');
+    expect(edge.getAttribute('aria-valuenow')).toBe(String(DEFAULT_CHAT_WIDTH + 16 + 64));
+    expect(window.localStorage.getItem(CHAT_WIDTH_STORAGE_KEY)).toBe(String(DEFAULT_CHAT_WIDTH + 80));
+    expect(screen.getByRole('complementary', { name: 'Chat with mboard' }).style.getPropertyValue('--chat-width')).toBe(
+      `${DEFAULT_CHAT_WIDTH + 80}px`,
+    );
+    await user.keyboard('{Home}');
+    expect(edge.getAttribute('aria-valuenow')).toBe(String(MIN_CHAT_WIDTH));
+    await user.dblClick(edge);
+    expect(edge.getAttribute('aria-valuenow')).toBe(String(DEFAULT_CHAT_WIDTH));
   });
 
   it('stops Claude’s turn while it works, once at a time', async () => {
