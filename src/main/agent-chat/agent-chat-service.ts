@@ -373,11 +373,15 @@ export class AgentChatService {
     this.#timer = null;
   }
 
+  /**
+   * Reads what Herdr shows, then the transcript, so a question on the screen always comes with the transcript entry
+   * Claude Code wrote before showing it: the drawer never sees a prompt without the question behind it.
+   */
   async #refresh(): Promise<void> {
     const watched = this.#watched;
     if (watched === null) return;
-    await this.#readTranscript(watched);
     await this.#readAgent(watched);
+    await this.#readTranscript(watched);
     if (this.#watched === watched) this.#publish();
   }
 

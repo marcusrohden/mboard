@@ -53,8 +53,8 @@ interface ShownChat {
  * (ADR 0022), in a Live agents box under the tasks of a column the person picks (ADR 0030, ADR 0033), whose heading holds New agent and the
  * choice of layout. It shows them as a neon street (ADR 0024) or a top-down HQ room (ADR 0028), where agents walk to
  * what they are doing, or as a grid of cards, remembered between launches. Each session keeps one colour everywhere,
- * its chat included. Clicking an agent brings its Herdr pane forward and opens its chat, ready to type to, with the
- * agent's details, Open and Stop on top; a session's name opens it where it lives; Stop asks first.
+ * its chat included. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
+ * agent's details and Stop on top; Stop asks first (ADR 0037).
  */
 export function AgentsView({ snapshot, tasks, today, onOpenTask, onNewAgent, chatRequest }: AgentsViewProps) {
   const { layout, setLayout } = useAgentsLayout();
@@ -97,7 +97,6 @@ export function AgentsView({ snapshot, tasks, today, onOpenTask, onNewAgent, cha
   const selectAgent = (agentKey: string): void => {
     const picked = findSelectedAgent(sessions, agentKey);
     if (picked === null) return;
-    actions.reveal(agentKey);
     openChat(picked.session.key, agentKey);
   };
   const columnTasksBox = (
@@ -138,8 +137,7 @@ export function AgentsView({ snapshot, tasks, today, onOpenTask, onNewAgent, cha
         session={shownSession}
         now={snapshot.now}
         stopProgress={actions.stopProgressOf(shownSession)}
-        isOpening={actions.isOpening(shownSession.key)}
-        onOpen={() => actions.open(shownSession.key)}
+        hue={hueOf(shownSession.key)}
         onStop={(force) => actions.requestStop(shownSession, force)}
       />
     </>
@@ -172,8 +170,7 @@ export function AgentsView({ snapshot, tasks, today, onOpenTask, onNewAgent, cha
                     session={session}
                     now={snapshot.now}
                     stopProgress={actions.stopProgressOf(session)}
-                    isOpening={actions.isOpening(session.key)}
-                    onOpen={() => actions.open(session.key)}
+                    hue={hueOf(session.key)}
                     onStop={(force) => actions.requestStop(session, force)}
                     onClearContext={() => actions.clearContext(session)}
                     isClearing={actions.isClearing(session.key)}

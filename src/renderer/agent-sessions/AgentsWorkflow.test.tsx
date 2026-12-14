@@ -189,11 +189,11 @@ describe('the agents’ names above the city', () => {
     return { ...rendered, names };
   }
 
-  it('selects an agent from its name, brings its Herdr pane forward, and switches to another at one click', async () => {
-    const { fake, user, names } = await openCity();
+  it('selects an agent from its name, opens its chat, and switches to another at one click', async () => {
+    const { user, names } = await openCity();
     await user.click(names.getByRole('button', { name: 'api, idle' }));
     expect(await screen.findByRole('region', { name: 'About api' })).toBeTruthy();
-    expect(fake.api.openAgentSession).toHaveBeenCalledWith('/Users/me/.claude:api');
+    expect(screen.getByRole('complementary', { name: 'Chat with api' })).toBeTruthy();
 
     await user.click(names.getByRole('button', { name: 'web, idle' }));
     expect(await screen.findByRole('region', { name: 'About web' })).toBeTruthy();

@@ -225,8 +225,6 @@ function agentSessionHandlers({ agentSessions }: InvokeHandlerDependencies) {
       const [key, pid, force] = expectArguments(args, 3);
       await agentSessions.stop(readAgentSessionKey(key), readProcessId(pid), readBoolean(force, 'force'));
     },
-    openAgentSession: async (...args: unknown[]) =>
-      agentSessions.open(readAgentSessionKey(expectArguments(args, 1)[0])),
   };
 }
 

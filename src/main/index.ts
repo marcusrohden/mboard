@@ -125,7 +125,6 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     home: os.homedir(),
     shell: personShell,
     claudeConfigDirEnv: process.env['CLAUDE_CONFIG_DIR'],
-    openExternal: (url) => shell.openExternal(url),
     pickAgentFolder: () => dialogs.pickAgentFolder(),
     agentStartSettings: {
       read: async () => (await settings.read()).agentStart,

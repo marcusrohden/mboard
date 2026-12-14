@@ -113,15 +113,11 @@ export interface AgentSessionsSnapshot {
   now: number;
 }
 
-/** What opening an agent session did. */
-export type AgentSessionOpened = 'openedInClaude' | 'focusedInHerdr';
-
 const SUMMARY_MAX_LENGTH = 140;
 const SYNTHETIC_MODEL = '<synthetic>';
 const UNKNOWN_STATUS_ACTIVE_WINDOW_MS = 30_000;
 const START_TIME_TOLERANCE_MS = 1000;
 const STATE_ORDER: Readonly<Record<AgentSessionState, number>> = { working: 0, idle: 1 };
-const CLAUDE_APP_SESSION_ID = /^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Blocks the harness adds to a user turn. Only these named tags are dropped, so pasted text such as
@@ -515,11 +511,4 @@ function normaliseWhitespace(text: string): string {
 /** The folder name Claude Code gives a project under `projects/`: its path with every non-alphanumeric as `-`. */
 export function claudeProjectSlug(cwd: string): string {
   return cwd.replace(/[^a-zA-Z0-9]/g, '-');
-}
-
-/** The link that opens a session in the Claude app, or `null` when its id isn't one the app gave it. */
-export function claudeAppSessionLink(hostSessionId: string | null): string | null {
-  return hostSessionId !== null && CLAUDE_APP_SESSION_ID.test(hostSessionId)
-    ? `claude://claude.ai/epitaxy/${hostSessionId}`
-    : null;
 }

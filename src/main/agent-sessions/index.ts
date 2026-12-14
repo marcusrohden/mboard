@@ -5,7 +5,6 @@ import { DockerContainers, dockerCandidates } from './docker-containers';
 import { HerdrAgents } from '../agent-chat/herdr-agents';
 import type { AgentChat, AgentSessions, AgentStarting, Clock } from '../ports';
 import { AgentSessionMonitor } from './agent-session-monitor';
-import { AgentSessionOpener } from './agent-session-opener';
 import { AgentSessionService } from './agent-session-service';
 import { AgentSessionStopper } from './agent-session-stopper';
 import { findClaudeConfigDirs } from './claude-config-dirs';
@@ -21,7 +20,6 @@ export interface AgentSessionsOptions {
   shell: string;
   /** `CLAUDE_CONFIG_DIR` from mboard's environment, read as one more config folder. */
   claudeConfigDirEnv: string | undefined;
-  openExternal(url: string): Promise<void>;
   /** Asks the person for the folder to start a new agent in. */
   pickAgentFolder(): Promise<string | null>;
   /** The active profile's default folder for new agents and the config folder its last agent used (ADR 0030). */
@@ -33,8 +31,7 @@ const SESSION_WAIT_MS = 10_000;
 const SESSION_WAIT_STEP_MS = 500;
 
 /**
- * Builds the Agents view's services over the real system: the sessions (the monitor, the stopper and the opener,
- * ADR 0022), the chat drawer's conversation (ADR 0027) and the starting of new agents (ADR 0029), which share one
+ * Builds the Agents view's services over the real system: the sessions (the monitor and the stopper, ADR 0022), the chat drawer's conversation (ADR 0027) and the starting of new agents (ADR 0029), which share one
  * Herdr.
  */
 export function createAgentSessions(options: AgentSessionsOptions): {
@@ -65,11 +62,6 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     home: options.home,
     shell: options.shell,
   });
-  const opener = new AgentSessionOpener({
-    runHerdr,
-    parentPid: (pid) => inspector.parentPid(pid),
-    openExternal: options.openExternal,
-  });
   const chat = new AgentChatService({
     herdr: new HerdrAgents(runHerdr),
     recordOf: (key) => monitor.session(key)?.record,
@@ -92,6 +84,6 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     },
     onNotice: (notice) => chat.notify(notice),
   });
-  const sessions = new AgentSessionService({ monitor, stopper: new AgentSessionStopper(inspector), opener });
+  const sessions = new AgentSessionService({ monitor, stopper: new AgentSessionStopper(inspector) });
   return { sessions, chat, starter };
 }

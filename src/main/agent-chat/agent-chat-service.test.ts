@@ -1,6 +1,6 @@
 import { appendFile, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { AgentSessionRecord, HerdrAgentStatus } from '../../domain';
+import { openQuestionOf, type AgentChatSnapshot, type AgentSessionRecord, type HerdrAgentStatus } from '../../domain';
 import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError } from '../agent-sessions/herdr';
 import { createClaudeConfig, prompt, type ClaudeConfigFixture } from '../test-support/claude-config';
 import { AgentChatService, ChatMessage } from './agent-chat-service';
@@ -339,6 +339,28 @@ describe('AgentChatService', () => {
     fake.terminal.screen = 'Review your answers\n❯ 1. Submit answers';
     await expect(answer({ kind: 'option', index: 0 })).rejects.toThrow(ChatMessage.questionNotShown);
     expect(fake.pressed).toEqual([['2'], ['3'], ['text:Both'], ['enter']]);
+    chat.close();
+  });
+
+  it('never shows a question on the screen without the transcript entry behind it', async () => {
+    const fake = fakeHerdr('working');
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    const seen: AgentChatSnapshot[] = [];
+    chat.onChange((snapshot) => seen.push(snapshot));
+    const get = fake.herdr.get;
+    fake.herdr.get = async (paneId: string) => {
+      if (fake.pane.status === 'working') {
+        await appendFile(transcript, askLine('Which layout?', ['City', 'HQ']));
+        fake.pane.status = 'blocked';
+        fake.terminal.screen = 'Which layout?\n❯ 1. City\n  2. HQ\n  3. Type something else';
+      }
+      return get(paneId);
+    };
+    await chat.poll();
+    const blocked = seen.filter((snapshot) => snapshot.status === 'blocked');
+    expect(blocked.length).toBeGreaterThan(0);
+    for (const snapshot of blocked) expect(openQuestionOf(snapshot.entries)?.toolUseId).toBe('toolu_q');
     chat.close();
   });
 

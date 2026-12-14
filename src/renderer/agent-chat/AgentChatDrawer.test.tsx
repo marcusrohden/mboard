@@ -4,6 +4,7 @@ import { emptyAgentSessionActivity } from '../../domain';
 import type { AgentChatSnapshot, AgentSession } from '../../shared/contract';
 import { AGENTS_LAYOUT_STORAGE_KEY } from '../agent-sessions/use-agents-layout';
 import { PENDING_MESSAGE_MS } from './AgentChatDrawer';
+import { CHAT_WATCH_RENEW_MS } from './use-agent-chat';
 import { CHAT_WIDTH_STORAGE_KEY, DEFAULT_CHAT_WIDTH, MIN_CHAT_WIDTH } from './use-chat-width';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
@@ -208,11 +209,12 @@ describe('the chat drawer', () => {
     }
   });
 
-  it('stops Claude’s turn while it works, once at a time', async () => {
+  it('stops Claude’s turn from beside the reply box while it works, once at a time', async () => {
     const { drawer, fake, user } = await openChat(chat({ status: 'working' }));
     let finish = (): void => undefined;
     fake.api.interruptAgentChat.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
-    const stop = drawer.getByRole('button', { name: 'Stop turn' }) as HTMLButtonElement;
+    const stop = drawer.getByRole('button', { name: 'Stop Claude’s turn' }) as HTMLButtonElement;
+    expect(stop.closest('form')).toBe(drawer.getByRole('textbox', { name: 'Message' }).closest('form'));
     await user.click(stop);
     expect(fake.api.interruptAgentChat).toHaveBeenCalledWith(KEY);
     expect(stop.disabled).toBe(true);
@@ -236,11 +238,31 @@ describe('the chat drawer', () => {
     await waitFor(() => expect(fake.api.watchAgentChat).toHaveBeenLastCalledWith(next));
   });
 
-  it('keeps Stop turn in place, disabled, once Claude stops working', async () => {
+  it('keeps the newer picture when a renewed watch answers after a push', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { drawer, fake } = await openChat(chat({ status: 'working' }));
+      let answerLate = (): void => undefined;
+      fake.api.watchAgentChat.mockImplementationOnce(
+        (key: string) =>
+          new Promise<AgentChatSnapshot>((resolve) => {
+            answerLate = () => resolve(chat({ key, status: 'working' }));
+          }),
+      );
+      act(() => vi.advanceTimersByTime(CHAT_WATCH_RENEW_MS));
+      act(() => fake.pushAgentChat(chat({ status: 'idle' })));
+      await act(async () => answerLate());
+      expect(drawer.getByText('Idle', { selector: '[data-status]' })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps Stop in place, disabled, once Claude stops working', async () => {
     const { drawer, fake } = await openChat(chat({ status: 'working' }));
     act(() => fake.pushAgentChat(chat({ status: 'idle' })));
     await waitFor(() =>
-      expect((drawer.getByRole('button', { name: 'Stop turn' }) as HTMLButtonElement).disabled).toBe(true),
+      expect((drawer.getByRole('button', { name: 'Stop Claude’s turn' }) as HTMLButtonElement).disabled).toBe(true),
     );
   });
 

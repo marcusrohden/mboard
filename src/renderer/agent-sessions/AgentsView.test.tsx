@@ -110,7 +110,7 @@ describe('the Agents view', () => {
     expect(screen.getByRole('button', { name: /^Agents/ }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByRole('searchbox', { name: 'Search tasks' })).toBeNull();
     const deploy = within(card('Deploy the API'));
-    expect(deploy.getByText('Working')).toBeTruthy();
+    expect(deploy.getByText('executing')).toBeTruthy();
     expect(deploy.getByText('Terminal')).toBeTruthy();
     expect(deploy.getByText('opus-5-5')).toBeTruthy();
     expect(deploy.getByText('up 1h 5m')).toBeTruthy();
@@ -228,18 +228,41 @@ describe('the Agents view', () => {
     }
   });
 
-  it('opens a session from its name and says where', async () => {
-    const { fake, user } = await openAgentsView();
-    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Deploy the API' }));
-    expect(fake.api.openAgentSession).toHaveBeenCalledWith('/Users/me/.claude:Deploy the API');
-    expect(await screen.findByText('Brought forward in Herdr.')).toBeTruthy();
+  it('opens an agent’s chat from its name or anywhere on its card, but not from its controls or a selection', async () => {
+    const { user } = await openAgentsView();
+    const deploy = card('Deploy the API');
+    await user.click(within(deploy).getByRole('button', { name: 'Chat with Deploy the API' }));
+    expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+
+    await user.click(within(deploy).getByText('~/Projects/api'));
+    expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+    await user.keyboard('{Escape}');
+
+    await user.click(within(deploy).getByRole('button', { name: 'Stop Deploy the API' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
+
+    const selection = vi.spyOn(window, 'getSelection').mockReturnValue({ toString: () => '~/Projects' } as Selection);
+    try {
+      await user.click(within(deploy).getByText('~/Projects/api'));
+      expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
+    } finally {
+      selection.mockRestore();
+    }
   });
 
-  it("shows main's reason when a session can't be opened", async () => {
-    const { fake, user } = await openAgentsView();
-    fake.api.openAgentSession.mockRejectedValueOnce(new Error("Process 4242 isn't running in a Herdr pane."));
-    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Deploy the API' }));
-    expect(await screen.findByText("Process 4242 isn't running in a Herdr pane.")).toBeTruthy();
+  it('says what an agent is doing in its district’s words and colour, with a dot in the agent’s colour', async () => {
+    await openAgentsView();
+    const deploy = card('Deploy the API');
+    expect(deploy.getAttribute('aria-label')).toBe('Deploy the API, executing');
+    expect(within(deploy).getByText('executing')).toBeTruthy();
+    expect(deploy.style.getPropertyValue('--stage-colour')).not.toBe('');
+    expect(deploy.style.getPropertyValue('--agent-hue')).not.toBe('');
+    expect(deploy.querySelector('[data-working="true"]')).not.toBeNull();
+    const release = card('Plan the release');
+    expect(within(release).getByText('idle')).toBeTruthy();
+    expect(release.querySelector('[data-working="false"]')).not.toBeNull();
   });
 
   it('shows the project Claude moved into on the card and when stopping, not the folder it started in', async () => {

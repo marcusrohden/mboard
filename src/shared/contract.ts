@@ -7,7 +7,6 @@ import type {
   AgentPromptDraft,
   AgentPromptId,
   AgentPromptLibrary,
-  AgentSessionOpened,
   AgentSessionsSnapshot,
   AgentSettings,
   ChatCommand,
@@ -54,7 +53,6 @@ export type {
   HerdrAgentStatus,
   AgentSession,
   AgentSessionActivity,
-  AgentSessionOpened,
   AgentSessionRecord,
   AgentSessionState,
   AgentSessionsSnapshot,
@@ -265,8 +263,6 @@ export interface MboardInvokeApi {
    * Main signals the pid it read itself, only after checking the process is still that session's.
    */
   stopAgentSession(key: string, pid: number, force: boolean): Promise<void>;
-  /** Opens the agent session with this key: in the Claude app, or in Herdr for a terminal session. */
-  openAgentSession(key: string): Promise<AgentSessionOpened>;
   /**
    * Starts following the conversation of the session with this key, or keeps following it for another 30 seconds,
    * and resolves with it. The chat drawer renews it while it shows; changes arrive as pushes (ADR 0027).
@@ -435,7 +431,6 @@ export const IPC = {
     watchAgentSessions: 'sessions:watchAgentSessions',
     unwatchAgentSessions: 'sessions:unwatchAgentSessions',
     stopAgentSession: 'sessions:stopAgentSession',
-    openAgentSession: 'sessions:openAgentSession',
     watchAgentChat: 'chat:watchAgentChat',
     unwatchAgentChat: 'chat:unwatchAgentChat',
     sendAgentChat: 'chat:sendAgentChat',

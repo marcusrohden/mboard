@@ -272,14 +272,6 @@ export function AgentChatDrawer({
             {session !== undefined && !hasDetails && <ContextFigure session={session} />}
           </p>
         </div>
-        {status !== null && (
-          <Button
-            disabled={status !== 'working' || inFlight !== null || hasCleared}
-            onClick={() => void runOnce('stop', () => getMboardApi().interruptAgentChat(chatKey))}
-          >
-            Stop turn
-          </Button>
-        )}
         <Button variant="quiet" aria-label="Close chat" onClick={onClose}>
           ✕
         </Button>
@@ -348,6 +340,14 @@ export function AgentChatDrawer({
           isEnabled={canSend}
           onSend={send}
           onProblem={notify}
+          stop={
+            status === null
+              ? null
+              : {
+                  isEnabled: status === 'working' && inFlight === null && !hasCleared,
+                  onStop: () => void runOnce('stop', () => getMboardApi().interruptAgentChat(chatKey)),
+                }
+          }
         />
       )}
 
@@ -577,6 +577,7 @@ function Composer({
   isEnabled,
   onSend,
   onProblem,
+  stop,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   draft: string;
@@ -587,6 +588,8 @@ function Composer({
   isEnabled: boolean;
   onSend: (text: string) => Promise<boolean>;
   onProblem: (problem: string) => void;
+  /** Stops Claude's turn, as Esc in the terminal does, for a session in Herdr; usable only while Claude works. */
+  stop: { isEnabled: boolean; onStop: () => void } | null;
 }) {
   const [isSending, setIsSending] = useState(false);
   const [pendingAttaches, setPendingAttaches] = useState(0);
@@ -715,9 +718,16 @@ function Composer({
           onKeyDown={onKeyDown}
           onPaste={onPaste}
         />
-        <Button type="submit" variant="primary" disabled={!isEnabled || isSending || isAttaching || !hasContent}>
-          Send
-        </Button>
+        <div className={styles.composerActions}>
+          {stop !== null && (
+            <Button aria-label="Stop Claude’s turn" disabled={!stop.isEnabled} onClick={stop.onStop}>
+              Stop
+            </Button>
+          )}
+          <Button type="submit" variant="primary" disabled={!isEnabled || isSending || isAttaching || !hasContent}>
+            Send
+          </Button>
+        </div>
       </div>
     </form>
   );

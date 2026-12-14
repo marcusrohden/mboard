@@ -25,7 +25,6 @@ import type {
   AgentStartChoices,
   AgentStartRequest,
   AgentStartResult,
-  AgentSessionOpened,
   AgentSessionsSnapshot,
   ChatCommand,
   ChatKey,
@@ -366,12 +365,6 @@ export interface AgentSessions {
    * process can't be confirmed or signalled.
    */
   stop(key: string, pid: number, force: boolean): Promise<void>;
-  /**
-   * Opens the session with this key: in the Claude app, or in Herdr for a CLI session.
-   *
-   * @throws Error with a user-presentable message when it can't be opened.
-   */
-  open(key: string): Promise<AgentSessionOpened>;
   /** Stops reading for good, when mboard quits. */
   close(): void;
 }

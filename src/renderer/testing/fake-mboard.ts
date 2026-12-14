@@ -551,7 +551,6 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     watchAgentSessions: vi.fn(async () => structuredClone(agentSessions)),
     unwatchAgentSessions: vi.fn(async () => undefined),
     stopAgentSession: vi.fn(async () => undefined),
-    openAgentSession: vi.fn(async () => 'focusedInHerdr' as const),
     watchAgentChat: vi.fn(async (key: string) => structuredClone({ ...agentChat, key })),
     unwatchAgentChat: vi.fn(async () => undefined),
     sendAgentChat: vi.fn(async () => undefined),

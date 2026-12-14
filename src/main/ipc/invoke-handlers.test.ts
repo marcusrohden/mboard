@@ -120,7 +120,6 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     watch: vi.fn(async () => SESSIONS),
     unwatch: vi.fn(() => undefined),
     stop: vi.fn(async () => undefined),
-    open: vi.fn(async () => 'focusedInHerdr' as const),
     close: vi.fn(() => undefined),
   } satisfies AgentSessions;
   const dependencies: InvokeHandlerDependencies = {
@@ -347,8 +346,8 @@ describe('createInvokeHandlers', () => {
     ['stopAgentSession with a negative pid', 'stopAgentSession', [SESSION_KEY, -1, true]],
     ['stopAgentSession with force as text', 'stopAgentSession', [SESSION_KEY, 4242, 'yes']],
     ['stopAgentSession with an empty key', 'stopAgentSession', ['', 4242, false]],
-    ['openAgentSession with an object key', 'openAgentSession', [{ key: SESSION_KEY }]],
-    ['openAgentSession with far too long a key', 'openAgentSession', ['x'.repeat(5000)]],
+    ['stopAgentSession with an object key', 'stopAgentSession', [{ key: SESSION_KEY }, 4242, false]],
+    ['stopAgentSession with far too long a key', 'stopAgentSession', ['x'.repeat(5000), 4242, false]],
   ] as const)('rejects %s before it reaches a service', async (_description, method, args) => {
     const { dependencies, board, profiles, platform, ageThresholds, agent, agentPrompts, agentSessions, appUpdates } =
       fakeDependencies();
@@ -411,7 +410,7 @@ describe('createInvokeHandlers', () => {
     await expect(handlers.saveChatImage('image/png', new Uint8Array())).rejects.toThrow('between');
   });
 
-  it('watches, stops and opens agent sessions by key', async () => {
+  it('watches and stops agent sessions by key', async () => {
     const { dependencies, agentSessions } = fakeDependencies();
     const handlers = createInvokeHandlers(dependencies);
 
@@ -419,14 +418,12 @@ describe('createInvokeHandlers', () => {
     await handlers.unwatchAgentSessions();
     await handlers.stopAgentSession(SESSION_KEY, 4242, false);
     await handlers.stopAgentSession(SESSION_KEY, 4242, true);
-    await expect(handlers.openAgentSession(SESSION_KEY)).resolves.toBe('focusedInHerdr');
 
     expect(agentSessions.unwatch).toHaveBeenCalledOnce();
     expect(agentSessions.stop.mock.calls).toEqual([
       [SESSION_KEY, 4242, false],
       [SESSION_KEY, 4242, true],
     ]);
-    expect(agentSessions.open).toHaveBeenCalledWith(SESSION_KEY);
   });
 
   it("passes a refused stop's message through to the renderer", async () => {

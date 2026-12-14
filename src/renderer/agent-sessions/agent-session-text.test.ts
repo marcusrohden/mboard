@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  entrypointLabel,
-  formatAgo,
-  formatUptime,
-  openDescription,
-  shortModel,
-  shortenPath,
-} from './agent-session-text';
+import { entrypointLabel, formatAgo, formatUptime, shortModel, shortenPath } from './agent-session-text';
 
 const NOW = 1_797_000_000_000;
 
@@ -34,12 +27,5 @@ describe('agent session text', () => {
     expect(shortModel('claude-opus-5-5')).toBe('opus-5-5');
     expect(entrypointLabel('claude-desktop')).toBe('Claude app');
     expect(entrypointLabel('something-new')).toBe('something-new');
-  });
-
-  it('says what opening a session does, or that it cannot be opened', () => {
-    const record = { entrypoint: 'cli', hostSessionId: null };
-    expect(openDescription({ record } as never)).toBe('Bring forward in Herdr');
-    expect(openDescription({ record: { entrypoint: 'claude-desktop', hostSessionId: null } } as never)).toBeNull();
-    expect(openDescription({ record: { entrypoint: 'vscode', hostSessionId: null } } as never)).toBeNull();
   });
 });

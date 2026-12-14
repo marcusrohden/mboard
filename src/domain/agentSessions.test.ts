@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentSessionState,
-  claudeAppSessionLink,
   claudeProjectSlug,
   compareAgentSessions,
   compareStartTimes,
@@ -267,14 +266,6 @@ describe('names and links', () => {
     expect(claudeProjectSlug('/Users/me/Library/Application Support/x_y.z')).toBe(
       '-Users-me-Library-Application-Support-x-y-z',
     );
-  });
-
-  it('links to a session in the Claude app only for an id the app gave it', () => {
-    expect(claudeAppSessionLink('local_c0a9deb8-c369-4578-bcd0-b917e58a477a')).toBe(
-      'claude://claude.ai/epitaxy/local_c0a9deb8-c369-4578-bcd0-b917e58a477a',
-    );
-    expect(claudeAppSessionLink('local_../../evil')).toBeNull();
-    expect(claudeAppSessionLink(null)).toBeNull();
   });
 });
 
