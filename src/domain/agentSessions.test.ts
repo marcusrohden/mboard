@@ -387,10 +387,13 @@ describe('the folder Claude works in', () => {
 describe('nextProjectFolder', () => {
   const projects = '/Users/me/Projects';
 
-  it('takes the repository Claude moved into, inside, at or around where the session started', () => {
+  it('takes the repository Claude moved into, at or inside where the session started', () => {
     expect(nextProjectFolder(projects, `${projects}/Personal/mboard`, null)).toBe(`${projects}/Personal/mboard`);
-    expect(nextProjectFolder(`${projects}/mboard/src`, `${projects}/mboard`, null)).toBe(`${projects}/mboard`);
     expect(nextProjectFolder(`${projects}/mboard`, `${projects}/mboard`, null)).toBe(`${projects}/mboard`);
+  });
+
+  it('keeps the folder it started in for a repository around it, so one started inside a project keeps its name', () => {
+    expect(nextProjectFolder(`${projects}/monorepo/packages/api`, `${projects}/monorepo`, null)).toBeNull();
   });
 
   it('keeps the project it had for a folder outside any repository or a repository elsewhere', () => {

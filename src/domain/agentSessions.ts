@@ -97,7 +97,7 @@ export interface AgentSession {
   record: AgentSessionRecord;
   /**
    * The project Claude works in now: the root of the repository holding the folder it last worked in, when that is
-   * where the session started, inside it, or around it (`nextProjectFolder`). `null` until there is one.
+   * where the session started or inside it (`nextProjectFolder`). `null` until there is one.
    */
   projectFolder: string | null;
   state: AgentSessionState;
@@ -399,9 +399,10 @@ function isWithin(folder: string, parent: string): boolean {
 
 /**
  * The project a session works in after Claude's latest change of folder: `root`, the repository holding that folder,
- * when it is where the session started, inside it, or around it; else the project it worked in before. So an agent
- * started in a parent folder takes the project it moves into, while looking into a subfolder, a folder outside any
- * repository, or another project elsewhere, such as Claude's own config, doesn't rename it.
+ * when it is where the session started or inside it; else the project it worked in before. So an agent started in a
+ * parent folder takes the project it moves into, while one started inside a project keeps its folder's name, and
+ * looking into a folder outside any repository or a repository elsewhere, such as Claude's own config, doesn't
+ * rename it.
  */
 export function nextProjectFolder(
   startedIn: string | null,
@@ -409,7 +410,7 @@ export function nextProjectFolder(
   previous: string | null,
 ): string | null {
   if (root === null || startedIn === null) return previous;
-  return isWithin(root, startedIn) || isWithin(startedIn, root) ? root : previous;
+  return isWithin(root, startedIn) ? root : previous;
 }
 
 /** The folder a session works in now: its project, else where the session started. */

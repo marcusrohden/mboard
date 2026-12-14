@@ -24,12 +24,15 @@ describe('ProjectRoots', () => {
     expect(await roots.rootOf(path.join(top, 'worktree'))).toBe(path.join(top, 'worktree'));
   });
 
-  it('gives null for a folder in no repository, and remembers its answers', async () => {
+  it('gives null for a folder in no repository, and asks again after a while, as when a project is created', async () => {
     await mkdir(path.join(top, 'plain'), { recursive: true });
-    const roots = new ProjectRoots();
+    let now = 0;
+    const roots = new ProjectRoots(() => now);
     const plain = path.join(top, 'plain');
     expect(await roots.rootOf(plain)).toBeNull();
     await mkdir(path.join(plain, '.git'));
     expect(await roots.rootOf(plain)).toBeNull();
+    now += 30_000;
+    expect(await roots.rootOf(plain)).toBe(plain);
   });
 });
