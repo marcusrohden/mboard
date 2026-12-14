@@ -3,19 +3,41 @@ import {
   useEffect,
   useRef,
   useState,
+  type ClipboardEvent,
   type CSSProperties,
+  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
-import { contextPercent, contextShare, isContextHigh } from '../../domain';
-import type { AgentChatSnapshot, AgentSession, ChatCommand, ChatEntry, ChatKey } from '../../shared/contract';
+import {
+  contextPercent,
+  contextShare,
+  isContextHigh,
+  MAX_CHAT_ATTACHMENTS,
+  isQuestionPickable,
+  messageWithAttachments,
+  openQuestionOf,
+  questionShownOn,
+  type ChatQuestionEntry,
+  type QuestionChoice,
+} from '../../domain';
+import type {
+  AgentChatSnapshot,
+  AgentSession,
+  ChatCommand,
+  ChatEntry,
+  ChatKey,
+  MboardApi,
+} from '../../shared/contract';
 import { MarkdownText } from '../markdown/MarkdownText';
 import { getMboardApi } from '../mboard-api';
 import { useToasts } from '../notices/ToastProvider';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
+import { QuestionCard } from './QuestionCard';
+import { attachFiles, pathOfFile, type ChatAttachment } from './chat-attachments';
 import { useAgentChat } from './use-agent-chat';
 import styles from './AgentChatDrawer.module.css';
 
@@ -127,6 +149,7 @@ export function AgentChatDrawer({
   const [pending, setPending] = useState<PendingMessage | null>(null);
   const [inFlight, setInFlight] = useState<InFlight>(null);
   const [draft, setDraft] = useState('');
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const status = chat?.status ?? null;
@@ -183,6 +206,14 @@ export function AgentChatDrawer({
     setInFlight(null);
   }
 
+  async function answerQuestion(request: Parameters<MboardApi['answerAgentQuestion']>[1]): Promise<boolean> {
+    if (inFlight !== null) return false;
+    setInFlight('answer');
+    const isAnswered = await run(() => getMboardApi().answerAgentQuestion(chatKey, request));
+    setInFlight(null);
+    return isAnswered;
+  }
+
   async function send(text: string): Promise<boolean> {
     setPending({ text: text.trim(), after: lastSent });
     const isSent = await run(() => getMboardApi().sendAgentChat(chatKey, text));
@@ -193,7 +224,10 @@ export function AgentChatDrawer({
   function onKeyDown(event: KeyboardEvent<HTMLElement>): void {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (confirming !== null) return;
-    if (event.target instanceof HTMLTextAreaElement && event.target.value !== '') return;
+    const target = event.target;
+    const isTextField = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement;
+    if (isTextField && target.value !== '') return;
+    if (target === inputRef.current && attachments.length > 0) return;
     event.preventDefault();
     onClose();
   }
@@ -271,10 +305,14 @@ export function AgentChatDrawer({
         </section>
       )}
       {status === 'blocked' && chat?.screen != null && (
-        <BlockedPrompt
+        <WaitingPrompt
+          question={openQuestionOf(chat.entries)}
           screen={chat.screen}
           isEnabled={inFlight === null}
-          onAnswer={(keys, shown) => void runOnce('answer', () => getMboardApi().answerAgentChat(chatKey, keys, shown))}
+          onAnswerKeys={(keys, shown) =>
+            void runOnce('answer', () => getMboardApi().answerAgentChat(chatKey, keys, shown))
+          }
+          onAnswerQuestion={(toolUseId, questionIndex, choice) => answerQuestion({ toolUseId, questionIndex, choice })}
         />
       )}
       {status === null && chat !== null && (
@@ -285,7 +323,16 @@ export function AgentChatDrawer({
         </p>
       )}
       {hasComposer && (
-        <Composer inputRef={inputRef} draft={draft} onDraftChange={setDraft} isEnabled={canSend} onSend={send} />
+        <Composer
+          inputRef={inputRef}
+          draft={draft}
+          onDraftChange={setDraft}
+          attachments={attachments}
+          onAttachmentsChange={setAttachments}
+          isEnabled={canSend}
+          onSend={send}
+          onProblem={notify}
+        />
       )}
 
       {confirming !== null && (
@@ -389,6 +436,8 @@ const ChatLine = memo(function ChatLine({ entry }: { entry: ChatEntry }) {
           {entry.summary !== null && <span className={styles.toolSummary}>{entry.summary}</span>}
         </li>
       );
+    case 'question':
+      return <QuestionLine entry={entry} />;
     case 'compacted':
       return (
         <li className={styles.divider} role="separator">
@@ -397,6 +446,71 @@ const ChatLine = memo(function ChatLine({ entry }: { entry: ChatEntry }) {
       );
   }
 });
+
+/** What the person answered to one of Claude's questions, as the conversation shows it. */
+function answerText(entry: ChatQuestionEntry, question: string): string {
+  if (entry.answer === null) return 'Waiting for your answer';
+  if (entry.answer.kind === 'declined') return 'Declined';
+  return entry.answer.answers[question] ?? 'Answered';
+}
+
+/** Claude's questions in the conversation: each one, with its tag, and the person's answer once they gave one. */
+function QuestionLine({ entry }: { entry: ChatQuestionEntry }) {
+  return (
+    <li className={styles.question} data-answered={entry.answer !== null}>
+      {entry.questions.map((question, index) => (
+        <div key={index} className={styles.questionItem}>
+          {question.header !== null && <span className={styles.questionHeader}>{question.header}</span>}
+          <p className={styles.questionText}>{question.question}</p>
+          <p className={styles.questionAnswer}>{answerText(entry, question.question)}</p>
+        </div>
+      ))}
+    </li>
+  );
+}
+
+/**
+ * What Claude waits on at the terminal. While it is a question Claude asked and the terminal shows it, the question
+ * as a card, with the terminal and its keys folded away under it, open when the question needs them; otherwise, as
+ * at a permission prompt, the terminal and its keys.
+ */
+function WaitingPrompt({
+  question,
+  screen,
+  isEnabled,
+  onAnswerKeys,
+  onAnswerQuestion,
+}: {
+  question: ChatQuestionEntry | null;
+  screen: string;
+  isEnabled: boolean;
+  onAnswerKeys: (keys: ChatKey[], shown: string) => void;
+  onAnswerQuestion: (toolUseId: string, questionIndex: number, choice: QuestionChoice) => Promise<boolean>;
+}) {
+  const toolUseId = question?.toolUseId ?? null;
+  const activeIndex = question === null || toolUseId === null ? null : questionShownOn(question.questions, screen);
+  const active = activeIndex === null ? undefined : question?.questions[activeIndex];
+  if (question === null || toolUseId === null || activeIndex === null || active === undefined) {
+    return <BlockedPrompt screen={screen} isEnabled={isEnabled} onAnswer={onAnswerKeys} />;
+  }
+  return (
+    <>
+      <QuestionCard
+        questions={question.questions}
+        activeIndex={activeIndex}
+        isEnabled={isEnabled}
+        onPick={(questionIndex, optionIndex) =>
+          void onAnswerQuestion(toolUseId, questionIndex, { kind: 'option', index: optionIndex })
+        }
+        onWrite={(questionIndex, text) => onAnswerQuestion(toolUseId, questionIndex, { kind: 'own', text })}
+      />
+      <details key={`${toolUseId}:${activeIndex}`} className={styles.terminal} open={!isQuestionPickable(active)}>
+        <summary className={styles.terminalSummary}>Answer in the terminal</summary>
+        <BlockedPrompt screen={screen} isEnabled={isEnabled} onAnswer={onAnswerKeys} />
+      </details>
+    </>
+  );
+}
 
 /** What the terminal shows while Claude waits at a prompt, with the keys to answer it. */
 function BlockedPrompt({
@@ -430,30 +544,77 @@ function BlockedPrompt({
 
 /**
  * The reply box: Enter sends, Shift+Enter starts a new line. Kept as typed when sending fails. While Claude can't take
- * a message it is read only rather than disabled, so it keeps focus and what was typed.
+ * a message it is read only rather than disabled, so it keeps focus and what was typed. Pasting or dropping files
+ * attaches them, shown above the box until sent or removed; the message names each by its path (ADR 0032).
  */
 function Composer({
   inputRef,
   draft,
   onDraftChange,
+  attachments,
+  onAttachmentsChange,
   isEnabled,
   onSend,
+  onProblem,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   draft: string;
   onDraftChange: (text: string) => void;
+  /** The files attached so far, kept by the drawer so they outlive the box. */
+  attachments: readonly ChatAttachment[];
+  onAttachmentsChange: (attachments: ChatAttachment[]) => void;
   isEnabled: boolean;
   onSend: (text: string) => Promise<boolean>;
+  onProblem: (problem: string) => void;
 }) {
   const [isSending, setIsSending] = useState(false);
+  const [pendingAttaches, setPendingAttaches] = useState(0);
+  const latestAttachments = useRef<readonly ChatAttachment[]>(attachments);
+  latestAttachments.current = attachments;
+  const attachQueue = useRef<Promise<void>>(Promise.resolve());
+  const isAttaching = pendingAttaches > 0;
+  const hasContent = draft.trim() !== '' || attachments.length > 0;
+
+  function changeAttachments(next: ChatAttachment[]): void {
+    latestAttachments.current = next;
+    onAttachmentsChange(next);
+  }
+
+  async function attachNow(files: readonly File[]): Promise<void> {
+    const { attached, problems } = await attachFiles(files);
+    for (const problem of problems) onProblem(problem);
+    const current = latestAttachments.current;
+    const fresh = attached.filter(
+      (attachment, index) =>
+        !current.some((existing) => existing.path === attachment.path) &&
+        attached.findIndex((other) => other.path === attachment.path) === index,
+    );
+    const room = Math.max(0, MAX_CHAT_ATTACHMENTS - current.length);
+    if (fresh.length > room) onProblem(`A message can carry up to ${MAX_CHAT_ATTACHMENTS} files.`);
+    if (room > 0 && fresh.length > 0) changeAttachments([...current, ...fresh.slice(0, room)]);
+  }
+
+  /** Attaches `files` after any attaching under way, one batch at a time, so the limit holds across quick pastes. */
+  function attach(files: readonly File[]): void {
+    if (files.length === 0) return;
+    setPendingAttaches((count) => count + 1);
+    attachQueue.current = attachQueue.current
+      .then(() => attachNow(files))
+      .catch((error: unknown) => onProblem(error instanceof Error ? error.message : String(error)))
+      .finally(() => setPendingAttaches((count) => count - 1));
+  }
 
   async function submit(event?: FormEvent): Promise<void> {
     event?.preventDefault();
-    if (draft.trim() === '' || isSending || !isEnabled) return;
+    if (!hasContent || isSending || isAttaching || !isEnabled) return;
     setIsSending(true);
-    const isSent = await onSend(draft);
+    const sentPaths = attachments.map((attachment) => attachment.path);
+    const isSent = await onSend(messageWithAttachments(draft, sentPaths));
     setIsSending(false);
-    if (isSent) onDraftChange('');
+    if (isSent) {
+      onDraftChange('');
+      changeAttachments(latestAttachments.current.filter((attachment) => !sentPaths.includes(attachment.path)));
+    }
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
@@ -463,23 +624,80 @@ function Composer({
     }
   }
 
+  function onPaste(event: ClipboardEvent<HTMLTextAreaElement>): void {
+    const files = Array.from(event.clipboardData.files);
+    if (files.length === 0) return;
+    const isTextWithPicture =
+      event.clipboardData.getData('text/plain').trim() !== '' && files.every((file) => pathOfFile(file) === '');
+    if (isTextWithPicture) return;
+    event.preventDefault();
+    attach(files);
+  }
+
+  function onDragOver(event: DragEvent<HTMLFormElement>): void {
+    if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+  }
+
+  function onDrop(event: DragEvent<HTMLFormElement>): void {
+    const files = Array.from(event.dataTransfer.files);
+    if (files.length === 0) return;
+    event.preventDefault();
+    attach(files);
+  }
+
   return (
-    <form className={styles.composer} onSubmit={(event) => void submit(event)}>
-      <textarea
-        ref={inputRef}
-        className={styles.input}
-        aria-label="Message"
-        placeholder={isEnabled ? 'Reply to Claude…' : 'Claude can’t take a message right now'}
-        rows={3}
-        value={draft}
-        readOnly={!isEnabled}
-        aria-disabled={!isEnabled}
-        onChange={(event) => onDraftChange(event.target.value)}
-        onKeyDown={onKeyDown}
-      />
-      <Button type="submit" variant="primary" disabled={!isEnabled || isSending || draft.trim() === ''}>
-        Send
-      </Button>
+    <form className={styles.composer} onSubmit={(event) => void submit(event)} onDragOver={onDragOver} onDrop={onDrop}>
+      {(attachments.length > 0 || isAttaching) && (
+        <ul className={styles.attachments} aria-label="Attached files">
+          {attachments.map((attachment) => (
+            <li key={attachment.path} className={styles.attachment} title={attachment.path}>
+              {attachment.preview !== null ? (
+                <img className={styles.attachmentPreview} src={attachment.preview} alt="" />
+              ) : (
+                <span className={styles.attachmentIcon} aria-hidden="true">
+                  📄
+                </span>
+              )}
+              <span className={styles.attachmentName}>{attachment.name}</span>
+              <button
+                type="button"
+                className={styles.attachmentRemove}
+                aria-label={`Remove ${attachment.name}`}
+                onClick={() =>
+                  changeAttachments(latestAttachments.current.filter((item) => item.path !== attachment.path))
+                }
+              >
+                ✕
+              </button>
+            </li>
+          ))}
+          {isAttaching && (
+            <li className={styles.attachment} role="status">
+              Attaching…
+            </li>
+          )}
+        </ul>
+      )}
+      <div className={styles.composerRow}>
+        <textarea
+          ref={inputRef}
+          className={styles.input}
+          aria-label="Message"
+          placeholder={
+            isEnabled ? 'Reply to Claude… paste or drop files to attach them' : 'Claude can’t take a message right now'
+          }
+          rows={3}
+          value={draft}
+          readOnly={!isEnabled}
+          aria-disabled={!isEnabled}
+          onChange={(event) => onDraftChange(event.target.value)}
+          onKeyDown={onKeyDown}
+          onPaste={onPaste}
+        />
+        <Button type="submit" variant="primary" disabled={!isEnabled || isSending || isAttaching || !hasContent}>
+          Send
+        </Button>
+      </div>
     </form>
   );
 }

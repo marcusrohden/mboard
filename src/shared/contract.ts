@@ -14,6 +14,7 @@ import type {
   ChatKey,
   LocalDate,
   LocalDateTime,
+  QuestionAnswerRequest,
   NewTaskInput,
   ProfileId,
   ProfileList,
@@ -43,6 +44,12 @@ export type {
   ChatCommand,
   ChatEntry,
   ChatKey,
+  ChatQuestion,
+  ChatQuestionAnswer,
+  ChatQuestionEntry,
+  ChatQuestionOption,
+  QuestionAnswerRequest,
+  QuestionChoice,
   HandoffStage,
   HerdrAgentStatus,
   AgentSession,
@@ -278,6 +285,16 @@ export interface MboardInvokeApi {
   answerAgentChat(key: string, keys: ChatKey[], shown: string): Promise<void>;
   /** Compacts or clears the session, or hands off to a fresh session and clears this one. */
   commandAgentChat(key: string, command: ChatCommand): Promise<void>;
+  /**
+   * Answers the question Claude is waiting on in the session, through Herdr: picks one of its answers, or writes the
+   * person's own. Main checks first that the session still waits on that question and its terminal shows it.
+   */
+  answerAgentQuestion(key: string, answer: QuestionAnswerRequest): Promise<void>;
+  /**
+   * Saves a picture pasted into the chat that has no file of its own, such as a screenshot, and resolves with the
+   * saved file's absolute path, for the message to name (ADR 0032).
+   */
+  saveChatImage(type: string, bytes: Uint8Array): Promise<string>;
   /** The Claude config folders a new agent can run under (ADR 0029). */
   getAgentStartChoices(): Promise<AgentStartChoices>;
   /** Asks for the folder to start an agent in with the system's folder picker. Resolves `null` when cancelled. */
@@ -425,6 +442,8 @@ export const IPC = {
     interruptAgentChat: 'chat:interruptAgentChat',
     answerAgentChat: 'chat:answerAgentChat',
     commandAgentChat: 'chat:commandAgentChat',
+    answerAgentQuestion: 'chat:answerAgentQuestion',
+    saveChatImage: 'chat:saveChatImage',
     getAgentStartChoices: 'agents:getAgentStartChoices',
     pickAgentFolder: 'agents:pickAgentFolder',
     chooseAgentStartFolder: 'agents:chooseAgentStartFolder',
@@ -472,3 +491,9 @@ export type InvokeChannelMap = {
 export type EventChannelMap = {
   [Event in EventName as (typeof IPC.events)[Event]]: MboardEventPayloads[Event];
 };
+
+/** What the preload script exposes besides the IPC bridge, as `window.mboardFiles`: the paths of pasted files. */
+export interface MboardFiles {
+  /** Where `file` lives on disk, or `''` for one with no file of its own, such as a pasted screenshot. */
+  pathOf(file: File): string;
+}

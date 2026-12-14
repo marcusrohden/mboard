@@ -2,13 +2,29 @@
  * The conversation of an agent session as the chat drawer shows it (ADR 0027): the person's messages, Claude's
  * replies, and a line per tool call, read from the session's transcript. These are the pure rules.
  */
+import { QUESTION_TOOL_NAME, readAnswers, readQuestions, type ChatQuestion } from './agentQuestions';
 import { summariseToolInput, withoutHarnessBlocks, withoutPastedText } from './agentSessions';
+
+/** How the person answered Claude's questions: with their answers by question, or by declining them. */
+export type ChatQuestionAnswer = { kind: 'answered'; answers: Readonly<Record<string, string>> } | { kind: 'declined' };
+
+/** Claude asking the person questions with its question tool, and their answer once they gave one. */
+export interface ChatQuestionEntry {
+  kind: 'question';
+  id: string;
+  /** The tool call's id, which its result names. */
+  toolUseId: string | null;
+  questions: ChatQuestion[];
+  answer: ChatQuestionAnswer | null;
+  at: number | null;
+}
 
 /** One line of the conversation. `id` is stable across reads, so a view can key on it. */
 export type ChatEntry =
   | { kind: 'you'; id: string; text: string; at: number | null }
   | { kind: 'claude'; id: string; text: string; at: number | null }
   | { kind: 'tool'; id: string; name: string; summary: string | null; at: number | null }
+  | ChatQuestionEntry
   | { kind: 'compacted'; id: string; at: number | null };
 
 /** The most lines kept: the latest, since the drawer is for what's going on now. */
@@ -122,6 +138,11 @@ function linesOf(entry: Entry): ChatEntry[] {
     if (block['type'] === 'text' && typeof block['text'] === 'string' && block['text'].trim() !== '') {
       return [{ kind: 'claude', id: idOf(entry, index), text: block['text'].trim(), at }];
     }
+    const questions = block['name'] === QUESTION_TOOL_NAME ? readQuestions(block['input']) : null;
+    if (block['type'] === 'tool_use' && questions !== null) {
+      const toolUseId = typeof block['id'] === 'string' ? block['id'] : null;
+      return [{ kind: 'question', id: idOf(entry, index), toolUseId, questions, answer: null, at }];
+    }
     if (block['type'] === 'tool_use' && typeof block['name'] === 'string') {
       return [
         { kind: 'tool', id: idOf(entry, index), name: block['name'], summary: summariseToolInput(block['input']), at },
@@ -131,14 +152,58 @@ function linesOf(entry: Entry): ChatEntry[] {
   });
 }
 
+/** How a tool result answers a question: declined when it is an error, else with the answers recorded beside it. */
+function answerOf(entry: Entry, result: Entry): ChatQuestionAnswer {
+  if (result['is_error'] === true) return { kind: 'declined' };
+  return { kind: 'answered', answers: readAnswers(entry['toolUseResult']) ?? {} };
+}
+
+/** The ids of the tool calls `entry` returns results for, by id. */
+function toolResultsOf(entry: Entry): Map<string, Entry> {
+  const results = new Map<string, Entry>();
+  if (entry['type'] !== 'user' || entry['isSidechain'] === true) return results;
+  for (const block of blocksOf(entry)) {
+    if (block['type'] === 'tool_result' && typeof block['tool_use_id'] === 'string') {
+      results.set(block['tool_use_id'], block);
+    }
+  }
+  return results;
+}
+
 /**
  * Folds newly appended transcript entries, oldest first, into the conversation so far, keeping the latest
- * `MAX_CHAT_ENTRIES` lines. Returns a new list and never changes its inputs.
+ * `MAX_CHAT_ENTRIES` lines: each question Claude asks with its question tool is marked answered, or declined, once
+ * its result comes. Returns a new list and never changes its inputs.
  */
 export function foldChat(previous: readonly ChatEntry[], entries: readonly unknown[]): ChatEntry[] {
-  const added = entries.flatMap((entry) => (isRecord(entry) ? linesOf(entry) : []));
-  if (added.length === 0) return [...previous];
-  return [...previous, ...added].slice(-MAX_CHAT_ENTRIES);
+  const lines = [...previous];
+  const unanswered = new Map<string, number>();
+  lines.forEach((line, index) => {
+    if (line.kind === 'question' && line.answer === null && line.toolUseId !== null)
+      unanswered.set(line.toolUseId, index);
+  });
+  for (const entry of entries) {
+    if (!isRecord(entry)) continue;
+    for (const line of linesOf(entry)) {
+      if (line.kind === 'question' && line.toolUseId !== null) unanswered.set(line.toolUseId, lines.length);
+      lines.push(line);
+    }
+    if (unanswered.size === 0) continue;
+    for (const [toolUseId, result] of toolResultsOf(entry)) {
+      const index = unanswered.get(toolUseId);
+      const line = index === undefined ? undefined : lines[index];
+      if (index === undefined || line?.kind !== 'question') continue;
+      lines[index] = { ...line, answer: answerOf(entry, result) };
+      unanswered.delete(toolUseId);
+    }
+  }
+  return lines.slice(-MAX_CHAT_ENTRIES);
+}
+
+/** The questions Claude is waiting on the person to answer: the latest it asked, while it has no answer. */
+export function openQuestionOf(entries: readonly ChatEntry[]): ChatQuestionEntry | null {
+  const latest = entries.findLast((entry): entry is ChatQuestionEntry => entry.kind === 'question');
+  return latest !== undefined && latest.answer === null ? latest : null;
 }
 
 /**

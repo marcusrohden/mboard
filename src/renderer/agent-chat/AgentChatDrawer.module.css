@@ -183,9 +183,68 @@
 }
 
 .composer {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.composerRow {
   display: flex;
   align-items: flex-end;
   gap: var(--space-2);
+}
+
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 2px var(--space-1) 2px 2px;
+  border: 1px solid color-mix(in srgb, var(--chat-hue) 50%, var(--color-border));
+  border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--chat-hue) 10%, var(--color-surface));
+  font-size: var(--font-size-small);
+}
+
+.attachmentPreview {
+  width: 28px;
+  height: 28px;
+  border-radius: 3px;
+  object-fit: cover;
+}
+
+.attachmentIcon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+}
+
+.attachmentName {
+  overflow: hidden;
+  max-width: 180px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachmentRemove {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+}
+
+.attachmentRemove:hover {
+  color: var(--color-text);
 }
 
 .input {
@@ -222,4 +281,57 @@
 .input[aria-disabled='true'] {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.question {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 92%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px dashed color-mix(in srgb, var(--chat-hue) 60%, transparent);
+  border-radius: var(--radius-medium);
+  background: color-mix(in srgb, var(--chat-hue) 6%, var(--color-surface));
+}
+
+.questionItem {
+  display: grid;
+  gap: 2px;
+}
+
+.questionItem p {
+  margin: 0;
+}
+
+.questionHeader {
+  justify-self: start;
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--chat-hue) 30%, var(--color-surface));
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+.questionText {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.questionAnswer {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  overflow-wrap: anywhere;
+}
+
+.question[data-answered='true'] .questionAnswer {
+  color: var(--color-text);
+}
+
+.terminal {
+  flex: none;
+}
+
+.terminalSummary {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  cursor: default;
 }

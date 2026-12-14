@@ -76,6 +76,9 @@ function fakeHerdr(status: HerdrAgentStatus = 'idle') {
         failIfAsked('sendKeys');
         pressed.push([...keys]);
       },
+      typeText: async (_paneId: string, text: string) => {
+        pressed.push([`text:${text}`]);
+      },
       screen: async () => terminal.screen,
     },
   };
@@ -115,6 +118,7 @@ function createService(
     handoffTimeoutMs: 1000,
     handoffClearTimeoutMs: CLEAR_TIMEOUT_MS,
     handoffStepMs: 60_000,
+    answerStepMs: 0,
   });
   notices = [];
   chat.onNotice((notice) => notices.push(notice));
@@ -286,6 +290,56 @@ describe('AgentChatService', () => {
     await expect(chat.answer(KEY(), ['1'], shown)).rejects.toThrow(ChatMessage.screenChanged);
     await chat.answer(KEY(), ['esc'], shown);
     expect(fake.pressed).toEqual([['esc']]);
+    chat.close();
+  });
+
+  it('answers the question Claude asked by its number or in the person’s own words, only while the terminal shows it', async () => {
+    const fake = fakeHerdr('blocked');
+    await appendFile(
+      transcript,
+      line({
+        type: 'assistant',
+        uuid: 'a-ask',
+        timestamp: new Date().toISOString(),
+        message: {
+          model: 'claude-opus-5-5',
+          stop_reason: 'tool_use',
+          content: [
+            {
+              type: 'tool_use',
+              id: 'toolu_q',
+              name: 'AskUserQuestion',
+              input: {
+                questions: [
+                  {
+                    question: 'Which layout?',
+                    header: 'Layout',
+                    multiSelect: false,
+                    options: [
+                      { label: 'City', description: 'The street' },
+                      { label: 'HQ', description: 'The room' },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      }),
+    );
+    fake.terminal.screen = 'Which layout?\n❯ 1. City\n  2. HQ\n  3. Type something else';
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    const answer = (choice: { kind: 'option'; index: number } | { kind: 'own'; text: string }, toolUseId = 'toolu_q') =>
+      chat.answerQuestion(KEY(), { toolUseId, questionIndex: 0, choice });
+
+    await answer({ kind: 'option', index: 1 });
+    await answer({ kind: 'own', text: 'Both' });
+    await expect(answer({ kind: 'option', index: 2 })).rejects.toThrow(ChatMessage.noSuchAnswer);
+    await expect(answer({ kind: 'option', index: 0 }, 'toolu_other')).rejects.toThrow(ChatMessage.questionGone);
+    fake.terminal.screen = 'Review your answers\n❯ 1. Submit answers';
+    await expect(answer({ kind: 'option', index: 0 })).rejects.toThrow(ChatMessage.questionNotShown);
+    expect(fake.pressed).toEqual([['2'], ['3'], ['text:Both'], ['enter']]);
     chat.close();
   });
 

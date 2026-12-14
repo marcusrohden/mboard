@@ -1,12 +1,17 @@
 import {
+  CHAT_KEYS,
   MAX_CHAT_MESSAGE_LENGTH,
   foldChat,
   hasControlCharacters,
+  isQuestionPickable,
+  openQuestionOf,
+  questionShownOn,
   type AgentChatSnapshot,
   type AgentSessionRecord,
   type ChatCommand,
   type ChatEntry,
   type ChatKey,
+  type QuestionAnswerRequest,
 } from '../../domain';
 import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError } from '../agent-sessions/herdr';
 import { TranscriptLocator } from '../agent-sessions/transcript-locator';
@@ -16,7 +21,7 @@ import type { HerdrAgent, HerdrAgents } from './herdr-agents';
 
 /** What the chat service needs from the rest of main. Timings are in milliseconds. */
 export interface AgentChatServiceOptions {
-  herdr: Pick<HerdrAgents, 'findBySession' | 'get' | 'prompt' | 'sendKeys' | 'screen'>;
+  herdr: Pick<HerdrAgents, 'findBySession' | 'get' | 'prompt' | 'sendKeys' | 'typeText' | 'screen'>;
   /** The record of the session with this key, as the Agents view last saw it. */
   recordOf(key: string): AgentSessionRecord | undefined;
   /** A clock that always runs, for watch periods and handoff time limits. */
@@ -28,9 +33,11 @@ export interface AgentChatServiceOptions {
   handoffStepMs?: number;
   handoffTimeoutMs?: number;
   handoffClearTimeoutMs?: number;
+  /** How long to give the terminal to draw between the steps of writing an answer: picking the row, typing, Enter. */
+  answerStepMs?: number;
 }
 
-const DEFAULTS = { pollMs: 1000, watchMs: 30_000, lookupMs: 10_000 };
+const DEFAULTS = { pollMs: 1000, watchMs: 30_000, lookupMs: 10_000, answerStepMs: 150 };
 const MAX_CONTINUATIONS = 16;
 
 export const ChatMessage = {
@@ -50,6 +57,10 @@ export const ChatMessage = {
   handoffCleared: 'The handoff has already cleared the session. Wait for it to finish.',
   actionRunning: 'Wait for the last action to finish.',
   screenChanged: 'The prompt changed since you saw it. Check it and answer again.',
+  questionGone: 'Claude isn’t waiting on that question any more.',
+  questionNotShown: 'The terminal isn’t showing that question now. Check it and answer again.',
+  questionNotPickable: 'Answer this question with the terminal keys.',
+  noSuchAnswer: 'That answer isn’t one Claude offered.',
 };
 
 interface Watched {
@@ -89,6 +100,14 @@ function sameScreen(one: string, other: string): boolean {
       .join('\n')
       .trimEnd();
   return steady(one) === steady(other);
+}
+
+/** The key that types the digit `digit`, from 1 to 9: how the terminal's question prompt picks a row. */
+function numberKey(digit: number): ChatKey {
+  const key = String(digit);
+  const found = CHAT_KEYS.find((candidate) => candidate === key);
+  if (found === undefined) throw new Error(ChatMessage.questionNotPickable);
+  return found;
 }
 
 function configDirOf(key: string): string {
@@ -224,6 +243,40 @@ export class AgentChatService {
         if (!isSeen) throw new Error(ChatMessage.screenChanged);
       }
       await this.#sendKeys(agent, keys);
+    });
+  }
+
+  /**
+   * Answers the question Claude is waiting on, as the person would at the terminal: the answer's number picks it, and
+   * the number of the row after Claude's answers, the person's own, then their words and Enter, write one. Only while
+   * the followed session waits on that very question call, the question can be picked by number, and the terminal
+   * shows that question, so an answer can't land on a prompt the person never saw.
+   */
+  async answerQuestion(key: string, request: QuestionAnswerRequest): Promise<void> {
+    await this.#act(key, async (agent) => {
+      if (agent.status !== 'blocked') throw new Error(ChatMessage.notBlocked);
+      await this.poll();
+      const watched = this.#watched?.key === key ? this.#watched : null;
+      const open = watched === null ? null : openQuestionOf(watched.entries);
+      if (open === null || open.toolUseId !== request.toolUseId) throw new Error(ChatMessage.questionGone);
+      const question = open.questions[request.questionIndex];
+      if (question === undefined) throw new Error(ChatMessage.questionGone);
+      if (!isQuestionPickable(question)) throw new Error(ChatMessage.questionNotPickable);
+      const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+      if (screen === null || questionShownOn(open.questions, screen) !== request.questionIndex) {
+        throw new Error(ChatMessage.questionNotShown);
+      }
+      const { choice } = request;
+      if (choice.kind === 'option') {
+        if (choice.index >= question.options.length) throw new Error(ChatMessage.noSuchAnswer);
+        await this.#sendKeys(agent, [numberKey(choice.index + 1)]);
+        return;
+      }
+      await this.#sendKeys(agent, [numberKey(question.options.length + 1)]);
+      await this.#pause();
+      await this.#typeText(agent, choice.text);
+      await this.#pause();
+      await this.#sendKeys(agent, ['enter']);
     });
   }
 
@@ -450,6 +503,18 @@ export class AgentChatService {
     }
   }
 
+  async #typeText(agent: HerdrAgent, text: string): Promise<void> {
+    try {
+      await this.#options.herdr.typeText(agent.paneId, text);
+    } catch (error) {
+      throw messageOf(error);
+    }
+  }
+
+  #pause(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, this.#options.answerStepMs));
+  }
+
   async #sendKeys(agent: HerdrAgent, keys: readonly ChatKey[]): Promise<void> {
     try {
       await this.#options.herdr.sendKeys(agent.paneId, keys);
@@ -491,6 +556,7 @@ export class AgentChatService {
       snapshot.entries.length,
       snapshot.entries.at(-1)?.id,
       snapshot.entries[0]?.id,
+      snapshot.entries.filter((entry) => entry.kind === 'question' && entry.answer !== null).length,
       snapshot.status,
       snapshot.screen,
       snapshot.handoff,

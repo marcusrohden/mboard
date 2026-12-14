@@ -21,6 +21,7 @@ import {
   readAgentPromptId,
   readAgentSessionKey,
   readChatCommand,
+  readChatImage,
   readChatKeys,
   readChatScreen,
   readAgentStartRequest,
@@ -44,6 +45,7 @@ import {
   readTaskEdit,
   readTaskId,
   readText,
+  readQuestionAnswerRequest,
 } from './argument-validation';
 
 /** The services and native actions the invoke handlers delegate to. */
@@ -57,6 +59,8 @@ export interface InvokeHandlerDependencies {
   agentPrompts: AgentPromptStore;
   agentSessions: AgentSessions;
   agentChat: AgentChat;
+  /** Saves pictures pasted into the chat that have no file of their own (ADR 0032). */
+  chatImages: { save(type: string, bytes: Uint8Array): Promise<string> };
   agentStarter: AgentStarting;
   appUpdates: AppUpdates;
   /** Claims a pending request from the menu to open Settings. */
@@ -236,7 +240,7 @@ function agentStartHandlers({ agentStarter }: InvokeHandlerDependencies) {
   };
 }
 
-function agentChatHandlers({ agentChat }: InvokeHandlerDependencies) {
+function agentChatHandlers({ agentChat, chatImages }: InvokeHandlerDependencies) {
   return {
     watchAgentChat: async (...args: unknown[]) => agentChat.watch(readAgentSessionKey(expectArguments(args, 1)[0])),
     unwatchAgentChat: withoutArguments(() => agentChat.unwatch()),
@@ -253,6 +257,15 @@ function agentChatHandlers({ agentChat }: InvokeHandlerDependencies) {
     commandAgentChat: async (...args: unknown[]) => {
       const [key, command] = expectArguments(args, 2);
       await agentChat.command(readAgentSessionKey(key), readChatCommand(command));
+    },
+    answerAgentQuestion: async (...args: unknown[]) => {
+      const [key, answer] = expectArguments(args, 2);
+      await agentChat.answerQuestion(readAgentSessionKey(key), readQuestionAnswerRequest(answer));
+    },
+    saveChatImage: async (...args: unknown[]) => {
+      const [type, bytes] = expectArguments(args, 2);
+      const image = readChatImage(type, bytes);
+      return chatImages.save(image.type, image.bytes);
     },
   };
 }
