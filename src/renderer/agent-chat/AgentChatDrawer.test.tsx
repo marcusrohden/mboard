@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { emptyAgentSessionActivity } from '../../domain';
 import type { AgentChatSnapshot, AgentSession } from '../../shared/contract';
 import { AGENTS_LAYOUT_STORAGE_KEY } from '../agent-sessions/use-agents-layout';
-import { PENDING_MESSAGE_MS } from './AgentChatDrawer';
+import { PENDING_MESSAGE_MS, SETTLED_QUESTION_MS } from './AgentChatDrawer';
 import { CHAT_WATCH_RENEW_MS } from './use-agent-chat';
 import { CHAT_WIDTH_STORAGE_KEY, DEFAULT_CHAT_WIDTH, MIN_CHAT_WIDTH } from './use-chat-width';
 import { useDomEnvironment } from '../testing/dom-environment';
@@ -257,22 +257,89 @@ describe('the chat drawer', () => {
       expect(isOpen()).toBe(false);
     });
 
-    it('does nothing on Esc while an answer is under way, or when Esc is held down', async () => {
+    it('does nothing on Esc while an answer is under way', async () => {
       const { drawer, fake, user } = await openChat(asking);
       let finish = (): void => undefined;
       fake.api.answerAgentQuestion.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
-      const option = drawer.getByRole('button', { name: 'mboard' });
-      await user.click(option);
+      await user.click(drawer.getByRole('button', { name: 'mboard' }));
+      drawer.getByRole('textbox', { name: 'Your own answer' }).focus();
       await user.keyboard('{Escape}');
       expect(fake.api.answerAgentQuestion).toHaveBeenCalledOnce();
-      expect(document.activeElement).toBe(option);
       expect(isOpen()).toBe(true);
       act(() => finish());
+    });
 
-      fake.api.answerAgentQuestion.mockClear();
-      act(() => fake.pushAgentChat({ ...asking, entries: [...asking.entries] }));
-      fireEvent.keyDown(drawer.getByRole('textbox', { name: 'Your own answer' }), { key: 'Escape', repeat: true });
+    it('does nothing on Esc held down, neither declining nor, once declined, closing', async () => {
+      const { drawer, fake, user } = await openChat(asking);
+      const ownAnswer = drawer.getByRole('textbox', { name: 'Your own answer' });
+      fireEvent.keyDown(ownAnswer, { key: 'Escape', repeat: true });
       expect(fake.api.answerAgentQuestion).not.toHaveBeenCalled();
+      expect(isOpen()).toBe(true);
+
+      await user.click(drawer.getByRole('button', { name: 'Cancel the question' }));
+      const box = drawer.getByRole('textbox', { name: 'Message' });
+      await waitFor(() => expect(document.activeElement).toBe(box));
+      fireEvent.keyDown(box, { key: 'Escape', repeat: true });
+      expect(isOpen()).toBe(true);
+      expect(fake.api.answerAgentQuestion).toHaveBeenCalledOnce();
+    });
+
+    it('settles a card only for a few seconds', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const { drawer, user } = await openChat(asking);
+        const cancel = drawer.getByRole('button', { name: 'Cancel the question' }) as HTMLButtonElement;
+        await user.click(cancel);
+        await waitFor(() => expect(cancel.disabled).toBe(true));
+        act(() => vi.advanceTimersByTime(SETTLED_QUESTION_MS));
+        await waitFor(() => expect(cancel.disabled).toBe(false));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('settles only the question answered, so the next question of the same call can be answered at once', async () => {
+      const two = {
+        ...asking,
+        entries: asking.entries.map((entry) =>
+          entry.kind === 'question'
+            ? {
+                ...entry,
+                questions: [
+                  ...entry.questions,
+                  {
+                    header: 'Ship',
+                    question: 'Ship it now?',
+                    options: [
+                      { label: 'Yes', description: null },
+                      { label: 'No', description: null },
+                    ],
+                    isMultiSelect: false,
+                  },
+                ],
+              }
+            : entry,
+        ),
+      };
+      const { drawer, fake, user } = await openChat(two);
+      await user.click(drawer.getByRole('button', { name: 'mboard' }));
+      await waitFor(() =>
+        expect((drawer.getByRole('button', { name: 'Cancel the question' }) as HTMLButtonElement).disabled).toBe(true),
+      );
+      expect(document.activeElement).toBe(drawer.getByRole('region', { name: 'Which project?' }));
+      act(() => fake.pushAgentChat({ ...two, screen: 'Ship it now?\n❯ 1. Yes\n  2. No\n  3. Type something else' }));
+      await waitFor(() =>
+        expect((drawer.getByRole('button', { name: 'Cancel the question' }) as HTMLButtonElement).disabled).toBe(false),
+      );
+    });
+
+    it('gives focus back to the answer picked when main refuses it', async () => {
+      const { drawer, fake, user } = await openChat(asking);
+      fake.api.answerAgentQuestion.mockRejectedValueOnce(new Error('Claude isn’t waiting on that question any more.'));
+      const option = drawer.getByRole('button', { name: 'mboard' });
+      await user.click(option);
+      expect(await screen.findByText('Claude isn’t waiting on that question any more.')).toBeTruthy();
+      await waitFor(() => expect(document.activeElement).toBe(option));
     });
 
     it('closes on Esc at a prompt the card doesn’t show, such as a permission, leaving the prompt alone', async () => {

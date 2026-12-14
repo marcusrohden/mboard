@@ -203,7 +203,10 @@ export function AgentChatDrawer({
   const waitingScreen = status === 'blocked' ? (chat?.screen ?? null) : null;
   const shownQuestion = waitingScreen === null ? null : shownQuestionOf(chat?.entries ?? [], waitingScreen);
   const [settledQuestion, setSettledQuestion] = useState<string | null>(null);
-  const isQuestionSettled = shownQuestion !== null && settledQuestion === questionKeyOf(shownQuestion);
+  const isQuestionSettled =
+    shownQuestion !== null && settledQuestion === questionKey(shownQuestion.toolUseId, shownQuestion.activeIndex);
+  const cardRef = useRef<HTMLElement>(null);
+  const answerFocusRef = useRef<{ origin: Element | null; isAnswered: boolean } | null>(null);
 
   useEffect(() => {
     if (focusRequest !== null) (inputRef.current ?? titleRef.current)?.focus();
@@ -261,17 +264,29 @@ export function AgentChatDrawer({
     return () => clearTimeout(timer);
   }, [settledQuestion]);
 
+  useEffect(() => {
+    const after = answerFocusRef.current;
+    if (inFlight !== null || after === null) return;
+    answerFocusRef.current = null;
+    if (!isFocusLost()) return;
+    const { origin, isAnswered } = after;
+    const isOriginBack = !isAnswered && origin instanceof HTMLElement && origin.isConnected;
+    (isOriginBack ? origin : (cardRef.current ?? titleRef.current))?.focus();
+  }, [inFlight]);
+
   /**
    * Answers or declines the question the card shows. Once main has, the card is settled for a few seconds while the
-   * terminal moves on, so a second press, or Esc meant to close the drawer, can't reach the terminal.
+   * terminal moves on, so a second press, or Esc meant to close the drawer, can't reach the terminal. If the button
+   * pressed lost focus while it was disabled, focus goes back to it when main refused, or else to the card.
    */
   async function answerQuestion(request: Parameters<MboardApi['answerAgentQuestion']>[1]): Promise<boolean> {
     if (inFlight !== null) return false;
+    const origin = document.activeElement;
     setInFlight('answer');
     const isAnswered = await run(() => getMboardApi().answerAgentQuestion(chatKey, request));
+    if (isAnswered) setSettledQuestion(questionKey(request.toolUseId, request.questionIndex));
+    answerFocusRef.current = { origin, isAnswered };
     setInFlight(null);
-    if (isAnswered) setSettledQuestion(`${request.toolUseId}:${request.questionIndex}`);
-    if (isFocusLost()) titleRef.current?.focus();
     return isAnswered;
   }
 
@@ -299,8 +314,9 @@ export function AgentChatDrawer({
     if (isTextField && target.value !== '') return;
     if (target === inputRef.current && attachments.length > 0) return;
     event.preventDefault();
+    if (shownQuestion !== null && event.repeat) return;
     if (shownQuestion === null || isQuestionSettled) onClose();
-    else if (!event.repeat && inFlight === null) void cancelQuestion(shownQuestion);
+    else if (inFlight === null) void cancelQuestion(shownQuestion);
   }
 
   const isHandingOff = chat?.handoff != null;
@@ -388,7 +404,10 @@ export function AgentChatDrawer({
             void runOnce('answer', () => getMboardApi().answerAgentChat(chatKey, keys, shown))
           }
           onAnswerQuestion={(toolUseId, questionIndex, choice) => answerQuestion({ toolUseId, questionIndex, choice })}
-          onCancelQuestion={(shown) => void cancelQuestion(shown)}
+          onCancelQuestion={() => {
+            if (shownQuestion !== null) void cancelQuestion(shownQuestion);
+          }}
+          cardRef={cardRef}
           questionHook={chat?.questionHook ?? null}
           onSetUpQuestionHook={() => setConfirmingHook(true)}
         />
@@ -597,9 +616,9 @@ interface ShownQuestion {
   active: ChatQuestion;
 }
 
-/** Which question of which call `shown` is, to tell whether the drawer has just answered it. */
-function questionKeyOf({ toolUseId, activeIndex }: ShownQuestion): string {
-  return `${toolUseId}:${activeIndex}`;
+/** Which question of which question call, as a key: to tell whether the drawer has just answered it, or for React. */
+function questionKey(toolUseId: string, questionIndex: number): string {
+  return `${toolUseId}:${questionIndex}`;
 }
 
 /**
@@ -627,6 +646,7 @@ function WaitingPrompt({
   onAnswerKeys,
   onAnswerQuestion,
   onCancelQuestion,
+  cardRef,
   questionHook,
   onSetUpQuestionHook,
 }: {
@@ -635,8 +655,10 @@ function WaitingPrompt({
   isEnabled: boolean;
   onAnswerKeys: (keys: ChatKey[], shown: string) => void;
   onAnswerQuestion: (toolUseId: string, questionIndex: number, choice: QuestionChoice) => Promise<boolean>;
-  /** Declines the question `shown`, as Esc does in the terminal, so the person can tell Claude something else. */
-  onCancelQuestion: (shown: ShownQuestion) => void;
+  /** Declines the question shown, as Esc does in the terminal, so the person can tell Claude something else. */
+  onCancelQuestion: () => void;
+  /** The question card, for the drawer to move focus to. */
+  cardRef: RefObject<HTMLElement | null>;
   questionHook: QuestionHookStatus | null;
   onSetUpQuestionHook: () => void;
 }) {
@@ -659,9 +681,10 @@ function WaitingPrompt({
           void onAnswerQuestion(toolUseId, questionIndex, { kind: 'option', index: optionIndex })
         }
         onWrite={(questionIndex, text) => onAnswerQuestion(toolUseId, questionIndex, { kind: 'own', text })}
-        onCancel={() => onCancelQuestion(shown)}
+        onCancel={onCancelQuestion}
+        cardRef={cardRef}
       />
-      <details key={`${toolUseId}:${activeIndex}`} className={styles.terminal} open={!isQuestionPickable(active)}>
+      <details key={questionKey(toolUseId, activeIndex)} className={styles.terminal} open={!isQuestionPickable(active)}>
         <summary className={styles.terminalSummary}>Answer in the terminal</summary>
         <BlockedPrompt screen={screen} isEnabled={isEnabled} onAnswer={onAnswerKeys} />
       </details>

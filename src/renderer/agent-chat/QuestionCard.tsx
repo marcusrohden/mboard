@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent, type RefObject } from 'react';
 import { MAX_QUESTION_ANSWER_LENGTH, isQuestionPickable, type ChatQuestion } from '../../domain';
 import { ShortcutHint } from '../shortcuts/shortcuts';
 import { Button } from '../ui/Button';
@@ -16,6 +16,8 @@ interface QuestionCardProps {
   onWrite: (questionIndex: number, text: string) => Promise<boolean>;
   /** Declines the question, as Esc does in the terminal, so the person can tell Claude something else. */
   onCancel: () => void;
+  /** The card itself, which takes focus when the drawer moves it here. */
+  cardRef?: RefObject<HTMLElement | null>;
 }
 
 /**
@@ -24,13 +26,21 @@ interface QuestionCardProps {
  * one the terminal shows, and how far along it is. A question whose answers can't be picked by number, such as one
  * that takes several, lists them, and is answered with the terminal's keys. Cancel, or Esc, declines it.
  */
-export function QuestionCard({ questions, activeIndex, isEnabled, onPick, onWrite, onCancel }: QuestionCardProps) {
+export function QuestionCard({
+  questions,
+  activeIndex,
+  isEnabled,
+  onPick,
+  onWrite,
+  onCancel,
+  cardRef,
+}: QuestionCardProps) {
   const question = questions[activeIndex];
   const headingId = useId();
   if (question === undefined) return null;
   const isPickableQuestion = isQuestionPickable(question);
   return (
-    <section className={styles.card} aria-labelledby={headingId}>
+    <section ref={cardRef} className={styles.card} aria-labelledby={headingId} tabIndex={-1}>
       <div className={styles.head}>
         {question.header !== null && <span className={styles.header}>{question.header}</span>}
         {questions.length > 1 && (

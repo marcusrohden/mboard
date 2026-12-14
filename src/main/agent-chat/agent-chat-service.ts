@@ -328,6 +328,7 @@ export class AgentChatService {
         throw new Error(ChatMessage.questionNotShown);
       }
       if (choice.kind === 'decline') {
+        this.#handoffs.cancel(agent.paneId);
         await this.#sendKeys(agent, ['esc']);
         return;
       }

@@ -288,7 +288,8 @@ export interface MboardInvokeApi {
   commandAgentChat(key: string, command: ChatCommand): Promise<void>;
   /**
    * Answers the question Claude is waiting on in the session, through Herdr: picks one of its answers, writes the
-   * person's own, or declines it with Esc (ADR 0042). Main checks first that the session still waits on that question and its terminal shows it.
+   * person's own, or declines it with Esc (ADR 0042). Main checks first that the session still waits on that question
+   * and its terminal shows it.
    */
   answerAgentQuestion(key: string, answer: QuestionAnswerRequest): Promise<void>;
   /**
