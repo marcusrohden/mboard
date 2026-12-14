@@ -19,7 +19,7 @@ const SCENES: Readonly<Record<CitySceneKind, CitySceneFactory>> = {
  * Runs a `CityEngine` drawing `scene` on the canvas for as long as the component is mounted, starting afresh when the
  * scene changes: it follows the document's visibility
  * and the reduced-motion preference, takes in every snapshot's sessions, each in the colour `colours` gives it, and its
- * Docker containers, fills `size`, and outlines `selectedKey`. Returns the
+ * Docker containers, fills `size`, outlines `selectedKey`, and walks its agents at `walkingSpeed`. Returns the
  * engine, for hit-testing, and where the selected agent stands, which changes as it walks.
  */
 export function useCityEngine(
@@ -32,6 +32,7 @@ export function useCityEngine(
     theme,
     selectedKey,
     size,
+    walkingSpeed,
   }: {
     scene: CitySceneKind;
     sessions: readonly AgentSession[];
@@ -41,6 +42,8 @@ export function useCityEngine(
     theme: CityTheme;
     selectedKey: string | null;
     size: { width: number; height: number; pixelScale: number };
+    /** How many times as fast as usual agents walk and fly. */
+    walkingSpeed: number;
   },
 ): { engineRef: RefObject<CityEngine | null>; selectedAnchor: Point | undefined } {
   const engineRef = useRef<CityEngine | null>(null);
@@ -80,6 +83,10 @@ export function useCityEngine(
   useEffect(() => {
     engineRef.current?.select(selectedKey);
   }, [selectedKey, scene]);
+
+  useEffect(() => {
+    engineRef.current?.setWalkingSpeed(walkingSpeed);
+  }, [walkingSpeed, scene, theme]);
 
   useLayoutEffect(() => {
     engineRef.current?.resize(size.width, size.height, size.pixelScale);

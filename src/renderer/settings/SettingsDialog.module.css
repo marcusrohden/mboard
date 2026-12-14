@@ -181,6 +181,19 @@
   accent-color: var(--color-accent);
 }
 
+.range {
+  width: 160px;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+.rangeValue {
+  min-width: 3.5ch;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 .select,
 .textInput,
 .days {

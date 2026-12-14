@@ -2,6 +2,7 @@ import type { LocalDate, Task, TaskId } from '../../domain';
 import { AgeChip } from '../ui/AgeChip';
 import { AgentIcon } from '../ui/AgentIcon';
 import { ProjectLabel } from '../ui/ProjectLabel';
+import { SectionBox } from '../ui/SectionBox';
 import styles from './InProgressTasks.module.css';
 
 interface InProgressTasksProps {
@@ -12,15 +13,12 @@ interface InProgressTasksProps {
 }
 
 /**
- * The active profile's In progress tasks in the Agents view, above the agents (ADR 0030), so the person sees what the
- * agents are there for. Each opens in the task drawer, and its terminal prompt starts an agent on it.
+ * The active profile's In progress tasks in the Agents view, in a box of their own above the live agents (ADR 0030), so
+ * the person sees what the agents are there for. Each opens in the task drawer, and its terminal prompt starts an agent on it.
  */
 export function InProgressTasks({ tasks, today, onOpen, onStartAgent }: InProgressTasksProps) {
   return (
-    <section className={styles.strip} aria-labelledby="in-progress-tasks-heading">
-      <h2 id="in-progress-tasks-heading" className={styles.heading}>
-        In progress <span className={styles.count}>{tasks.length}</span>
-      </h2>
+    <SectionBox title="In progress" count={tasks.length}>
       {tasks.length === 0 ? (
         <p className={styles.empty}>Nothing is in progress.</p>
       ) : (
@@ -47,6 +45,6 @@ export function InProgressTasks({ tasks, today, onOpen, onStartAgent }: InProgre
           ))}
         </ul>
       )}
-    </section>
+    </SectionBox>
   );
 }

@@ -62,6 +62,7 @@ export class CityWalkers {
   readonly #walkers = new Map<string, Walker>();
   readonly #taken = new Map<string, Set<number>>();
   #isInstant: boolean;
+  #speed = 1;
   #hasSynced = false;
 
   constructor(layout: SceneLayout, { isInstant = false }: { isInstant?: boolean } = {}) {
@@ -80,6 +81,11 @@ export class CityWalkers {
       walker.y = end.y;
       walker.path = [];
     }
+  }
+
+  /** Makes agents walk and fly `coefficient` times as fast as they do at 1. */
+  setSpeed(coefficient: number): void {
+    this.#speed = coefficient;
   }
 
   /**
@@ -230,7 +236,7 @@ export class CityWalkers {
     const dx = target.x - walker.x;
     const dy = target.y - walker.y;
     const distance = Math.hypot(dx, dy);
-    const reach = SPEED[walker.kind] * (target.express ? EXPRESS : 1) * step;
+    const reach = SPEED[walker.kind] * this.#speed * (target.express ? EXPRESS : 1) * step;
     if (Math.abs(dx) > 0.5) walker.facing = dx < 0 ? -1 : 1;
     if (distance <= reach) {
       walker.x = target.x;

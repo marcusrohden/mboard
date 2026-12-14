@@ -1,7 +1,8 @@
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { App } from '../App';
+import { WALKING_SPEED_STORAGE_KEY } from '../agent-city/walking-speed';
 import { buildTask } from '../testing/builders';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { createFakeMboard, type FakeMboardOptions } from '../testing/fake-mboard';
@@ -568,5 +569,26 @@ describe('Settings profiles', () => {
     );
     await showTab(user, 'General');
     expect(within(settingsDialog()).getByText(/task files of the profile Work/)).toBeTruthy();
+  });
+});
+
+describe('Settings agents view', () => {
+  it('changes how fast agents walk, remembering it for every profile', async () => {
+    await openFromGear();
+    const slider = within(section('Agents view')).getByRole('slider', { name: 'Walking speed' }) as HTMLInputElement;
+    expect(slider.value).toBe('1');
+    expect(within(section('Agents view')).getByText('1×')).toBeTruthy();
+
+    fireEvent.change(slider, { target: { value: '2.5' } });
+    expect(slider.value).toBe('2.5');
+    expect(slider.getAttribute('aria-valuetext')).toBe('2.5×');
+    expect(window.localStorage.getItem(WALKING_SPEED_STORAGE_KEY)).toBe('2.5');
+  });
+
+  it('starts from the walking speed remembered before', async () => {
+    window.localStorage.setItem(WALKING_SPEED_STORAGE_KEY, '0.5');
+    await openFromGear();
+    const slider = within(section('Agents view')).getByRole('slider', { name: 'Walking speed' }) as HTMLInputElement;
+    expect(slider.value).toBe('0.5');
   });
 });

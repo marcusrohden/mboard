@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { emptyAgentSessionActivity } from '../../domain';
-import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
+import type { AgentChatSnapshot, AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
 import { FORCE_STOP_AFTER_MS } from './use-agent-session-actions';
@@ -77,6 +77,17 @@ async function openAgentsView(snapshot: AgentSessionsSnapshot = SESSIONS, layout
   await screen.findAllByText(/Looking for agent sessions|No Claude Code sessions|Deploy the API/);
   return rendered;
 }
+
+const IDLE_CHAT: AgentChatSnapshot = {
+  key: '',
+  entries: [],
+  status: 'idle',
+  screen: null,
+  handoff: null,
+  continuedAs: null,
+  isHerdrAnswering: true,
+  unsentNote: null,
+};
 
 function card(name: string): HTMLElement {
   return screen.getByRole('article', { name: new RegExp(`^${name},`) });
@@ -308,27 +319,66 @@ describe('the agents city', () => {
     expect(fake.api.stopAgentSession).toHaveBeenCalledWith('/Users/me/.claude:Deploy the API', 4242, false);
   });
 
-  it("shows a subagent's details without actions, and closes on Escape", async () => {
+  it("shows a subagent's details without actions and its session's chat, closing each on Escape", async () => {
     const { user } = await openAgentsView(SESSIONS, 'city');
     await user.click(cityEntry(/^Explore of Deploy the API,/));
     const popover = screen.getByRole('dialog', { name: 'Explore of Deploy the API' });
     expect(within(popover).getByText('Find callers')).toBeTruthy();
     expect(within(popover).queryByRole('button')).toBeNull();
+    expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
 
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Explore of Deploy the API' })).toBeTruthy();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Explore of Deploy the API' })).toBeNull();
   });
 
-  it('moves focus into the card, and back to its entry when it closes', async () => {
-    const { user } = await openAgentsView(SESSIONS, 'city');
-    const entry = cityEntry(/^Deploy the API,/);
+  it('opens the chat on an agent clicked, ready to type to, and gives focus back to its entry', async () => {
+    window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'city');
+    const { fake, user } = await renderBoard({ agentSessions: SESSIONS, agentChat: IDLE_CHAT });
+    await user.click(screen.getByRole('button', { name: /^Agents/ }));
+    const entry = await screen.findByRole('button', { name: /^Deploy the API,/ });
     await user.click(entry);
     expect(entry.getAttribute('aria-expanded')).toBe('true');
-    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Deploy the API' }));
+    expect(fake.api.watchAgentChat).toHaveBeenCalledWith('/Users/me/.claude:Deploy the API');
+    const chat = within(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' }));
+    const replyBox = await chat.findByRole('textbox', { name: 'Message' });
+    await waitFor(() => expect(document.activeElement).toBe(replyBox));
 
     await user.keyboard('{Escape}');
+    expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
     expect(document.activeElement).toBe(entry);
+    await user.keyboard('{Escape}');
     expect(entry.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it("keeps the agent's card open while the person types in its chat, and switches the chat with the agent", async () => {
+    window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'city');
+    const { user } = await renderBoard({ agentSessions: SESSIONS, agentChat: IDLE_CHAT });
+    await user.click(screen.getByRole('button', { name: /^Agents/ }));
+    await user.click(await screen.findByRole('button', { name: /^Deploy the API,/ }));
+    const replyBox = await within(
+      await screen.findByRole('complementary', { name: 'Chat with Deploy the API' }),
+    ).findByRole('textbox', { name: 'Message' });
+    await user.click(replyBox);
+    await user.type(replyBox, 'hello');
+    expect((replyBox as HTMLTextAreaElement).value).toBe('hello');
+    expect(screen.getByRole('dialog', { name: 'Deploy the API' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: /^Plan the release,/ }));
+    const next = await screen.findByRole('complementary', { name: 'Chat with Plan the release' });
+    const nextBox = await within(next).findByRole('textbox', { name: 'Message' });
+    await waitFor(() => expect(document.activeElement).toBe(nextBox));
+  });
+
+  it('shows the In progress tasks, then the live agents, each in a box of its own, with the city straight under them', async () => {
+    await openAgentsView(SESSIONS, 'city');
+    const inProgress = screen.getByRole('region', { name: /^In progress/ });
+    const liveAgents = screen.getByRole('region', { name: /^Live agents/ });
+    expect(within(liveAgents).getByRole('list', { name: 'Agents in the city' })).toBeTruthy();
+    expect(inProgress.compareDocumentPosition(liveAgents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(liveAgents.textContent).toContain('2');
   });
 
   it('closes the card of a subagent once it is done', async () => {

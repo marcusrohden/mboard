@@ -222,15 +222,21 @@ describe('the chat drawer', () => {
     expect(fake.api.unwatchAgentChat).toHaveBeenCalled();
   });
 
-  it('takes focus when it opens, closes on Esc, and gives focus back to the Chat button', async () => {
+  it('puts focus in the reply box when it opens, closes on Esc, and gives focus back to the Chat button', async () => {
     const { drawer, user } = await openChat();
-    expect(document.activeElement).toBe(drawer.getByRole('heading', { name: 'mboard' }));
+    await waitFor(() => expect(document.activeElement).toBe(drawer.getByRole('textbox', { name: 'Message' })));
     await user.type(drawer.getByRole('textbox', { name: 'Message' }), 'draft{Escape}');
     expect(screen.getByRole('complementary', { name: 'Chat with mboard' })).toBeTruthy();
     await user.clear(drawer.getByRole('textbox', { name: 'Message' }));
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('complementary', { name: 'Chat with mboard' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Chat with mboard' }));
+  });
+
+  it('focuses its title when the session has no reply box, as one that does not run in Herdr', async () => {
+    const { drawer } = await openChat(chat({ status: null }));
+    expect(drawer.queryByRole('textbox', { name: 'Message' })).toBeNull();
+    expect(document.activeElement).toBe(drawer.getByRole('heading', { name: 'mboard' }));
   });
 
   it('starts with an empty reply box when it moves to another session, catching focus that fell out', async () => {

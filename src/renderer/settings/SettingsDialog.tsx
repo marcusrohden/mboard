@@ -13,6 +13,7 @@ import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 import { AgeColoursSection } from './AgeColoursSection';
 import { AgentSection } from './AgentSection';
+import { AgentsSceneSection } from './AgentsSceneSection';
 import { NewAgentsSection } from './NewAgentsSection';
 import { ProfilesSection } from './ProfilesSection';
 import styles from './SettingsDialog.module.css';
@@ -197,7 +198,7 @@ function TabPanel({ tab, selected, idFor, children }: TabPanelProps) {
 
 /**
  * The Settings dialog, in five tabs: General (the active profile's board folder, changed with the same checks as
- * setup, open at login and whether notifications work), Board (the active profile's age colours and the working
+ * setup, open at login, whether notifications work, and how fast agents walk in the Agents view), Board (the active profile's age colours and the working
  * days each starts from), Agent (how **Open agent** starts the agent for the active profile), Updates (the running
  * version and **Check for updates**) and Profiles (making, renaming and deleting profiles). It opens on General.
  * **Done**, ⌘. or Esc closes it, and so does **New profile…**, so the new profile's setup screen shows. The Agent
@@ -222,6 +223,7 @@ export function SettingsDialog({ appState, onAppState, onClose }: SettingsDialog
           <BoardFolderSection appState={appState} onAppState={onAppState} />
           <StartupSection preferences={preferences} />
           <NotificationsSection preferences={preferences} />
+          <AgentsSceneSection />
         </TabPanel>
         <TabPanel tab="board" selected={selected} idFor={idFor}>
           <ProfileNote />
