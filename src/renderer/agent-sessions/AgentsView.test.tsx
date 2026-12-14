@@ -88,6 +88,7 @@ const IDLE_CHAT: AgentChatSnapshot = {
   continuedAs: null,
   isHerdrAnswering: true,
   unsentNote: null,
+  questionHook: null,
 };
 
 function chooseLayout(user: { selectOptions: (element: Element, values: string) => Promise<void> }, label: string) {

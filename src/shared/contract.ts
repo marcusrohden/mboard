@@ -14,6 +14,7 @@ import type {
   LocalDate,
   LocalDateTime,
   QuestionAnswerRequest,
+  QuestionHookSetup,
   SlashCommand,
   NewTaskInput,
   ProfileId,
@@ -49,6 +50,8 @@ export type {
   ChatQuestionEntry,
   ChatQuestionOption,
   QuestionAnswerRequest,
+  QuestionHookSetup,
+  QuestionHookStatus,
   SlashCommand,
   QuestionChoice,
   HandoffStage,
@@ -295,6 +298,11 @@ export interface MboardInvokeApi {
   saveChatImage(type: string, bytes: Uint8Array): Promise<string>;
   /** The skills and commands the session with this key can run by typing `/name`, for the chat's picker (ADR 0038). */
   listAgentChatCommands(key: string): Promise<SlashCommand[]>;
+  /**
+   * Adds the question hook to the `settings.json` of every Claude profile, so a question Claude asks on its own shows
+   * as a card (ADR 0040). Only when the person asks. Resolves with the files it is now in and those it couldn't change.
+   */
+  setUpQuestionHook(): Promise<QuestionHookSetup>;
   /** The Claude config folders a new agent can run under (ADR 0029). */
   getAgentStartChoices(): Promise<AgentStartChoices>;
   /** Asks for the folder to start an agent in with the system's folder picker. Resolves `null` when cancelled. */
@@ -444,6 +452,7 @@ export const IPC = {
     answerAgentQuestion: 'chat:answerAgentQuestion',
     saveChatImage: 'chat:saveChatImage',
     listAgentChatCommands: 'chat:listAgentChatCommands',
+    setUpQuestionHook: 'chat:setUpQuestionHook',
     getAgentStartChoices: 'agents:getAgentStartChoices',
     pickAgentFolder: 'agents:pickAgentFolder',
     chooseAgentStartFolder: 'agents:chooseAgentStartFolder',

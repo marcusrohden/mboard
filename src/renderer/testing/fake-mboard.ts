@@ -47,6 +47,7 @@ import type {
   ProfileList,
   ProjectColours,
   ReminderBannerItem,
+  QuestionHookSetup,
   SlashCommand,
   Status,
   Task,
@@ -190,6 +191,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     continuedAs: null,
     isHerdrAnswering: true,
     unsentNote: null,
+    questionHook: null,
   };
   let profileLibrary = libraryOf(options.profiles ?? firstProfiles(appState));
   const profileTasks = new Map<ProfileId, Task[]>(Object.entries(options.profileTasks ?? {}));
@@ -559,6 +561,9 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     answerAgentChat: vi.fn(async () => undefined),
     commandAgentChat: vi.fn(async () => undefined),
     listAgentChatCommands: vi.fn(async (): Promise<SlashCommand[]> => []),
+    setUpQuestionHook: vi.fn(
+      async (): Promise<QuestionHookSetup> => ({ added: ['/Users/me/.claude/settings.json'], failed: [] }),
+    ),
     answerAgentQuestion: vi.fn(async () => undefined),
     saveChatImage: vi.fn(async (type: string) => `/tmp/mboard-chat-images/pasted.${type.split('/')[1] ?? 'png'}`),
     getAgentStartChoices: vi.fn(async () => ({

@@ -12,7 +12,7 @@ The five default triage roles, each label string equal to its role name (`needs-
 
 ### Asking the user
 
-Always ask the user with the AskUserQuestion tool, never in prose. They answer from mboard's own chat drawer, which turns the tool's questions into cards (ADR 0032, ADR 0034). Keep each question's text short, about two lines, and put detail in the options' descriptions, so the whole prompt fits in the terminal.
+Always ask the user with the AskUserQuestion tool, never in prose. They answer from mboard's own chat drawer, which turns the tool's questions into cards (ADR 0032, ADR 0034, ADR 0040). Keep each question's text short, about two lines, and put detail in the options' descriptions, so the whole prompt fits in the terminal.
 
 ### Domain docs
 

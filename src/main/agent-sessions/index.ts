@@ -2,6 +2,8 @@ import type { LaunchConfig } from '../launch-config';
 import { SlashCommandFinder } from '../agent-chat/slash-command-finder';
 import { AgentChatService } from '../agent-chat/agent-chat-service';
 import { AgentStarter, type AgentStartSettingsStore } from '../agent-chat/agent-starter';
+import { AskedQuestionInbox } from '../agent-chat/asked-question-inbox';
+import { QuestionHookSettings } from '../agent-chat/question-hook-settings';
 import { DockerContainers, dockerCandidates } from './docker-containers';
 import { HerdrAgents } from '../agent-chat/herdr-agents';
 import type { AgentChat, AgentSessions, AgentStarting, Clock } from '../ports';
@@ -25,11 +27,15 @@ export interface AgentSessionsOptions {
   pickAgentFolder(): Promise<string | null>;
   /** The active profile's default folder for new agents and the config folder its last agent used (ADR 0030). */
   agentStartSettings: AgentStartSettingsStore;
+  /** The folder the question hook saves the questions Claude asks to (ADR 0040). */
+  askedQuestionsFolder: string;
   inspector?: ProcessInspector;
 }
 
 const SESSION_WAIT_MS = 10_000;
 const SESSION_WAIT_STEP_MS = 500;
+/** How often saved questions older than a day are swept away, in milliseconds (ADR 0040). */
+const ASKED_QUESTIONS_SWEEP_MS = 60 * 60 * 1000;
 
 /**
  * Builds the Agents view's services over the real system: the sessions (the monitor and the stopper, ADR 0022), the
@@ -65,10 +71,19 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     shell: options.shell,
   });
   const slashCommands = new SlashCommandFinder();
+  const askedQuestions = new AskedQuestionInbox({
+    folder: options.askedQuestionsFolder,
+    now: () => options.clock.now().getTime(),
+  });
+  const sweepAskedQuestions = (): void => void askedQuestions.sweep().catch(() => undefined);
+  sweepAskedQuestions();
+  setInterval(sweepAskedQuestions, ASKED_QUESTIONS_SWEEP_MS).unref();
   const chat = new AgentChatService({
     herdr: new HerdrAgents(runHerdr),
     recordOf: (key) => monitor.session(key)?.record,
     elapsed: () => performance.now(),
+    askedQuestions,
+    questionHook: new QuestionHookSettings({ configDirs, inbox: options.askedQuestionsFolder }),
     slashCommandsOf: async (key, record) => {
       const folders = [monitor.session(key)?.projectFolder ?? null, record.cwd].filter(
         (folder, index, all): folder is string => folder !== null && all.indexOf(folder) === index,
