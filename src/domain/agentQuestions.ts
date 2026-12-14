@@ -166,8 +166,11 @@ export function isQuestionPickable(question: ChatQuestion): boolean {
   return !question.isMultiSelect && question.options.length <= MAX_PICKABLE_OPTIONS;
 }
 
-/** How the person answers a question: by picking one of Claude's answers, or in their own words. */
-export type QuestionChoice = { kind: 'option'; index: number } | { kind: 'own'; text: string };
+/**
+ * How the person answers a question: by picking one of Claude's answers, in their own words, or by declining it, as
+ * Esc does in the terminal (ADR 0042).
+ */
+export type QuestionChoice = { kind: 'option'; index: number } | { kind: 'own'; text: string } | { kind: 'decline' };
 
 /** An answer to one of the questions in a question tool call, as the chat sends it to main. */
 export interface QuestionAnswerRequest {

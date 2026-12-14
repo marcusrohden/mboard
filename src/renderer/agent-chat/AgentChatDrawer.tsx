@@ -66,6 +66,11 @@ const HANDOFF_LABELS: Readonly<Record<NonNullable<AgentChatSnapshot['handoff']>,
 
 /** How long a sent message shows as sending when the transcript doesn't show it, as when Claude queues it. */
 export const PENDING_MESSAGE_MS = 60_000;
+/**
+ * How long a question card stays settled after the drawer answers or declines it, while the terminal moves on, so Esc
+ * then closes the drawer rather than reaching the terminal again.
+ */
+export const SETTLED_QUESTION_MS = 3_000;
 
 /** A message the person sent that the conversation doesn't show yet. */
 interface PendingMessage {
@@ -76,7 +81,8 @@ interface PendingMessage {
 
 /** Whether focus has fallen out of everything, as when what held it was removed or disabled. */
 function isFocusLost(): boolean {
-  return document.activeElement === null || document.activeElement === document.body;
+  const active = document.activeElement;
+  return active === null || active === document.body || (active instanceof HTMLButtonElement && active.disabled);
 }
 
 function lastSentId(entries: readonly ChatEntry[] | undefined): string | null {
@@ -196,6 +202,8 @@ export function AgentChatDrawer({
   const hasComposer = status !== null || !isAnswering;
   const waitingScreen = status === 'blocked' ? (chat?.screen ?? null) : null;
   const shownQuestion = waitingScreen === null ? null : shownQuestionOf(chat?.entries ?? [], waitingScreen);
+  const [settledQuestion, setSettledQuestion] = useState<string | null>(null);
+  const isQuestionSettled = shownQuestion !== null && settledQuestion === questionKeyOf(shownQuestion);
 
   useEffect(() => {
     if (focusRequest !== null) (inputRef.current ?? titleRef.current)?.focus();
@@ -247,11 +255,23 @@ export function AgentChatDrawer({
     setInFlight(null);
   }
 
+  useEffect(() => {
+    if (settledQuestion === null) return undefined;
+    const timer = setTimeout(() => setSettledQuestion(null), SETTLED_QUESTION_MS);
+    return () => clearTimeout(timer);
+  }, [settledQuestion]);
+
+  /**
+   * Answers or declines the question the card shows. Once main has, the card is settled for a few seconds while the
+   * terminal moves on, so a second press, or Esc meant to close the drawer, can't reach the terminal.
+   */
   async function answerQuestion(request: Parameters<MboardApi['answerAgentQuestion']>[1]): Promise<boolean> {
     if (inFlight !== null) return false;
     setInFlight('answer');
     const isAnswered = await run(() => getMboardApi().answerAgentQuestion(chatKey, request));
     setInFlight(null);
+    if (isAnswered) setSettledQuestion(`${request.toolUseId}:${request.questionIndex}`);
+    if (isFocusLost()) titleRef.current?.focus();
     return isAnswered;
   }
 
@@ -263,12 +283,12 @@ export function AgentChatDrawer({
   }
 
   /**
-   * Declines the question on `screen` by pressing Esc, as in the terminal, and moves focus to the reply box, so the
-   * person can tell Claude what to do instead once it stops waiting.
+   * Declines the question the card shows, as Esc does in the terminal, and once main has, moves focus to the reply
+   * box, so the person can tell Claude what to do instead once it stops waiting.
    */
-  function cancelQuestion(screen: string): void {
-    void runOnce('answer', () => getMboardApi().answerAgentChat(chatKey, ['esc'], screen));
-    inputRef.current?.focus();
+  async function cancelQuestion({ toolUseId, activeIndex }: ShownQuestion): Promise<void> {
+    const isDeclined = await answerQuestion({ toolUseId, questionIndex: activeIndex, choice: { kind: 'decline' } });
+    if (isDeclined) inputRef.current?.focus();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>): void {
@@ -279,8 +299,8 @@ export function AgentChatDrawer({
     if (isTextField && target.value !== '') return;
     if (target === inputRef.current && attachments.length > 0) return;
     event.preventDefault();
-    if (shownQuestion !== null && waitingScreen !== null) cancelQuestion(waitingScreen);
-    else onClose();
+    if (shownQuestion === null || isQuestionSettled) onClose();
+    else if (!event.repeat && inFlight === null) void cancelQuestion(shownQuestion);
   }
 
   const isHandingOff = chat?.handoff != null;
@@ -363,12 +383,12 @@ export function AgentChatDrawer({
         <WaitingPrompt
           shown={shownQuestion}
           screen={waitingScreen}
-          isEnabled={inFlight === null}
+          isEnabled={inFlight === null && !isQuestionSettled}
           onAnswerKeys={(keys, shown) =>
             void runOnce('answer', () => getMboardApi().answerAgentChat(chatKey, keys, shown))
           }
           onAnswerQuestion={(toolUseId, questionIndex, choice) => answerQuestion({ toolUseId, questionIndex, choice })}
-          onCancelQuestion={() => cancelQuestion(waitingScreen)}
+          onCancelQuestion={(shown) => void cancelQuestion(shown)}
           questionHook={chat?.questionHook ?? null}
           onSetUpQuestionHook={() => setConfirmingHook(true)}
         />
@@ -577,6 +597,11 @@ interface ShownQuestion {
   active: ChatQuestion;
 }
 
+/** Which question of which call `shown` is, to tell whether the drawer has just answered it. */
+function questionKeyOf({ toolUseId, activeIndex }: ShownQuestion): string {
+  return `${toolUseId}:${activeIndex}`;
+}
+
 /**
  * The question to show as a card while Claude waits at the prompt on `screen`: the open question of `entries`, while
  * the terminal shows it, or `null` when the drawer shows the terminal instead.
@@ -592,8 +617,8 @@ function shownQuestionOf(entries: readonly ChatEntry[], screen: string): ShownQu
 
 /**
  * What Claude waits on at the terminal. While it is a question Claude asked and the terminal shows it, the question
- * as a card, with the terminal and its keys folded away under it, open when the question needs them; otherwise, as
- * at a permission prompt, the terminal and its keys.
+ * as a card, which can be cancelled, with the terminal and its keys folded away under it, open when the question
+ * needs them; otherwise, as at a permission prompt, the terminal and its keys.
  */
 function WaitingPrompt({
   shown,
@@ -610,8 +635,8 @@ function WaitingPrompt({
   isEnabled: boolean;
   onAnswerKeys: (keys: ChatKey[], shown: string) => void;
   onAnswerQuestion: (toolUseId: string, questionIndex: number, choice: QuestionChoice) => Promise<boolean>;
-  /** Declines the question, as Esc does in the terminal, so the person can tell Claude something else. */
-  onCancelQuestion: () => void;
+  /** Declines the question `shown`, as Esc does in the terminal, so the person can tell Claude something else. */
+  onCancelQuestion: (shown: ShownQuestion) => void;
   questionHook: QuestionHookStatus | null;
   onSetUpQuestionHook: () => void;
 }) {
@@ -634,7 +659,7 @@ function WaitingPrompt({
           void onAnswerQuestion(toolUseId, questionIndex, { kind: 'option', index: optionIndex })
         }
         onWrite={(questionIndex, text) => onAnswerQuestion(toolUseId, questionIndex, { kind: 'own', text })}
-        onCancel={onCancelQuestion}
+        onCancel={() => onCancelQuestion(shown)}
       />
       <details key={`${toolUseId}:${activeIndex}`} className={styles.terminal} open={!isQuestionPickable(active)}>
         <summary className={styles.terminalSummary}>Answer in the terminal</summary>

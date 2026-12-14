@@ -351,6 +351,25 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
+  it('declines the question with Esc only while the terminal shows it, so a late decline can’t stop Claude', async () => {
+    const fake = fakeHerdr('blocked');
+    await appendFile(transcript, askLine('Which layout?', ['City', 'HQ']));
+    fake.terminal.screen = 'Which layout?\n❯ 1. City\n  2. HQ\n  3. Type something else';
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    const decline = (toolUseId = 'toolu_q') =>
+      chat.answerQuestion(KEY(), { toolUseId, questionIndex: 0, choice: { kind: 'decline' } });
+
+    await decline();
+    await expect(decline('toolu_other')).rejects.toThrow(ChatMessage.questionGone);
+    fake.terminal.screen = '❯ ';
+    await expect(decline()).rejects.toThrow(ChatMessage.questionNotShown);
+    fake.pane.status = 'idle';
+    await expect(decline()).rejects.toThrow(ChatMessage.notBlocked);
+    expect(fake.pressed).toEqual([['esc']]);
+    chat.close();
+  });
+
   it('never shows a question on the screen without the transcript entry behind it', async () => {
     const fake = fakeHerdr('working');
     const chat = createService(fake);

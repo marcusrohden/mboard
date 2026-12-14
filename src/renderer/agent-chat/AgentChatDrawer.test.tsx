@@ -193,6 +193,7 @@ describe('the chat drawer', () => {
 
   describe('with a question Claude asked on the screen', () => {
     const questionScreen = 'Which project?\n❯ 1. mboard\n  2. tribe\n  3. Type something else';
+    const decline = { toolUseId: 'toolu_1', questionIndex: 0, choice: { kind: 'decline' } };
     const asking = chat({
       status: 'blocked',
       screen: questionScreen,
@@ -218,33 +219,77 @@ describe('the chat drawer', () => {
         },
       ],
     });
+    const isOpen = (): boolean => screen.queryByRole('complementary', { name: 'Chat with mboard' }) !== null;
 
-    it('cancels the question with Cancel, as Esc in the terminal, and moves focus to the reply box', async () => {
+    it('declines the question with Cancel, then moves focus to the reply box', async () => {
       const { drawer, fake, user } = await openChat(asking);
-      await user.click(drawer.getByRole('button', { name: /^Cancel/ }));
-      expect(fake.api.answerAgentChat).toHaveBeenCalledWith(KEY, ['esc'], questionScreen);
-      expect(document.activeElement).toBe(drawer.getByRole('textbox', { name: 'Message' }));
-      expect(screen.getByRole('complementary', { name: 'Chat with mboard' })).toBeTruthy();
+      await user.click(drawer.getByRole('button', { name: 'Cancel the question' }));
+      expect(fake.api.answerAgentQuestion).toHaveBeenCalledWith(KEY, decline);
+      await waitFor(() => expect(document.activeElement).toBe(drawer.getByRole('textbox', { name: 'Message' })));
+      expect(fake.api.answerAgentChat).not.toHaveBeenCalled();
+      expect(isOpen()).toBe(true);
     });
 
-    it('cancels the question on Esc instead of closing, unless an answer is being typed', async () => {
+    it('declines on Esc instead of closing, unless an answer is being typed, and closes on Esc once settled', async () => {
       const { drawer, fake, user } = await openChat(asking);
       await user.type(drawer.getByRole('textbox', { name: 'Your own answer' }), 'neither{Escape}');
-      expect(fake.api.answerAgentChat).not.toHaveBeenCalled();
+      expect(fake.api.answerAgentQuestion).not.toHaveBeenCalled();
       await user.clear(drawer.getByRole('textbox', { name: 'Your own answer' }));
       await user.keyboard('{Escape}');
-      expect(fake.api.answerAgentChat).toHaveBeenCalledWith(KEY, ['esc'], questionScreen);
-      expect(screen.getByRole('complementary', { name: 'Chat with mboard' })).toBeTruthy();
-      act(() => fake.pushAgentChat({ ...asking, status: 'idle', screen: null }));
+      expect(fake.api.answerAgentQuestion).toHaveBeenCalledWith(KEY, decline);
+      expect(isOpen()).toBe(true);
+      await waitFor(() =>
+        expect((drawer.getByRole('button', { name: 'Cancel the question' }) as HTMLButtonElement).disabled).toBe(true),
+      );
       await user.keyboard('{Escape}');
-      expect(screen.queryByRole('complementary', { name: 'Chat with mboard' })).toBeNull();
+      expect(fake.api.answerAgentQuestion).toHaveBeenCalledOnce();
+      expect(isOpen()).toBe(false);
     });
 
-    it('closes on Esc at a prompt that isn’t a question card, leaving the prompt alone', async () => {
-      const { fake, user } = await openChat(chat({ status: 'blocked', screen: 'Do you want to proceed?\n❯ 1. Yes' }));
+    it('settles a card once answered, so Esc then closes the drawer instead of reaching the terminal', async () => {
+      const { drawer, fake, user } = await openChat(asking);
+      await user.click(drawer.getByRole('button', { name: 'mboard' }));
+      await waitFor(() =>
+        expect((drawer.getByRole('button', { name: 'Cancel the question' }) as HTMLButtonElement).disabled).toBe(true),
+      );
       await user.keyboard('{Escape}');
+      expect(fake.api.answerAgentQuestion).toHaveBeenCalledOnce();
+      expect(isOpen()).toBe(false);
+    });
+
+    it('does nothing on Esc while an answer is under way, or when Esc is held down', async () => {
+      const { drawer, fake, user } = await openChat(asking);
+      let finish = (): void => undefined;
+      fake.api.answerAgentQuestion.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+      const option = drawer.getByRole('button', { name: 'mboard' });
+      await user.click(option);
+      await user.keyboard('{Escape}');
+      expect(fake.api.answerAgentQuestion).toHaveBeenCalledOnce();
+      expect(document.activeElement).toBe(option);
+      expect(isOpen()).toBe(true);
+      act(() => finish());
+
+      fake.api.answerAgentQuestion.mockClear();
+      act(() => fake.pushAgentChat({ ...asking, entries: [...asking.entries] }));
+      fireEvent.keyDown(drawer.getByRole('textbox', { name: 'Your own answer' }), { key: 'Escape', repeat: true });
+      expect(fake.api.answerAgentQuestion).not.toHaveBeenCalled();
+    });
+
+    it('closes on Esc at a prompt the card doesn’t show, such as a permission, leaving the prompt alone', async () => {
+      const { fake, user } = await openChat({ ...asking, screen: 'Allow Bash: rm -rf build?\n❯ 1. Yes\n  2. No' });
+      await user.keyboard('{Escape}');
+      expect(fake.api.answerAgentQuestion).not.toHaveBeenCalled();
       expect(fake.api.answerAgentChat).not.toHaveBeenCalled();
-      expect(screen.queryByRole('complementary', { name: 'Chat with mboard' })).toBeNull();
+      expect(isOpen()).toBe(false);
+    });
+
+    it('keeps the card when main refuses the decline, and says why', async () => {
+      const { drawer, fake, user } = await openChat(asking);
+      fake.api.answerAgentQuestion.mockRejectedValueOnce(new Error('Claude isn’t waiting on that question any more.'));
+      await user.click(drawer.getByRole('button', { name: 'Cancel the question' }));
+      expect(await screen.findByText('Claude isn’t waiting on that question any more.')).toBeTruthy();
+      expect((drawer.getByRole('button', { name: 'Cancel the question' }) as HTMLButtonElement).disabled).toBe(false);
+      expect(document.activeElement).not.toBe(drawer.getByRole('textbox', { name: 'Message' }));
     });
   });
 

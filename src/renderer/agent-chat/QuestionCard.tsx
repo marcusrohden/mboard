@@ -39,6 +39,7 @@ export function QuestionCard({ questions, activeIndex, isEnabled, onPick, onWrit
         <Button
           variant="quiet"
           className={styles.cancel}
+          aria-label="Cancel the question"
           aria-keyshortcuts="Escape"
           disabled={!isEnabled}
           onClick={onCancel}

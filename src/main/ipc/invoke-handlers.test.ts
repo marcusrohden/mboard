@@ -394,6 +394,14 @@ describe('createInvokeHandlers', () => {
     await expect(
       handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'own', text: 'two\nlines' } }),
     ).rejects.toThrow('one line');
+    await handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'decline' } });
+    expect(dependencies.agentChat.answerQuestion).toHaveBeenLastCalledWith(SESSION_KEY, {
+      ...pick,
+      choice: { kind: 'decline' },
+    });
+    await expect(
+      handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'decline', text: 'no' } }),
+    ).rejects.toThrow(/decline/);
     await expect(
       handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'option', index: -1 } }),
     ).rejects.toThrow(/whole number/);
