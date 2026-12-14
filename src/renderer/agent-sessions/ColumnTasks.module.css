@@ -1,3 +1,59 @@
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: var(--space-2);
+}
+
+.column {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-medium);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  font: inherit;
+  text-align: left;
+}
+
+.column:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.column:focus-visible {
+  outline: 2px solid var(--color-focus);
+}
+
+.column[aria-pressed='true'] {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface));
+  box-shadow: 0 0 0 1px var(--color-accent);
+  color: var(--color-text);
+}
+
+.columnName {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.columnCount {
+  flex: none;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--color-column);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
 .empty {
   margin: 0;
   color: var(--color-text-muted);

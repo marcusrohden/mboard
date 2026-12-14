@@ -138,7 +138,6 @@ export function BoardScreen({ boardName }: { boardName: string }) {
   );
   const activeCriteria = isArchivedView ? archivedCriteria(criteria) : criteria;
   const doneCount = columnTasks(tasks, 'Done').length;
-  const inProgress = useMemo(() => columnTasks(tasks, 'In progress'), [tasks]);
   const waitingAgents = useMemo(() => agentsWaitingOnYou(agentSessions?.sessions ?? []), [agentSessions]);
   const newAgentTask = newAgent?.taskId == null ? null : (tasks.find((task) => task.id === newAgent.taskId) ?? null);
 
@@ -231,7 +230,7 @@ export function BoardScreen({ boardName }: { boardName: string }) {
             {view === 'agents' ? (
               <AgentsView
                 snapshot={agentSessions}
-                inProgress={inProgress}
+                tasks={tasks}
                 today={snapshot.today}
                 onOpenTask={openTask}
                 onNewAgent={startAgentFor}

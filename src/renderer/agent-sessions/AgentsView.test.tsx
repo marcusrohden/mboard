@@ -391,9 +391,9 @@ describe('the agents city', () => {
     ).toBeTruthy();
   });
 
-  it('shows the In progress tasks, then the live agents, each in a box of its own, with the city straight under them', async () => {
+  it('shows the tasks, then the live agents, each in a box of its own, with the city straight under them', async () => {
     await openAgentsView(SESSIONS, 'city');
-    const inProgress = screen.getByRole('region', { name: /^In progress/ });
+    const inProgress = screen.getByRole('region', { name: /^Tasks/ });
     const liveAgents = screen.getByRole('region', { name: /^Live agents/ });
     expect(within(liveAgents).getByRole('list', { name: 'Agents in the city' })).toBeTruthy();
     expect(inProgress.compareDocumentPosition(liveAgents) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
