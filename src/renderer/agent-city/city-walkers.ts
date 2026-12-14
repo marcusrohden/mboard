@@ -151,7 +151,7 @@ export class CityWalkers {
     return this.#walkers.size;
   }
 
-  /** Where a walker stands, or is heading, in its district: a steady point to anchor a popover to. */
+  /** Where a walker stands, or is heading, in its district: a steady point for it, while it walks there too. */
   anchorOf(key: string): Point | undefined {
     const walker = this.#walkers.get(key);
     if (walker === undefined) return undefined;

@@ -54,7 +54,7 @@ interface ShownChat {
  * choice of layout. It shows them as a neon street (ADR 0024) or a top-down HQ room (ADR 0028), where agents walk to
  * what they are doing, or as a grid of cards, remembered between launches. Each session keeps one colour everywhere,
  * its chat included. Clicking an agent brings its Herdr pane forward and opens its chat, ready to type to, with the
- * agent's details, Open, Clear context and Stop on top; a session's name opens it where it lives; Stop asks first.
+ * agent's details, Open and Stop on top; a session's name opens it where it lives; Stop asks first.
  */
 export function AgentsView({ snapshot, inProgress, today, onOpenTask, onNewAgent, chatRequest }: AgentsViewProps) {
   const { layout, setLayout } = useAgentsLayout();
@@ -155,7 +155,7 @@ export function AgentsView({ snapshot, inProgress, today, onOpenTask, onNewAgent
             containers={snapshot.containers}
             colours={colours}
             hueOf={(key) => hueOf(key) ?? ACTIVE_CITY_THEME.billboard.neon}
-            selectedKey={chat?.agentKey ?? null}
+            selectedKey={chat === null ? null : shownAgent !== null ? chat.agentKey : chat.key}
             onSelect={selectAgent}
             liveAgentsActions={liveAgentsActions}
           >

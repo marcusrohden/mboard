@@ -2,6 +2,7 @@ import { useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { AgentSession, DockerContainer } from '../../domain';
 import { LiveAgents } from '../agent-sessions/LiveAgents';
 import { CityAgentList } from './CityAgentList';
+import { overlayBox } from './docker-overlay';
 import type { CitySceneKind, Point } from './city-scene';
 import { ACTIVE_CITY_THEME } from './themes';
 import { useCityEngine } from './use-city-engine';
@@ -72,6 +73,7 @@ export function AgentsCity({
       x: ((event.clientX - box.left) / box.width) * size.width,
       y: ((event.clientY - box.top) / box.height) * size.height,
     };
+    if (isOnDockerOverlay(point, containers.length, size.width)) return null;
     return engineRef.current?.agentAt(point) ?? null;
   }
 
@@ -124,6 +126,13 @@ export function AgentsCity({
       <p className="visually-hidden">{dockerPoolText(containers)}</p>
     </section>
   );
+}
+
+/** Whether `point`, in the canvas's own pixels, is on the Docker overlay, which covers the agents under it. */
+function isOnDockerOverlay(point: Point, containerCount: number, canvasWidth: number): boolean {
+  if (containerCount === 0) return false;
+  const box = overlayBox(containerCount, canvasWidth);
+  return point.x >= box.left && point.x < box.left + box.width && point.y >= box.top && point.y < box.top + box.height;
 }
 
 /** What the Docker overlay shows, for screen readers: the containers running, by name and image. */

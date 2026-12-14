@@ -114,21 +114,6 @@ describe('CityEngine', () => {
     expect(engine.stats().isRunning).toBe(false);
   });
 
-  it('reports where the selected agent stands, and again when it moves', () => {
-    const moved = vi.fn();
-    const engine = new CityEngine(fakeCanvas(), { ...options(), onSelectedMoved: moved });
-    engine.setReducedMotion(true);
-    engine.setAgents([session('a')]);
-    engine.frame(0.5);
-    engine.select('a');
-    expect(moved).toHaveBeenLastCalledWith(engine.anchorOf('a'));
-
-    engine.setAgents([{ ...session('a'), observed: 'waiting' }]);
-    engine.frame(0.5);
-    expect(moved).toHaveBeenCalledTimes(2);
-    expect(moved).toHaveBeenLastCalledWith(engine.anchorOf('a'));
-  });
-
   it('grows the canvas to fill the space, keeping the street centred on its bottom edge', () => {
     const canvas = fakeCanvas();
     const engine = new CityEngine(canvas, options());

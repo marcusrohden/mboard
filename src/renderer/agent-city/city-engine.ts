@@ -30,8 +30,6 @@ export interface CityEngineOptions {
   createCanvas?: CanvasFactory;
   now?: () => number;
   isDocumentHidden?: () => boolean;
-  /** Told where the selected agent stands whenever that changes, in the canvas's own pixels at 1×. */
-  onSelectedMoved?: (point: Point | undefined) => void;
 }
 
 interface NameTag {
@@ -110,7 +108,6 @@ export class CityEngine {
   readonly #now: () => number;
   readonly #isDocumentHidden: () => boolean;
   readonly #factory: CanvasFactory;
-  readonly #onSelectedMoved: (point: Point | undefined) => void;
   #isReducedMotion = false;
   #isWanted = false;
   #timer: ReturnType<typeof setTimeout> | null = null;
@@ -120,13 +117,11 @@ export class CityEngine {
   #strideSeconds = 0;
   #walkingSpeed = 1;
   #selectedKey: string | null = null;
-  #selectedAnchor: Point | undefined;
 
   constructor(canvas: HTMLCanvasElement, options: CityEngineOptions) {
     this.#factory = options.createCanvas ?? defaultCanvasFactory;
     this.#now = options.now ?? (() => performance.now());
     this.#isDocumentHidden = options.isDocumentHidden ?? (() => document.hidden);
-    this.#onSelectedMoved = options.onSelectedMoved ?? (() => undefined);
     this.#theme = options.theme;
     this.#scene = (options.createScene ?? createStreetScene)(options.theme);
     this.#placement = { width: this.#scene.width, height: this.#scene.height, offsetX: 0, offsetY: 0, pixelScale: 1 };
@@ -161,7 +156,6 @@ export class CityEngine {
     });
     this.#walkers.rerouteLeavers();
     this.#paintLayer();
-    if (this.#selectedKey !== null) this.#reportSelectedAnchor(true);
     if (this.#timer !== null) this.frame(0);
   }
 
@@ -208,11 +202,9 @@ export class CityEngine {
     this.#walkers.setSpeed(coefficient);
   }
 
-  /** Outlines the agent with this key, or none, at once, and reports where it stands. */
+  /** Outlines the agent with this key, or none, at once. */
   select(key: string | null): void {
     this.#selectedKey = key;
-    this.#selectedAnchor = undefined;
-    this.#reportSelectedAnchor();
     if (this.#timer !== null) this.frame(0);
   }
 
@@ -268,7 +260,6 @@ export class CityEngine {
     this.#seconds += sceneryStep;
     this.#strideSeconds += sceneryStep * this.#walkingSpeed;
     for (const key of this.#walkers.advance(this.#now(), step)) this.#tags.delete(key);
-    this.#reportSelectedAnchor();
     const context = this.#context;
     if (context === null || this.#layer === null) return;
     context.setTransform(1, 0, 0, 1, 0, 0);
@@ -288,18 +279,6 @@ export class CityEngine {
     const { width, height, pixelScale } = this.#placement;
     output.imageSmoothingEnabled = false;
     output.drawImage(this.#pixels, 0, 0, width * pixelScale, height * pixelScale);
-  }
-
-  #reportSelectedAnchor(isForced = false): void {
-    const anchor = this.#selectedKey === null ? undefined : this.anchorOf(this.#selectedKey);
-    const previous = this.#selectedAnchor;
-    const isSamePoint =
-      anchor === previous ||
-      (anchor !== undefined && previous !== undefined && anchor.x === previous.x && anchor.y === previous.y);
-    const isUnchanged = !isForced && isSamePoint;
-    if (isUnchanged) return;
-    this.#selectedAnchor = anchor;
-    this.#onSelectedMoved(anchor);
   }
 
   #resume(): void {
@@ -382,8 +361,8 @@ export class CityEngine {
 
   /**
    * Draws the agent's context gauge over its head, and returns the top of what it drew, or of the row its name tag
-   * goes over when it has no gauge. Every other place in a district is a row higher, by a gauge and a name tag
-   * together, so neighbours' gauges and tags never overlap.
+   * goes over when it has no gauge. Each session's place in a district has a row of its own, a gauge and a name tag
+   * high, so their tags never overlap while the scene has room for the rows.
    */
   #drawContextGauge(context: CanvasRenderingContext2D, walker: Walker, spriteTop: number): number {
     if (walker.isLeaving) return spriteTop;
@@ -402,17 +381,22 @@ export class CityEngine {
   }
 
   /**
-   * Which row over the agent its gauge takes, and how tall a row is. Next to each other, places alternate between
-   * two rows; places in the line behind, in a crowd, take rows of their own, as many as the scene has room for over
-   * an agent's head before they wrap. A row holds a gauge and, for a session, its name tag.
+   * Which row over the agent its gauge and tag take, and how tall a row is. A session's place has a row of its own,
+   * as many as the scene has room for over an agent's head before they wrap, and then shares one; a row holds its
+   * gauge and its name tag. Drones, which have no tag, take rows a gauge high: next to each other they alternate
+   * between two, and those in the line behind take rows of their own.
    */
   #gaugeRow(walker: Walker): { row: number; rowHeight: number } {
     const slot = Math.max(0, walker.slot);
-    const rowHeight = CONTEXT_GAUGE_HEIGHT + 1 + (walker.kind === 'session' ? TAG_HEIGHT + 1 : 0);
-    const row = (slot % 2) + 2 * Math.floor(slot / PLACES_PER_LINE);
-    const fitting = Math.floor(this.#scene.labelSpace / rowHeight);
-    const rows = Math.max(2, fitting - (fitting % 2));
-    return { row: Number.isFinite(rows) ? row % rows : row, rowHeight };
+    if (walker.kind === 'subagent') {
+      const rowHeight = CONTEXT_GAUGE_HEIGHT + 1;
+      const fitting = Math.floor(this.#scene.labelSpace / rowHeight);
+      const rows = Math.max(2, fitting - (fitting % 2));
+      return { row: ((slot % 2) + 2 * Math.floor(slot / PLACES_PER_LINE)) % rows, rowHeight };
+    }
+    const rowHeight = CONTEXT_GAUGE_HEIGHT + 1 + TAG_HEIGHT + 1;
+    const rows = Math.max(1, Math.floor(this.#scene.labelSpace / rowHeight));
+    return { row: slot % rows, rowHeight };
   }
 
   /** Whether an agent shows its name tag: every session always does, walking or not, until it leaves. */

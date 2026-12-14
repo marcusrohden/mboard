@@ -109,8 +109,8 @@ type InFlight = 'stop' | 'answer' | 'command' | null;
  * interrupt Claude's turn, answers to the prompt it is waiting at, and Hand off & clear, Compact and Clear, with the
  * agent's `details` on top and its bubbles in its colour. Mount it
  * keyed by `chatKey`, so nothing typed for one session is sent to another. When the person opens it, focus moves to
- * the reply box, or to the title until there is one; when focus falls out after following a pane or confirming a
- * command, it moves to the title. Esc closes it unless they are typing.
+ * the reply box, or to the title until there is one; when focus falls out after following a pane, confirming a
+ * command or the details going, as when the session ends, it moves to the title. Esc closes it unless they are typing.
  */
 export function AgentChatDrawer({
   chatKey,
@@ -145,6 +145,11 @@ export function AgentChatDrawer({
   useEffect(() => {
     if (confirming === null && isFocusLost()) titleRef.current?.focus();
   }, [confirming]);
+
+  const hasDetails = details !== undefined && details !== null && details !== false;
+  useEffect(() => {
+    if (!hasDetails && isFocusLost()) titleRef.current?.focus();
+  }, [hasDetails]);
 
   useEffect(() => {
     if (chat?.continuedAs) onContinue(chat.continuedAs);
@@ -198,7 +203,6 @@ export function AgentChatDrawer({
   const canSend = status !== null && status !== 'blocked' && !isHandingOff;
   const canCommand = (status === 'idle' || status === 'done') && !isHandingOff && inFlight === null;
   const name = session?.label ?? 'Agent';
-  const hasDetails = details !== undefined && details !== null && details !== false;
   return (
     <aside
       className={styles.drawer}
