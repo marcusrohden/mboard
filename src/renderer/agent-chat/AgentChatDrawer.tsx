@@ -19,6 +19,7 @@ import {
   isQuestionPickable,
   messageWithAttachments,
   openQuestionOf,
+  promptDigitKeys,
   questionShownOn,
   type ChatQuestionEntry,
   type QuestionChoice,
@@ -74,10 +75,7 @@ function lastSentId(entries: readonly ChatEntry[] | undefined): string | null {
   return entries?.findLast((entry) => entry.kind === 'you')?.id ?? null;
 }
 
-const ANSWER_KEYS: readonly { key: ChatKey; label: string }[] = [
-  { key: '1', label: '1' },
-  { key: '2', label: '2' },
-  { key: '3', label: '3' },
+const MOVE_KEYS: readonly { key: ChatKey; label: string }[] = [
   { key: 'up', label: '↑' },
   { key: 'down', label: '↓' },
   { key: 'enter', label: 'Enter' },
@@ -512,6 +510,11 @@ function WaitingPrompt({
   );
 }
 
+/** The keys that answer the prompt on `screen`: a digit for each of its rows, then the arrows, Enter and Esc. */
+function answerKeys(screen: string): { key: ChatKey; label: string }[] {
+  return [...promptDigitKeys(screen).map((key) => ({ key, label: key })), ...MOVE_KEYS];
+}
+
 /** What the terminal shows while Claude waits at a prompt, with the keys to answer it. */
 function BlockedPrompt({
   screen,
@@ -526,7 +529,7 @@ function BlockedPrompt({
     <section className={styles.blocked} aria-label="Claude is waiting on you">
       <pre className={styles.screen}>{screen.trimEnd()}</pre>
       <div className={styles.keys} role="group" aria-label="Answer">
-        {ANSWER_KEYS.map(({ key, label }) => (
+        {answerKeys(screen).map(({ key, label }) => (
           <Button
             key={key}
             variant="quiet"

@@ -82,31 +82,82 @@ function comparable(text: string): string {
 /** How much of a question's or an answer's start is compared, since the terminal may cut a long one short. */
 const QUESTION_PREFIX_LENGTH = 80;
 const OPTION_PREFIX_LENGTH = 24;
+/**
+ * How much of a question's end must show right above its answers when its start has scrolled off the top of the
+ * terminal, so a few common words before a numbered list don't pass for it.
+ */
+const MIN_VISIBLE_QUESTION_END = 24;
+
+/** Each answer's row as the terminal lists it, its number then its label's start, without spacing. */
+function optionRows(question: ChatQuestion): string[] {
+  return question.options.map(
+    (option, index) => `${index + 1}${comparable(option.label).slice(0, OPTION_PREFIX_LENGTH)}`,
+  );
+}
+
+/** Whether `rows` all show in `shown` in order from `from` on. */
+function isListedFrom(rows: readonly string[], shown: string, from: number): boolean {
+  let cursor = from;
+  return rows.every((row) => {
+    const found = shown.indexOf(row, cursor);
+    cursor = found + row.length;
+    return found >= 0;
+  });
+}
 
 /**
- * Where in `shown` the prompt for `question` starts: its text's last showing that is followed, in order, by each of
- * its answers' numbers and labels, as the terminal lists them under it. `-1` when the screen shows no such prompt.
+ * Where the prompt starts when the question's text shows whole or with its end cut short: the last showing of its
+ * start that each of its answers follows in order. `-1` when there is none.
  */
-function promptStart(question: ChatQuestion, shown: string): number {
-  const text = comparable(question.question).slice(0, QUESTION_PREFIX_LENGTH);
-  if (text === '' || question.options.length === 0) return -1;
-  for (let at = shown.lastIndexOf(text); at >= 0; at = at === 0 ? -1 : shown.lastIndexOf(text, at - 1)) {
-    let cursor = at + text.length;
-    const isListed = question.options.every((option, index) => {
-      const row = `${index + 1}${comparable(option.label).slice(0, OPTION_PREFIX_LENGTH)}`;
-      const found = shown.indexOf(row, cursor);
-      cursor = found + row.length;
-      return found >= 0;
-    });
-    if (isListed) return at;
+function startShownFrom(text: string, rows: readonly string[], shown: string): number {
+  const start = text.slice(0, QUESTION_PREFIX_LENGTH);
+  for (let at = shown.lastIndexOf(start); at >= 0; at = at === 0 ? -1 : shown.lastIndexOf(start, at - 1)) {
+    if (isListedFrom(rows, shown, at + start.length)) return at;
+  }
+  return -1;
+}
+
+/** How many characters of `text`'s end `before` ends with. */
+function visibleEndLength(text: string, before: string): number {
+  for (let length = Math.min(text.length, before.length); length > 0; length -= 1) {
+    if (before.endsWith(text.slice(-length))) return length;
+  }
+  return 0;
+}
+
+/**
+ * Where the prompt starts when the question's start has scrolled off the top of the terminal: the last list of its
+ * answers, in order, right under enough of the question's end. `-1` when there is none.
+ */
+function endShownFrom(text: string, rows: readonly string[], shown: string): number {
+  const [firstRow] = rows;
+  if (firstRow === undefined) return -1;
+  const needed = Math.min(text.length, MIN_VISIBLE_QUESTION_END);
+  for (let at = shown.lastIndexOf(firstRow); at >= 0; at = at === 0 ? -1 : shown.lastIndexOf(firstRow, at - 1)) {
+    if (!isListedFrom(rows, shown, at)) continue;
+    const visible = visibleEndLength(text, shown.slice(0, at));
+    if (visible >= needed) return at - visible;
   }
   return -1;
 }
 
 /**
+ * Where in `shown` the prompt for `question` starts: where its text, or the part of it still on the screen, shows
+ * above each of its answers' numbers and labels, in order, as the terminal lists them under it. `-1` when the screen
+ * shows no such prompt.
+ */
+function promptStart(question: ChatQuestion, shown: string): number {
+  const text = comparable(question.question);
+  if (text === '' || question.options.length === 0) return -1;
+  const rows = optionRows(question);
+  return Math.max(startShownFrom(text, rows, shown), endShownFrom(text, rows, shown));
+}
+
+/**
  * Which of `questions` the terminal `screen` shows as its prompt now, or `null` when it shows none of them, as at a
- * permission prompt or the screen where the person reviews their answers. A question counts only where its text is
- * followed by each of its answers, numbered in order, so a question quoted in Claude's text above the prompt, or
+ * permission prompt or the screen where the person reviews their answers. A question counts only where its text, or
+ * as much of its end as the screen still shows when a long one has scrolled off the top, is followed by each of its
+ * answers, numbered in order, so a question quoted in Claude's text above the prompt, or
  * listed among the answers to review, doesn't. When several do, the one lowest on the screen wins.
  */
 export function questionShownOn(questions: readonly ChatQuestion[], screen: string): number | null {

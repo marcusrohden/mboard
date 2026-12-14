@@ -125,11 +125,27 @@ describe('the chat drawer', () => {
     fake.api.answerAgentChat.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
     await user.click(drawer.getByRole('button', { name: 'Press 1' }));
     expect(fake.api.answerAgentChat).toHaveBeenCalledWith(KEY, ['1'], 'Do you want to proceed?\n❯ 1. Yes');
-    expect((drawer.getByRole('button', { name: 'Press 2' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((drawer.getByRole('button', { name: 'Press Enter' }) as HTMLButtonElement).disabled).toBe(true);
     act(() => finish());
     await waitFor(() =>
-      expect((drawer.getByRole('button', { name: 'Press 2' }) as HTMLButtonElement).disabled).toBe(false),
+      expect((drawer.getByRole('button', { name: 'Press Enter' }) as HTMLButtonElement).disabled).toBe(false),
     );
+  });
+
+  it('offers a digit for each row the prompt shows', async () => {
+    const rows = [
+      '❯ 1. PokeSwap',
+      '    Personal/PokeSwap',
+      '  2. PokeBinder',
+      '  3. mboard',
+      '  4. Surf',
+      '  5. Type something else',
+    ];
+    const { drawer } = await openChat(
+      chat({ status: 'blocked', screen: ['…the start scrolled off', ...rows].join('\n') }),
+    );
+    expect(drawer.getByRole('button', { name: 'Press 5' })).toBeTruthy();
+    expect(drawer.queryByRole('button', { name: 'Press 6' })).toBeNull();
   });
 
   it('stops Claude’s turn while it works, once at a time', async () => {
