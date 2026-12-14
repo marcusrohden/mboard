@@ -17,6 +17,9 @@ export function useDomEnvironment(): void {
   beforeEach(() => {
     globalThis.ResizeObserver ??= ResizeObserverStub;
     Element.prototype.scrollIntoView ??= () => undefined;
+    Element.prototype.setPointerCapture ??= () => undefined;
+    Element.prototype.releasePointerCapture ??= () => undefined;
+    Element.prototype.hasPointerCapture ??= () => false;
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     Object.defineProperty(window, 'matchMedia', {
       configurable: true,
