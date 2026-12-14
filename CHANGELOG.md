@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.29.0](https://github.com/marcusrohden/mboard/compare/v0.28.0...v0.29.0) (2026-12-14)
+
+### Features
+
+* show an agent's details above its chat, always name agents, and shrink Docker to an overlay ([#66](https://github.com/marcusrohden/mboard/pull/66)) ([563f6b6](https://github.com/marcusrohden/mboard/commit/563f6b6418bf2c177adf4ba42366e61d0ed3780b))
+
 ## [0.28.0](https://github.com/marcusrohden/mboard/compare/v0.27.1...v0.28.0) (2026-12-14)
 
 ### Features
