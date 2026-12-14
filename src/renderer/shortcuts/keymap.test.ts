@@ -17,6 +17,7 @@ const entries = Object.entries(SHORTCUTS) as Array<[ShortcutId, (typeof SHORTCUT
 /** Scopes whose shortcuts can work at the same moment. Menu accelerators work everywhere. */
 const SIMULTANEOUS_SCOPES: ReadonlyArray<readonly ShortcutScope[]> = [
   ['menu', 'app', 'board', 'task', 'field'],
+  ['menu', 'app', 'board', 'agents', 'field'],
   ['menu', 'app', 'screen'],
   ['menu', 'dialog'],
 ];

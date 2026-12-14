@@ -258,6 +258,21 @@ describe('the Agents view', () => {
     }
   });
 
+  it('opens an agent’s chat with ⌘ and its number, and steps through them in order with ⌘] and ⌘[', async () => {
+    const { user } = await openAgentsView();
+    expect(within(card('Plan the release')).getByText('⌘2')).toBeTruthy();
+    const chatWith = (name: string) => screen.findByRole('complementary', { name: `Chat with ${name}` });
+
+    await user.keyboard('{Meta>}2{/Meta}');
+    expect(await chatWith('Plan the release')).toBeTruthy();
+    await user.keyboard('{Meta>}[BracketRight]{/Meta}');
+    expect(await chatWith('Deploy the API')).toBeTruthy();
+    await user.keyboard('{Meta>}[BracketLeft]{/Meta}');
+    expect(await chatWith('Plan the release')).toBeTruthy();
+    await user.keyboard('{Meta>}9{/Meta}');
+    expect(await chatWith('Plan the release')).toBeTruthy();
+  });
+
   it('says what an agent is doing in its district’s words and colour, with a dot in the agent’s colour', async () => {
     await openAgentsView();
     const deploy = card('Deploy the API');

@@ -201,6 +201,13 @@
   text-underline-offset: 3px;
 }
 
+.agentKey {
+  color: var(--color-text-muted);
+  font-family: inherit;
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
 .stage {
   margin-left: auto;
   padding: 1px var(--space-2);
