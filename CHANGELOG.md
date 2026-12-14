@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.27.1](https://github.com/marcusrohden/mboard/compare/v0.27.0...v0.27.1) (2026-12-14)
+
+### Bug Fixes
+
+* type agent messages without a `--` separator Herdr doesn't accept ([#64](https://github.com/marcusrohden/mboard/pull/64)) ([7d21adb](https://github.com/marcusrohden/mboard/commit/7d21adb1c40cadcf3dd265d7d19f3cf5337cb19f))
+
 ## [0.27.0](https://github.com/marcusrohden/mboard/compare/v0.26.2...v0.27.0) (2026-12-13)
 
 ### Features
