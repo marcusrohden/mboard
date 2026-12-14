@@ -1,4 +1,14 @@
-import { memo, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from 'react';
+import {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { contextPercent, contextShare, isContextHigh } from '../../domain';
 import type { AgentChatSnapshot, AgentSession, ChatCommand, ChatEntry, ChatKey } from '../../shared/contract';
 import { MarkdownText } from '../markdown/MarkdownText';
@@ -77,6 +87,10 @@ const COMMANDS: Readonly<Record<ChatCommand, { label: string; title: string; mes
 interface AgentChatDrawerProps {
   chatKey: string;
   session: AgentSession | undefined;
+  /** The session's colour, which tints the conversation's bubbles, or `undefined` to use the accent colour. */
+  hue?: string;
+  /** The agent's details, shown above the conversation: what it is doing, with Open and Stop. */
+  details?: ReactNode;
   onClose: () => void;
   /** Called when the conversation goes on in another session, after a clear or a handoff. */
   onContinue: (key: string) => void;
@@ -92,12 +106,21 @@ type InFlight = 'stop' | 'answer' | 'command' | null;
 
 /**
  * The chat drawer (ADR 0027): one session's conversation, and, for one running in Herdr, a box to reply, Stop to
- * interrupt Claude's turn, answers to the prompt it is waiting at, and Hand off & clear, Compact and Clear. Mount it
+ * interrupt Claude's turn, answers to the prompt it is waiting at, and Hand off & clear, Compact and Clear, with the
+ * agent's `details` on top and its bubbles in its colour. Mount it
  * keyed by `chatKey`, so nothing typed for one session is sent to another. When the person opens it, focus moves to
  * the reply box, or to the title until there is one; when focus falls out after following a pane or confirming a
  * command, it moves to the title. Esc closes it unless they are typing.
  */
-export function AgentChatDrawer({ chatKey, session, onClose, onContinue, focusRequest }: AgentChatDrawerProps) {
+export function AgentChatDrawer({
+  chatKey,
+  session,
+  hue,
+  details,
+  onClose,
+  onContinue,
+  focusRequest,
+}: AgentChatDrawerProps) {
   const { snapshot: chat, error } = useAgentChat(chatKey);
   const notify = useToasts();
   const [confirming, setConfirming] = useState<ChatCommand | null>(null);
@@ -175,8 +198,14 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue, focusRe
   const canSend = status !== null && status !== 'blocked' && !isHandingOff;
   const canCommand = (status === 'idle' || status === 'done') && !isHandingOff && inFlight === null;
   const name = session?.label ?? 'Agent';
+  const hasDetails = details !== undefined && details !== null && details !== false;
   return (
-    <aside className={styles.drawer} aria-label={`Chat with ${name}`} onKeyDown={onKeyDown}>
+    <aside
+      className={styles.drawer}
+      aria-label={`Chat with ${name}`}
+      style={hue === undefined ? undefined : ({ '--agent-hue': hue } as CSSProperties)}
+      onKeyDown={onKeyDown}
+    >
       <header className={styles.header}>
         <div className={styles.heading}>
           <h2 ref={titleRef} className={styles.title} tabIndex={-1}>
@@ -186,7 +215,7 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue, focusRe
             <span data-status={status ?? 'none'} className={styles.status}>
               {status !== null ? STATUS_LABELS[status] : isAnswering ? 'Not in Herdr' : 'Herdr not answering'}
             </span>
-            {session !== undefined && <ContextFigure session={session} />}
+            {session !== undefined && !hasDetails && <ContextFigure session={session} />}
           </p>
         </div>
         {status !== null && (
@@ -201,6 +230,12 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue, focusRe
           ✕
         </Button>
       </header>
+
+      {hasDetails && (
+        <section className={styles.details} aria-label={`About ${name}`}>
+          {details}
+        </section>
+      )}
 
       {status !== null && (
         <div className={styles.commands} role="group" aria-label="Session">

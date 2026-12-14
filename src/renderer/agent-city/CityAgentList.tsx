@@ -1,4 +1,4 @@
-import type { CSSProperties, RefObject } from 'react';
+import type { CSSProperties } from 'react';
 import {
   isAwaitingBackground,
   sessionCityStage,
@@ -15,15 +15,10 @@ interface CityAgentListProps {
   /** The list's name for screen readers, after the scene it lists the agents of. */
   label: string;
   sessions: readonly AgentSession[];
-  popoverId: string;
-  /** The agent whose popover is open, if any. */
-  openKey: string | null;
+  /** The agent whose chat shows, if any. */
+  selectedKey: string | null;
   /** The colour the agent with this key is drawn in. */
   hueOf: (key: string) => string;
-  /** Filled with each entry's button by key, so focus can come back to it when its popover closes. */
-  entryRefs: Map<string, HTMLButtonElement>;
-  /** The list, so a press on it can change the selection while a popover shows. */
-  listRef: RefObject<HTMLUListElement | null>;
   onOpen: (key: string) => void;
   onFocusChange: (key: string | null) => void;
 }
@@ -48,17 +43,7 @@ interface AgentEntry {
  * clicking one, or choosing it with the keyboard, selects the agent as clicking it in the scene does (ADR 0030). A
  * subagent's box is smaller and follows its session's. The agent in focus is outlined in the scene.
  */
-export function CityAgentList({
-  label,
-  sessions,
-  hueOf,
-  popoverId,
-  openKey,
-  entryRefs,
-  listRef,
-  onOpen,
-  onFocusChange,
-}: CityAgentListProps) {
+export function CityAgentList({ label, sessions, hueOf, selectedKey, onOpen, onFocusChange }: CityAgentListProps) {
   const entries = sessions.flatMap((session): AgentEntry[] => {
     const stage = sessionCityStage(session);
     const hue = hueOf(session.key);
@@ -92,22 +77,16 @@ export function CityAgentList({
   });
 
   return (
-    <ul ref={listRef} className={styles.agentList} aria-label={label}>
+    <ul className={styles.agentList} aria-label={label}>
       {entries.map((entry) => (
         <li key={entry.key}>
           <button
-            ref={(button) => {
-              if (button === null) entryRefs.delete(entry.key);
-              else entryRefs.set(entry.key, button);
-            }}
             type="button"
             className={styles.agentEntry}
             data-subagent={entry.isSubagent || undefined}
             style={{ '--agent-hue': entry.hue } as CSSProperties}
             aria-label={entry.label}
-            aria-haspopup="dialog"
-            aria-expanded={openKey === entry.key}
-            aria-controls={openKey === entry.key ? popoverId : undefined}
+            aria-current={selectedKey === entry.key || undefined}
             onClick={() => onOpen(entry.key)}
             onFocus={() => onFocusChange(entry.key)}
             onBlur={() => onFocusChange(null)}

@@ -85,6 +85,14 @@ describe('foldChat', () => {
     expect(chat).toMatchObject([{ kind: 'you', text: 'look at this: Map<string, number>' }]);
   });
 
+  it('unwraps pasted text whose closing tag carries the id too', () => {
+    const chat = foldChat(
+      [],
+      [typed('u1', '\n\n<pasted_content id="8e93">\nopen the chat\n</pasted_content id="8e93">')],
+    );
+    expect(chat).toMatchObject([{ kind: 'you', text: 'open the chat' }]);
+  });
+
   it('shows a message sent while Claude was busy, and leaves out background task notices', () => {
     const queued = (uuid: string, attachment: Record<string, unknown>) => ({
       type: 'attachment',

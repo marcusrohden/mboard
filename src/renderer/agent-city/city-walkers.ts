@@ -138,11 +138,6 @@ export class CityWalkers {
     }
   }
 
-  /** How many agents of `kind` hold a place in `stage`'s district. */
-  crowdOf(stage: CityStage, kind: WalkerKind): number {
-    return this.#taken.get(`${stage}:${kind}`)?.size ?? 0;
-  }
-
   /** The walkers, back to front, as they should be drawn. */
   inDrawingOrder(): Walker[] {
     return [...this.#walkers.values()].sort((a, b) => a.y - b.y);

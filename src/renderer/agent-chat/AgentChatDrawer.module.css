@@ -9,6 +9,15 @@
   border-left: 1px solid var(--color-border);
   background: var(--color-surface);
   box-shadow: var(--shadow-drawer);
+  --chat-hue: var(--agent-hue, var(--color-accent));
+}
+
+.details {
+  display: grid;
+  flex: none;
+  gap: var(--space-2);
+  max-height: 45%;
+  overflow-y: auto;
 }
 
 .header {
@@ -97,9 +106,10 @@
   max-width: 85%;
   margin: 0;
   padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--chat-hue) 55%, transparent);
   border-radius: var(--radius-medium);
-  background: var(--color-accent);
-  color: var(--color-accent-text);
+  background: color-mix(in srgb, var(--chat-hue) 30%, var(--color-surface));
+  color: var(--color-text);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -119,8 +129,9 @@
 
 .reply {
   padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--chat-hue);
   border-radius: var(--radius-medium);
-  background: var(--color-column);
+  background: color-mix(in srgb, var(--chat-hue) 10%, var(--color-column));
   overflow-wrap: anywhere;
 }
 

@@ -7,7 +7,15 @@
   background: var(--color-column);
 }
 
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+}
+
 .heading {
+  flex: 1;
   margin: 0;
   font-size: 13px;
   font-weight: 600;
@@ -17,4 +25,10 @@
   margin-left: 4px;
   color: var(--color-text-muted);
   font-weight: 500;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
