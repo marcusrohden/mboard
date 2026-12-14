@@ -117,6 +117,9 @@ export class CityEngine {
   #timer: ReturnType<typeof setTimeout> | null = null;
   #lastFrameAt = 0;
   #seconds = 0;
+  /** The clock a walking agent's steps keep time with, which runs at the walking speed. */
+  #strideSeconds = 0;
+  #walkingSpeed = 1;
   #selectedKey: string | null = null;
   #hoveredKey: string | null = null;
   #selectedAnchor: Point | undefined;
@@ -201,6 +204,12 @@ export class CityEngine {
     this.#scene.setMotion(!isReduced);
   }
 
+  /** Makes agents walk and fly `coefficient` times as fast as they do at 1, stepping in time with it. */
+  setWalkingSpeed(coefficient: number): void {
+    this.#walkingSpeed = coefficient;
+    this.#walkers.setSpeed(coefficient);
+  }
+
   /** Outlines the agent with this key, or none, at once, and reports where it stands. */
   select(key: string | null): void {
     this.#selectedKey = key;
@@ -266,6 +275,7 @@ export class CityEngine {
   frame(step: number): void {
     const sceneryStep = this.#isReducedMotion ? 0 : step;
     this.#seconds += sceneryStep;
+    this.#strideSeconds += sceneryStep * this.#walkingSpeed;
     for (const key of this.#walkers.advance(this.#now(), step)) this.#tags.delete(key);
     this.#reportSelectedAnchor();
     const context = this.#context;
@@ -340,7 +350,7 @@ export class CityEngine {
   #poseOf(walker: Walker): Pose {
     const beat = Math.floor(this.#seconds * 4 + walker.phase) % 2 === 0;
     if (walker.kind === 'subagent') return Math.floor(this.#seconds * 8 + walker.phase) % 2 ? 'drone1' : 'drone2';
-    if (isWalking(walker)) return Math.floor(this.#seconds * 8 + walker.phase) % 2 ? 'walk' : 'stand';
+    if (isWalking(walker)) return Math.floor(this.#strideSeconds * 8 + walker.phase) % 2 ? 'walk' : 'stand';
     if (walker.isAwaitingBackground) return beat ? 'wait1' : 'wait2';
     switch (walker.district) {
       case 'execute':
@@ -365,7 +375,7 @@ export class CityEngine {
     const bob =
       walker.kind === 'subagent'
         ? Math.round(Math.sin(this.#seconds * 5 + walker.phase))
-        : isWalkingNow && Math.floor(this.#seconds * 8 + walker.phase) % 2 === 0
+        : isWalkingNow && Math.floor(this.#strideSeconds * 8 + walker.phase) % 2 === 0
           ? -1
           : 0;
     const x = Math.round(walker.x - sprite.width / 2);

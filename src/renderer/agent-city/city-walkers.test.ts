@@ -50,6 +50,22 @@ describe('CityWalkers', () => {
     expect({ x: walker?.x, y: walker?.y }).toEqual(scene.slot('execute', 0, 'session'));
   });
 
+  it('walks as many times as far in the same time as its speed says', () => {
+    const distanceWalkedAt = (speed: number): number => {
+      const walkers = new CityWalkers(scene);
+      walkers.setSpeed(speed);
+      walkers.sync([]);
+      walkers.sync([agent('a', 'execute')]);
+      walkers.advance(0, 0);
+      const start = walkers.get('a')?.x ?? 0;
+      walkers.advance(100, 0.1);
+      return (walkers.get('a')?.x ?? 0) - start;
+    };
+    expect(distanceWalkedAt(1)).toBeGreaterThan(0);
+    expect(distanceWalkedAt(2)).toBeCloseTo(distanceWalkedAt(1) * 2);
+    expect(distanceWalkedAt(0.5)).toBeCloseTo(distanceWalkedAt(1) / 2);
+  });
+
   it('gives agents in one district places of their own, and frees a place when its agent leaves', () => {
     const walkers = new CityWalkers(scene, { isInstant: true });
     walkers.sync([agent('a', 'idle'), agent('b', 'idle')]);

@@ -6,6 +6,7 @@ import { Button } from '../ui/Button';
 import { AgentsCity } from '../agent-city/AgentsCity';
 import { AgentSessionCard } from './AgentSessionCard';
 import { InProgressTasks } from './InProgressTasks';
+import { LiveAgents } from './LiveAgents';
 import { useAgentSessionActions } from './use-agent-session-actions';
 import { useAgentsLayout, type AgentsLayout } from './use-agents-layout';
 import styles from './AgentsView.module.css';
@@ -34,28 +35,40 @@ interface AgentsViewProps {
   chatRequest: ChatRequest | null;
 }
 
+/** The session the chat shows, and the person's latest request to type to it, or `null` when it followed a pane. */
+interface ShownChat {
+  key: string;
+  focusRequest: number | null;
+}
+
 /**
  * The Agents view: every Claude Code session running on this Mac, with its subagents, in place of the board
- * (ADR 0022), with the In progress tasks above them (ADR 0030). It shows them as a neon street (ADR 0024) or a top-down HQ
- * room (ADR 0028), where agents walk to what they are doing, or as a grid of cards, remembered between launches.
- * Clicking an agent in Herdr brings its pane forward there; a session's name opens it where it lives; Stop asks first.
+ * (ADR 0022), in a Live agents box under the In progress tasks' (ADR 0030). It shows them as a neon street (ADR 0024) or
+ * a top-down HQ room (ADR 0028), where agents walk to what they are doing, or as a grid of cards, remembered between
+ * launches. Clicking an agent in Herdr brings its pane forward there and opens its chat, ready to type to; a session's
+ * name opens it where it lives; Stop asks first.
  */
 export function AgentsView({ snapshot, inProgress, today, onOpenTask, onNewAgent, chatRequest }: AgentsViewProps) {
   const { layout, setLayout } = useAgentsLayout();
   const actions = useAgentSessionActions(snapshot?.sessions);
-  const [chat, setChat] = useState<{ key: string; isOpenedByPerson: boolean } | null>(null);
+  const [chat, setChat] = useState<ShownChat | null>(null);
+  const chatRef = useRef<HTMLDivElement>(null);
   const chatOpener = useRef<HTMLElement | null>(null);
-  const openChat = useCallback((key: string) => {
-    chatOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setChat({ key, isOpenedByPerson: true });
+  const focusRequests = useRef(0);
+  const showChatFor = useCallback((key: string, opener: HTMLElement | null) => {
+    if (!chatRef.current?.contains(opener)) chatOpener.current = opener;
+    focusRequests.current += 1;
+    setChat({ key, focusRequest: focusRequests.current });
   }, []);
-  const continueChat = useCallback((key: string) => setChat({ key, isOpenedByPerson: false }), []);
+  const openChat = useCallback(
+    (key: string) => showChatFor(key, document.activeElement instanceof HTMLElement ? document.activeElement : null),
+    [showChatFor],
+  );
+  const continueChat = useCallback((key: string) => setChat({ key, focusRequest: null }), []);
   const newAgentButton = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (chatRequest === null) return;
-    chatOpener.current = newAgentButton.current;
-    setChat({ key: chatRequest.key, isOpenedByPerson: true });
-  }, [chatRequest]);
+    if (chatRequest !== null) showChatFor(chatRequest.key, newAgentButton.current);
+  }, [chatRequest, showChatFor]);
   const closeChat = useCallback(() => {
     setChat(null);
     if (chatOpener.current?.isConnected === true) chatOpener.current.focus();
@@ -101,12 +114,6 @@ export function AgentsView({ snapshot, inProgress, today, onOpenTask, onNewAgent
             ))}
           </div>
         </div>
-        {snapshot.sessions.length === 0 && (
-          <p className={styles.empty}>
-            No Claude Code sessions are running on this Mac. Sessions in the cloud, on the web or on your phone
-            don&apos;t show here.
-          </p>
-        )}
         {layout !== 'cards' ? (
           <AgentsCity
             scene={layout === 'hq' ? 'hq' : 'street'}
@@ -115,13 +122,14 @@ export function AgentsView({ snapshot, inProgress, today, onOpenTask, onNewAgent
             now={snapshot.now}
             actions={actions}
             onChat={openChat}
+            chatRef={chatRef}
           >
             {inProgressTasks}
           </AgentsCity>
         ) : (
-          <>
+          <div className={styles.sections}>
             {inProgressTasks}
-            {snapshot.sessions.length > 0 && (
+            <LiveAgents count={snapshot.sessions.length}>
               <div className={styles.grid}>
                 {snapshot.sessions.map((session) => (
                   <AgentSessionCard
@@ -138,21 +146,23 @@ export function AgentsView({ snapshot, inProgress, today, onOpenTask, onNewAgent
                   />
                 ))}
               </div>
-            )}
-          </>
+            </LiveAgents>
+          </div>
         )}
         {actions.confirmation}
       </div>
-      {chat !== null && (
-        <AgentChatDrawer
-          key={chat.key}
-          chatKey={chat.key}
-          session={snapshot.sessions.find((session) => session.key === chat.key)}
-          onClose={closeChat}
-          onContinue={continueChat}
-          takesFocus={chat.isOpenedByPerson}
-        />
-      )}
+      <div ref={chatRef} className={styles.chat}>
+        {chat !== null && (
+          <AgentChatDrawer
+            key={chat.key}
+            chatKey={chat.key}
+            session={snapshot.sessions.find((session) => session.key === chat.key)}
+            onClose={closeChat}
+            onContinue={continueChat}
+            focusRequest={chat.focusRequest}
+          />
+        )}
+      </div>
     </div>
   );
 }

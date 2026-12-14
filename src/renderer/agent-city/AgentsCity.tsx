@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   assignCityColours,
   subagentCityKey,
@@ -8,6 +17,7 @@ import {
   type Subagent,
 } from '../../domain';
 import { AgentSessionCard } from '../agent-sessions/AgentSessionCard';
+import { LiveAgents } from '../agent-sessions/LiveAgents';
 import { SUBAGENT_STATE_LABELS, sessionName } from '../agent-sessions/agent-session-text';
 import type { AgentSessionActions } from '../agent-sessions/use-agent-session-actions';
 import { useLightDismiss } from '../ui/use-light-dismiss';
@@ -18,6 +28,7 @@ import type { Point } from './city-scene';
 import { ACTIVE_CITY_THEME } from './themes';
 import { useCityEngine } from './use-city-engine';
 import { CITY_AREA_ATTRIBUTE, CITY_TOP_CONTENT_ATTRIBUTE, useFittedCity, type CityFit } from './use-fitted-city';
+import { useWalkingSpeed } from './walking-speed';
 import styles from './AgentsCity.module.css';
 
 const POPOVER_ID = 'agents-city-popover';
@@ -34,8 +45,11 @@ interface AgentsCityProps {
   containers: readonly DockerContainer[];
   now: number;
   actions: AgentSessionActions;
+  /** Opens the chat on the session with this key, beside the city. */
   onChat: (key: string) => void;
-  /** What shows under the agents' names, above the scene, such as the In progress tasks. */
+  /** The chat beside the city: pressing in it leaves the shown agent's card open, and the press goes through. */
+  chatRef: RefObject<HTMLElement | null>;
+  /** What shows above the live agents' names, such as the In progress tasks. */
   children?: ReactNode;
 }
 
@@ -56,6 +70,10 @@ function findSelected(sessions: readonly AgentSession[], key: string | null): Se
   return null;
 }
 
+function isFocusLost(): boolean {
+  return document.activeElement === null || document.activeElement === document.body;
+}
+
 /**
  * Where the popover goes: above the agent when there's room in the scene, else below it, sliding left to stay
  * inside the city's width.
@@ -72,13 +90,14 @@ function popoverPlacement(anchor: Point | undefined, { scale, width, height }: C
 
 /**
  * The Agents view as a street at night (ADR 0024) or an HQ room (ADR 0028): each session walks to where its stage is
- * done, in a colour no other running session has, and its subagents fly there as drones. The scene sits at the
- * bottom, its own height; above it, every agent's name in a box of its colour, then `children` (ADR 0030). Clicking an
- * agent in the scene or its name shows its card, with Open, Clear context and Stop for a session, and brings its
- * Herdr pane forward; clicking another while one is shown switches to it at once. The canvas is drawn by `CityEngine`
- * outside React, so a frame never re-renders.
+ * done, in a colour no other running session has, and its subagents fly there as drones. Above it go `children`, then
+ * the Live agents box with every agent's name in a box of its colour (ADR 0030); the scene follows straight under them,
+ * its own height. Clicking an agent in the scene or its name shows its card, with Open, Clear context and Stop for a
+ * session, brings its Herdr pane forward, and opens the chat on its session, or a subagent's session, which takes the
+ * focus; clicking another while one is shown switches to it at once. The canvas is drawn by `CityEngine` outside
+ * React, so a frame never re-renders.
  */
-export function AgentsCity({ scene, sessions, containers, now, actions, onChat, children }: AgentsCityProps) {
+export function AgentsCity({ scene, sessions, containers, now, actions, onChat, chatRef, children }: AgentsCityProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -100,6 +119,7 @@ export function AgentsCity({ scene, sessions, containers, now, actions, onChat, 
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [openedFromList, setOpenedFromList] = useState<string | null>(null);
   const fit = useFittedCity(boxRef);
+  const { speed: walkingSpeed } = useWalkingSpeed();
   const { engineRef, selectedAnchor } = useCityEngine(canvasRef, {
     scene,
     sessions,
@@ -108,22 +128,21 @@ export function AgentsCity({ scene, sessions, containers, now, actions, onChat, 
     theme,
     selectedKey: selectedKey ?? focusedKey,
     size: fit,
+    walkingSpeed,
   });
 
   const selected = useMemo(() => findSelected(sessions, selectedKey), [sessions, selectedKey]);
   const isOpen = selected !== null;
   const close = (): void => {
     setSelectedKey(null);
-    if (openedFromList !== null) entryRefs.current.get(openedFromList)?.focus();
+    const isFocusInPopover = popoverRef.current?.contains(document.activeElement) === true;
+    if (openedFromList !== null && (isFocusInPopover || isFocusLost())) entryRefs.current.get(openedFromList)?.focus();
     setOpenedFromList(null);
   };
   useEffect(() => {
     if (selectedKey !== null && !isOpen) setSelectedKey(null);
   }, [isOpen, selectedKey]);
-  useEffect(() => {
-    if (isOpen) popoverRef.current?.focus();
-  }, [isOpen, selectedKey]);
-  useLightDismiss(popoverRef, close, [canvasRef, listRef]);
+  useLightDismiss(popoverRef, close, [canvasRef, listRef, chatRef]);
 
   function agentUnder(event: MouseEvent<HTMLCanvasElement>): string | null {
     const box = event.currentTarget.getBoundingClientRect();
@@ -137,7 +156,10 @@ export function AgentsCity({ scene, sessions, containers, now, actions, onChat, 
 
   function select(key: string | null): void {
     setSelectedKey(key);
-    if (key !== null) actions.reveal(key);
+    if (key === null) return;
+    actions.reveal(key);
+    const owner = findSelected(sessions, key)?.session;
+    if (owner !== undefined) onChat(owner.key);
   }
 
   function pick(event: MouseEvent<HTMLCanvasElement>): void {
@@ -158,18 +180,20 @@ export function AgentsCity({ scene, sessions, containers, now, actions, onChat, 
     >
       <div className={styles.top}>
         <div className={styles.topContent} {...{ [CITY_TOP_CONTENT_ATTRIBUTE]: '' }}>
-          <CityAgentList
-            label={scene === 'hq' ? 'Agents in the HQ' : 'Agents in the city'}
-            sessions={sessions}
-            hueOf={hueOf}
-            popoverId={POPOVER_ID}
-            openKey={selectedKey}
-            entryRefs={entryRefs.current}
-            listRef={listRef}
-            onOpen={openFromList}
-            onFocusChange={setFocusedKey}
-          />
           {children}
+          <LiveAgents count={sessions.length}>
+            <CityAgentList
+              label={scene === 'hq' ? 'Agents in the HQ' : 'Agents in the city'}
+              sessions={sessions}
+              hueOf={hueOf}
+              popoverId={POPOVER_ID}
+              openKey={selectedKey}
+              entryRefs={entryRefs.current}
+              listRef={listRef}
+              onOpen={openFromList}
+              onFocusChange={setFocusedKey}
+            />
+          </LiveAgents>
         </div>
       </div>
       <div ref={boxRef} className={styles.box}>

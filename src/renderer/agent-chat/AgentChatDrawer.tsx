@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { memo, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from 'react';
 import { contextPercent, contextShare, isContextHigh } from '../../domain';
 import type { AgentChatSnapshot, AgentSession, ChatCommand, ChatEntry, ChatKey } from '../../shared/contract';
 import { MarkdownText } from '../markdown/MarkdownText';
@@ -80,8 +80,11 @@ interface AgentChatDrawerProps {
   onClose: () => void;
   /** Called when the conversation goes on in another session, after a clear or a handoff. */
   onContinue: (key: string) => void;
-  /** Whether to move focus into the drawer when it mounts: when the person opened it, not when it followed a pane. */
-  takesFocus: boolean;
+  /**
+   * The person's latest request to type to the session, which moves focus to the reply box, a new number each time;
+   * `null` when the drawer followed a pane instead.
+   */
+  focusRequest: number | null;
 }
 
 /** A request to main that is under way, which disables what would send another. */
@@ -91,10 +94,10 @@ type InFlight = 'stop' | 'answer' | 'command' | null;
  * The chat drawer (ADR 0027): one session's conversation, and, for one running in Herdr, a box to reply, Stop to
  * interrupt Claude's turn, answers to the prompt it is waiting at, and Hand off & clear, Compact and Clear. Mount it
  * keyed by `chatKey`, so nothing typed for one session is sent to another. When the person opens it, focus moves to
- * its title, as it does when focus falls out after following a pane or confirming a command; Esc closes it unless
- * they are typing.
+ * the reply box, or to the title until there is one; when focus falls out after following a pane or confirming a
+ * command, it moves to the title. Esc closes it unless they are typing.
  */
-export function AgentChatDrawer({ chatKey, session, onClose, onContinue, takesFocus }: AgentChatDrawerProps) {
+export function AgentChatDrawer({ chatKey, session, onClose, onContinue, focusRequest }: AgentChatDrawerProps) {
   const { snapshot: chat, error } = useAgentChat(chatKey);
   const notify = useToasts();
   const [confirming, setConfirming] = useState<ChatCommand | null>(null);
@@ -102,10 +105,19 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue, takesFo
   const [inFlight, setInFlight] = useState<InFlight>(null);
   const [draft, setDraft] = useState('');
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const status = chat?.status ?? null;
+  const isAnswering = chat?.isHerdrAnswering ?? true;
+  const hasComposer = status !== null || !isAnswering;
 
   useEffect(() => {
-    if (takesFocus || isFocusLost()) titleRef.current?.focus();
-  }, [takesFocus]);
+    if (focusRequest !== null) (inputRef.current ?? titleRef.current)?.focus();
+    else if (isFocusLost()) titleRef.current?.focus();
+  }, [focusRequest]);
+
+  useEffect(() => {
+    if (focusRequest !== null && hasComposer && document.activeElement === titleRef.current) inputRef.current?.focus();
+  }, [focusRequest, hasComposer]);
 
   useEffect(() => {
     if (confirming === null && isFocusLost()) titleRef.current?.focus();
@@ -158,8 +170,6 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue, takesFo
     onClose();
   }
 
-  const status = chat?.status ?? null;
-  const isAnswering = chat?.isHerdrAnswering ?? true;
   const isHandingOff = chat?.handoff != null;
   const hasCleared = chat?.handoff === 'clearing' || chat?.handoff === 'continuing';
   const canSend = status !== null && status !== 'blocked' && !isHandingOff;
@@ -235,8 +245,8 @@ export function AgentChatDrawer({ chatKey, session, onClose, onContinue, takesFo
             : "Herdr isn't answering, so mboard can only show this session for now. It keeps trying."}
         </p>
       )}
-      {(status !== null || !isAnswering) && (
-        <Composer draft={draft} onDraftChange={setDraft} isEnabled={canSend} onSend={send} />
+      {hasComposer && (
+        <Composer inputRef={inputRef} draft={draft} onDraftChange={setDraft} isEnabled={canSend} onSend={send} />
       )}
 
       {confirming !== null && (
@@ -384,11 +394,13 @@ function BlockedPrompt({
  * a message it is read only rather than disabled, so it keeps focus and what was typed.
  */
 function Composer({
+  inputRef,
   draft,
   onDraftChange,
   isEnabled,
   onSend,
 }: {
+  inputRef: RefObject<HTMLTextAreaElement | null>;
   draft: string;
   onDraftChange: (text: string) => void;
   isEnabled: boolean;
@@ -415,6 +427,7 @@ function Composer({
   return (
     <form className={styles.composer} onSubmit={(event) => void submit(event)}>
       <textarea
+        ref={inputRef}
         className={styles.input}
         aria-label="Message"
         placeholder={isEnabled ? 'Reply to Claude…' : 'Claude can’t take a message right now'}

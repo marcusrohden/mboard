@@ -77,8 +77,16 @@
   line-height: 1;
 }
 
-.loading,
-.empty {
+.chat {
+  display: contents;
+}
+
+.sections {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.loading {
   margin: var(--space-5) auto;
   max-width: 480px;
   color: var(--color-text-muted);
