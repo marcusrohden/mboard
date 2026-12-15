@@ -18,6 +18,7 @@ import {
   isContextHigh,
   MAX_CHAT_ATTACHMENTS,
   isQuestionPickable,
+  isQuestionTickable,
   messageWithAttachments,
   openQuestionOf,
   promptDigitKeys,
@@ -719,7 +720,7 @@ function WaitingPrompt({
     <details
       key={questionKey(toolUseId, activeIndex)}
       className={styles.terminal}
-      open={step.kind === 'question' && !isQuestionPickable(step.question)}
+      open={step.kind === 'question' && !isQuestionPickable(step.question) && !isQuestionTickable(step.question)}
     >
       <summary className={styles.terminalSummary}>Answer in the terminal</summary>
       <BlockedPrompt screen={screen} isEnabled={isEnabled} onAnswer={onAnswerKeys} />
@@ -752,6 +753,9 @@ function WaitingPrompt({
           void onAnswerQuestion(toolUseId, questionIndex, { kind: 'option', index: optionIndex })
         }
         onWrite={(questionIndex, text) => onAnswerQuestion(toolUseId, questionIndex, { kind: 'own', text })}
+        onTick={(questionIndex, indexes) =>
+          void onAnswerQuestion(toolUseId, questionIndex, { kind: 'options', indexes })
+        }
         onCancel={onCancelQuestion}
         cardRef={cardRef}
       />

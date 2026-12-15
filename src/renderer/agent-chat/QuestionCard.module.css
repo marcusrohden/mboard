@@ -158,3 +158,13 @@
 .submit {
   justify-self: end;
 }
+
+.tick {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: var(--chat-hue);
+}
+
+.option[data-disabled='true'] {
+  opacity: 0.6;
+}

@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_PICKABLE_OPTIONS,
+  digitsToTick,
   isQuestionPickable,
+  isQuestionTickable,
   questionShownOn,
   readAnswers,
   readQuestions,
   reviewShownOn,
+  ticksShownOn,
   type ChatQuestion,
 } from './agentQuestions';
 import { messageWithAttachments } from './chatAttachments';
@@ -278,11 +281,131 @@ describe('reviewShownOn, on the step where the person submits a call’s answers
   });
 });
 
+describe('ticksShownOn, on a question that takes several answers, as Claude Code 2.1.347 shows it', () => {
+  const fruits: ChatQuestion = {
+    header: 'Fruits',
+    question: 'Which fruits do you like?',
+    options: [
+      { label: 'Apple', description: 'Crunchy' },
+      { label: 'Banana', description: 'Soft' },
+      { label: 'Cherry', description: 'Small' },
+    ],
+    isMultiSelect: true,
+  };
+  const colours: ChatQuestion = {
+    header: 'Colours',
+    question: 'Which colours?',
+    options: [
+      { label: 'Red', description: null },
+      { label: 'Green', description: null },
+      { label: 'Blue', description: null },
+    ],
+    isMultiSelect: true,
+  };
+  const untouched = [
+    '  Ask  Fruits   Size   Submit',
+    '',
+    '  Which fruits do you like?',
+    '  ❯ 1. [ ] Apple',
+    '           Crunchy',
+    '    2. [ ] Banana',
+    '           Soft',
+    '    3. [ ] Cherry',
+    '           Small',
+    '    4. [ ] Type something else',
+    '       Next',
+    '',
+    '  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel',
+  ].join('\n');
+  const bananaTicked = [
+    '  Ask  Fruits ✔   Size   Submit',
+    '',
+    '  Which fruits do you like?',
+    '  ❯ 1. [ ] Apple',
+    '           Crunchy',
+    '    2. [✔] Banana',
+    '           Soft',
+    '    3. [ ] Cherry',
+    '           Small',
+    '    4. [ ] Type something else',
+    '       Next',
+    '',
+    '  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel',
+  ].join('\n');
+  const cursorOnNext = [
+    '  Ask  Fruits ✔   Size   Submit',
+    '',
+    '  Which fruits do you like?',
+    '    1. [ ] Apple',
+    '           Crunchy',
+    '    2. [ ] Banana',
+    '           Soft',
+    '    3. [✔] Cherry',
+    '           Small',
+    '    4. [ ] Type something else',
+    '  ❯    Next',
+    '',
+    '  ↑/↓ to navigate · enter to confirm · esc to cancel',
+  ].join('\n');
+  const singleTicked = [
+    '  Ask · Colours',
+    '',
+    '  Which colours?',
+    '  ❯ 1. [ ] Red',
+    '    2. [✔] Green',
+    '    3. [✔] Blue',
+    '    4. [ ] Type something else',
+    '       Submit',
+    '',
+    '  ↑/↓ to navigate · space to toggle · esc to cancel',
+  ].join('\n');
+
+  it('reads no ticks with the cursor on the first answer', () => {
+    expect(ticksShownOn(fruits, untouched)).toEqual({ ticked: [false, false, false], cursorRow: 1 });
+    expect(questionShownOn([fruits], untouched)).toBe(0);
+  });
+
+  it('reads a tick a digit made, the cursor staying put', () => {
+    expect(ticksShownOn(fruits, bananaTicked)).toEqual({ ticked: [false, true, false], cursorRow: 1 });
+  });
+
+  it('reads the cursor on Next, past the row for one’s own answer', () => {
+    expect(ticksShownOn(fruits, cursorOnNext)).toEqual({ ticked: [false, false, true], cursorRow: 5 });
+  });
+
+  it('reads a call of one question, which moves on with Submit, its answers without descriptions', () => {
+    expect(ticksShownOn(colours, singleTicked)).toEqual({ ticked: [false, true, true], cursorRow: 1 });
+  });
+
+  it('shows nothing for another question’s answers, a single-answer prompt or something below the prompt', () => {
+    expect(ticksShownOn(colours, untouched)).toBeNull();
+    expect(ticksShownOn(fruits, `${untouched}\n  Some text below`)).toBeNull();
+    const single = untouched.replaceAll('[ ] ', '');
+    expect(ticksShownOn(fruits, single)).toBeNull();
+    const twoAnswers = { ...fruits, options: fruits.options.slice(0, 2) };
+    expect(ticksShownOn(twoAnswers, untouched)).toBeNull();
+  });
+});
+
+describe('digitsToTick', () => {
+  it('presses the digit of each answer whose tick must change, in order', () => {
+    expect(digitsToTick([false, true, false], [0, 2])).toEqual([1, 2, 3]);
+    expect(digitsToTick([true, false, true], [0, 2])).toEqual([]);
+    expect(digitsToTick([false, false], [1])).toEqual([2]);
+  });
+});
+
 describe('isQuestionPickable', () => {
   it('takes one answer by number, not several, nor more than the digits reach', () => {
     expect(isQuestionPickable(question('Go?'))).toBe(true);
     expect(isQuestionPickable(question('Go?', 2, true))).toBe(false);
     expect(isQuestionPickable(question('Go?', MAX_PICKABLE_OPTIONS + 1))).toBe(false);
+  });
+
+  it('ticks several answers by number, as long as the digits reach them and the row for one’s own', () => {
+    expect(isQuestionTickable(question('Go?', 3, true))).toBe(true);
+    expect(isQuestionTickable(question('Go?', 3))).toBe(false);
+    expect(isQuestionTickable(question('Go?', MAX_PICKABLE_OPTIONS + 1, true))).toBe(false);
   });
 });
 

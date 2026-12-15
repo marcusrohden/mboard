@@ -734,4 +734,52 @@ describe('the chat drawer', () => {
     expect(box.value).toBe('');
     expect(document.activeElement?.tagName).toBe('H2');
   });
+
+  it('answers a question that takes several answers with the ones ticked, Next off until one is', async () => {
+    const asking = chat({
+      status: 'blocked',
+      screen:
+        'Which fruits?\n❯ 1. [ ] Apple\n  2. [ ] Banana\n  3. [ ] Cherry\n  4. [ ] Type something else\n     Next',
+      entries: [
+        {
+          kind: 'question',
+          id: 'q1',
+          toolUseId: 'toolu_1',
+          questions: [
+            {
+              header: 'Fruits',
+              question: 'Which fruits?',
+              options: [
+                { label: 'Apple', description: 'Crunchy' },
+                { label: 'Banana', description: null },
+                { label: 'Cherry', description: null },
+              ],
+              isMultiSelect: true,
+            },
+            {
+              header: 'Size',
+              question: 'Which size?',
+              options: [{ label: 'Small', description: null }],
+              isMultiSelect: false,
+            },
+          ],
+          answer: null,
+          at: NOW,
+        },
+      ],
+    });
+    const { drawer, fake, user } = await openChat(asking);
+    const next = drawer.getByRole('button', { name: 'Next' }) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+    expect(drawer.queryByRole('textbox', { name: 'Your own answer' })).toBeNull();
+    expect((drawer.getByText('Answer in the terminal').closest('details') as HTMLDetailsElement).open).toBe(false);
+    await user.click(drawer.getByRole('checkbox', { name: /Cherry/ }));
+    await user.click(drawer.getByRole('checkbox', { name: /Apple/ }));
+    await user.click(next);
+    expect(fake.api.answerAgentQuestion).toHaveBeenCalledWith(KEY, {
+      toolUseId: 'toolu_1',
+      questionIndex: 0,
+      choice: { kind: 'options', indexes: [0, 2] },
+    });
+  });
 });

@@ -1,5 +1,11 @@
 import { useId, useState, type FormEvent, type RefObject } from 'react';
-import { MAX_QUESTION_ANSWER_LENGTH, isQuestionPickable, type ChatQuestion, type QuestionReview } from '../../domain';
+import {
+  MAX_QUESTION_ANSWER_LENGTH,
+  isQuestionPickable,
+  isQuestionTickable,
+  type ChatQuestion,
+  type QuestionReview,
+} from '../../domain';
 import { ShortcutHint } from '../shortcuts/shortcuts';
 import { Button } from '../ui/Button';
 import styles from './QuestionCard.module.css';
@@ -14,6 +20,8 @@ interface QuestionCardProps {
   onPick: (questionIndex: number, optionIndex: number) => void;
   /** Answers the question at `questionIndex` with the person's own words. Resolves whether it was sent. */
   onWrite: (questionIndex: number, text: string) => Promise<boolean>;
+  /** Answers the question at `questionIndex`, one that takes several answers, with those at `optionIndexes`. */
+  onTick: (questionIndex: number, optionIndexes: number[]) => void;
   /** Declines the question, as Esc does in the terminal, so the person can tell Claude something else. */
   onCancel: () => void;
   /** The card itself, which takes focus when the drawer moves it here. */
@@ -22,9 +30,10 @@ interface QuestionCardProps {
 
 /**
  * The question Claude is waiting on, as a card: its tag, its text and each answer Claude offers, with what it means,
- * as a button that picks it, and a box to write an answer of one's own. A question with several questions shows the
- * one the terminal shows, and how far along it is. A question whose answers can't be picked by number, such as one
- * that takes several, lists them, and is answered with the terminal's keys. Cancel, or Esc, declines it.
+ * as a button that picks it, and a box to write an answer of one's own. A question that takes several answers shows
+ * them as tick boxes, sent with Next, or Submit for a call of one question, as the terminal names it (ADR 0049). A
+ * call of several questions shows the one the terminal shows, and how far along it is. A question with too many
+ * answers to pick by number lists them, and is answered with the terminal's keys. Cancel, or Esc, declines it.
  */
 export function QuestionCard({
   questions,
@@ -32,6 +41,7 @@ export function QuestionCard({
   isEnabled,
   onPick,
   onWrite,
+  onTick,
   onCancel,
   cardRef,
 }: QuestionCardProps) {
@@ -39,6 +49,7 @@ export function QuestionCard({
   const headingId = useId();
   if (question === undefined) return null;
   const isPickableQuestion = isQuestionPickable(question);
+  const isTickableQuestion = isQuestionTickable(question);
   return (
     <section ref={cardRef} className={styles.card} aria-labelledby={headingId} tabIndex={-1}>
       <div className={styles.head}>
@@ -61,7 +72,15 @@ export function QuestionCard({
       <h3 id={headingId} className={styles.question}>
         {question.question}
       </h3>
-      {isPickableQuestion ? (
+      {isTickableQuestion ? (
+        <TickedAnswers
+          key={`${activeIndex}:${question.question}`}
+          question={question}
+          moveOnLabel={questions.length === 1 ? 'Submit' : 'Next'}
+          isEnabled={isEnabled}
+          onTick={(optionIndexes) => onTick(activeIndex, optionIndexes)}
+        />
+      ) : isPickableQuestion ? (
         <ol className={styles.options} aria-label="Answers">
           {question.options.map((option, optionIndex) => (
             <li key={optionIndex}>
@@ -93,9 +112,7 @@ export function QuestionCard({
             ))}
           </ul>
           <p className={styles.note}>
-            {question.isMultiSelect
-              ? 'This question takes several answers: pick them with the terminal keys below.'
-              : 'This question has too many answers to pick here: pick one with the terminal keys below.'}
+            This question has too many answers to pick here: pick with the terminal keys below.
           </p>
         </>
       )}
@@ -173,6 +190,61 @@ export function QuestionReviewCard({
         Submit answers
       </Button>
     </section>
+  );
+}
+
+/**
+ * Claude's answers to a question that takes several, each a tick box with what it means, and the button that sends
+ * the ones ticked, off until one is.
+ */
+function TickedAnswers({
+  question,
+  moveOnLabel,
+  isEnabled,
+  onTick,
+}: {
+  question: ChatQuestion;
+  moveOnLabel: string;
+  isEnabled: boolean;
+  onTick: (optionIndexes: number[]) => void;
+}) {
+  const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
+  const toggle = (index: number): void =>
+    setTicked((current) => {
+      const next = new Set(current);
+      if (!next.delete(index)) next.add(index);
+      return next;
+    });
+  return (
+    <>
+      <ul className={styles.options} aria-label="Answers">
+        {question.options.map((option, optionIndex) => (
+          <li key={optionIndex}>
+            <label className={styles.option} data-disabled={!isEnabled}>
+              <input
+                type="checkbox"
+                className={styles.tick}
+                checked={ticked.has(optionIndex)}
+                disabled={!isEnabled}
+                onChange={() => toggle(optionIndex)}
+              />
+              <span className={styles.optionText}>
+                <span className={styles.label}>{option.label}</span>
+                {option.description !== null && <span className={styles.description}>{option.description}</span>}
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      <Button
+        variant="primary"
+        className={styles.submit}
+        disabled={!isEnabled || ticked.size === 0}
+        onClick={() => onTick([...ticked].toSorted((a, b) => a - b))}
+      >
+        {moveOnLabel}
+      </Button>
+    </>
   );
 }
 

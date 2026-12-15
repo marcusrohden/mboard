@@ -4,10 +4,13 @@ import {
   foldChat,
   hasControlCharacters,
   isInConversation,
+  digitsToTick,
   isQuestionPickable,
+  isQuestionTickable,
   openQuestionOf,
   questionShownOn,
   reviewShownOn,
+  ticksShownOn,
   withAskedQuestion,
   type AgentChatSnapshot,
   type AskedQuestion,
@@ -20,6 +23,7 @@ import {
   type QuestionHookSetup,
   type QuestionHookStatus,
   type SlashCommand,
+  type TicksShown,
 } from '../../domain';
 import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError } from '../agent-sessions/herdr';
 import { TranscriptLocator } from '../agent-sessions/transcript-locator';
@@ -330,7 +334,11 @@ export class AgentChatService {
       if (question === undefined) throw new Error(ChatMessage.questionGone);
       const { choice } = request;
       if (choice.kind === 'submit') throw new Error(ChatMessage.noSuchAnswer);
-      if (choice.kind !== 'decline' && !isQuestionPickable(question)) {
+      if (
+        choice.kind === 'options'
+          ? !isQuestionTickable(question)
+          : choice.kind !== 'decline' && !isQuestionPickable(question)
+      ) {
         throw new Error(ChatMessage.questionNotPickable);
       }
       const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
@@ -347,12 +355,58 @@ export class AgentChatService {
         await this.#sendKeys(agent, [numberKey(choice.index + 1)]);
         return;
       }
+      if (choice.kind === 'options') {
+        await this.#tickAnswers(agent, open.questions, request.questionIndex, choice.indexes);
+        return;
+      }
       await this.#sendKeys(agent, [numberKey(question.options.length + 1)]);
       await this.#pause();
       await this.#typeText(agent, choice.text);
       await this.#pause();
       await this.#sendKeys(agent, ['enter']);
     });
+  }
+
+  /**
+   * Ticks just the answers at `wanted` of the question at `questionIndex`, one that takes several, and moves on, as the
+   * person would at the terminal (ADR 0049): each answer's digit ticks or unticks it, from the ticks the terminal shows;
+   * then, once the terminal shows exactly those ticked, the cursor goes down to Next or Submit and Enter presses it. It
+   * checks the screen before each step, and stops rather than press on a screen it doesn't expect, so the terminal may
+   * be left with some answers ticked but never moves on with answers the person didn't choose.
+   */
+  async #tickAnswers(
+    agent: HerdrAgent,
+    questions: readonly ChatQuestion[],
+    questionIndex: number,
+    wanted: readonly number[],
+  ): Promise<void> {
+    const question = questions[questionIndex];
+    if (question === undefined) throw new Error(ChatMessage.questionGone);
+    if (wanted.length === 0 || wanted.some((index) => index >= question.options.length)) {
+      throw new Error(ChatMessage.noSuchAnswer);
+    }
+    const readTicks = async (): Promise<TicksShown> => {
+      const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+      const shown =
+        screen === null || questionShownOn(questions, screen) !== questionIndex ? null : ticksShownOn(question, screen);
+      if (shown === null) throw new Error(ChatMessage.questionNotShown);
+      return shown;
+    };
+    const isWanted = (ticks: TicksShown): boolean => digitsToTick(ticks.ticked, wanted).length === 0;
+    for (const digit of digitsToTick((await readTicks()).ticked, wanted)) {
+      await this.#sendKeys(agent, [numberKey(digit)]);
+      await this.#pause();
+    }
+    const ticked = await readTicks();
+    if (!isWanted(ticked) || ticked.cursorRow === null) throw new Error(ChatMessage.screenChanged);
+    const confirmRow = question.options.length + 2;
+    const downs = confirmRow - ticked.cursorRow;
+    if (downs < 0) throw new Error(ChatMessage.screenChanged);
+    for (let step = 0; step < downs; step += 1) await this.#sendKeys(agent, ['down']);
+    await this.#pause();
+    const ready = await readTicks();
+    if (!isWanted(ready) || ready.cursorRow !== confirmRow) throw new Error(ChatMessage.screenChanged);
+    await this.#sendKeys(agent, ['enter']);
   }
 
   /**
