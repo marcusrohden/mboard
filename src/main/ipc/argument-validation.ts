@@ -36,7 +36,7 @@ import {
 } from '../../domain';
 import type {
   AgentWorkspaceDraft,
-  OrchestratedAgent,
+  PlacedAgent,
   ViewPreferenceKey,
   AgeThresholds,
   AgentPromptDraft,
@@ -539,22 +539,38 @@ export function readAgentWorkspaceDrafts(value: unknown): AgentWorkspaceDraft[] 
   });
 }
 
-const ORCHESTRATED_AGENT_KEYS = ['message', 'project'] as const;
+const ORCHESTRATED_AGENT_KEYS = ['configDir', 'folder', 'message', 'project'] as const;
+const ORCHESTRATED_PATH_MAX_LENGTH = 1_000;
 
 /** A request for the orchestrator, in the person's words: text of at most `MAX_ORCHESTRATOR_REQUEST_LENGTH`. */
 export function readOrchestratorRequest(value: unknown): string {
   return readBoundedString(value, 'the request', MAX_ORCHESTRATOR_REQUEST_LENGTH);
 }
 
-/** The planned agents to start: 1 to `MAX_ORCHESTRATED_AGENTS`, each exactly a project and a first message. */
-export function readOrchestratedAgents(value: unknown): OrchestratedAgent[] {
+/**
+ * The planned agents to start: 1 to `MAX_ORCHESTRATED_AGENTS`, each exactly a project, once, a first message, and the
+ * folder and Claude config folder the plan showed, which main only compares with its own.
+ */
+export function readOrchestratedAgents(value: unknown): PlacedAgent[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_ORCHESTRATED_AGENTS) {
     throw invalidRequest(`the agents to start must be a list of 1 to ${MAX_ORCHESTRATED_AGENTS}`);
   }
-  return Array.from(value, (agent: unknown) => {
+  const agents = Array.from(value, (agent: unknown): PlacedAgent => {
     if (!isPlainObject(agent) || !hasExactKeys(agent, ORCHESTRATED_AGENT_KEYS)) {
       throw invalidRequest(`an agent to start needs exactly ${ORCHESTRATED_AGENT_KEYS.join(', ')}`);
     }
-    return { project: readProjectHomeName(agent['project']), message: readChatText(agent['message']) };
+    return {
+      project: readProjectHomeName(agent['project']),
+      message: readChatText(agent['message']),
+      folder:
+        agent['folder'] === null
+          ? null
+          : readBoundedString(agent['folder'], 'the folder', ORCHESTRATED_PATH_MAX_LENGTH),
+      configDir: readBoundedString(agent['configDir'], 'the config folder', ORCHESTRATED_PATH_MAX_LENGTH),
+    };
   });
+  if (new Set(agents.map((agent) => agent.project.toLowerCase())).size !== agents.length) {
+    throw invalidRequest('each project can be started once');
+  }
+  return agents;
 }

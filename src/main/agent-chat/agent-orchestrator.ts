@@ -2,19 +2,21 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import {
   MAX_ORCHESTRATOR_REQUEST_LENGTH,
-  ORCHESTRATOR_ANSWER_SCHEMA,
   configDirLabel,
-  hasControlCharacters,
   isRecord,
+  orchestratorAnswerSchema,
   orchestratorInstructions,
   projectHomeOf,
   readOrchestratorAnswer,
   type AgentStartChoices,
   type AgentStartRequest,
   type AgentStartResult,
+  withoutControlCharacters,
   type OrchestratedAgent,
   type OrchestratedStart,
   type OrchestratorPlan,
+  type PlacedAgent,
+  type PlannedAgent,
 } from '../../domain';
 
 /** Runs the `claude` command with `args`, under `configDir` when one is named, and resolves with what it printed. */
@@ -74,7 +76,7 @@ export class AgentOrchestrator {
         '--output-format',
         'json',
         '--json-schema',
-        JSON.stringify(ORCHESTRATOR_ANSWER_SCHEMA),
+        JSON.stringify(orchestratorAnswerSchema(projects)),
         '--tools',
         '',
         '--strict-mcp-config',
@@ -84,7 +86,7 @@ export class AgentOrchestrator {
         '--system-prompt',
         orchestratorInstructions(projects),
         '--',
-        hasControlCharacters(text) ? text.replace(/[\0-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ') : text,
+        withoutControlCharacters(text),
       ],
       (await this.#isDefaultConfig(configDir)) ? null : configDir,
     );
@@ -92,32 +94,44 @@ export class AgentOrchestrator {
     return {
       note: answer.note,
       unknown: answer.unknown,
-      agents: answer.agents.map((agent) => this.#placed(agent, choices)),
+      leftOut: answer.leftOut,
+      agents: answer.agents.map((agent) => this.#placed(agent, choices, configDir)),
     };
   }
 
   /**
-   * Starts each of `agents` on its project, one after another, and says how each went. One without a kept folder,
-   * or one the starter refuses, is reported, not started; the others still start.
+   * Starts each of `agents` on its project, one after another, as the plan the person checked showed it: in that
+   * folder, under that Claude config folder, and says how each went. One whose project is no longer on the board, or
+   * whose folder or config has changed since, isn't started, nor one without a folder; one the starter refuses is
+   * reported with the reason; the others still start.
    */
-  async start(agents: readonly OrchestratedAgent[]): Promise<OrchestratedStart[]> {
+  async start(agents: readonly PlacedAgent[]): Promise<OrchestratedStart[]> {
     const results: OrchestratedStart[] = [];
+    const settle = (result: OrchestratedStart): void => {
+      results.push(result);
+    };
     for (const agent of agents) {
       const choices = await this.#options.starter.choices();
       const home = projectHomeOf(choices.projects, agent.project);
-      if (home?.folder == null) {
-        results.push({ project: agent.project, outcome: 'noFolder', key: null, reason: null });
+      const isOnBoard = this.#options.boardProjects().includes(agent.project);
+      if (home?.folder == null || agent.folder === null) {
+        settle({ project: agent.project, outcome: 'noFolder', key: null, reason: null });
+        continue;
+      }
+      const placed = this.#placed(agent, choices, agent.configDir);
+      if (!isOnBoard || placed.folder !== agent.folder || placed.configDir !== agent.configDir) {
+        settle({ project: agent.project, outcome: 'changed', key: null, reason: null });
         continue;
       }
       try {
         const result = await this.#options.starter.start({
-          folder: home.folder,
-          configDir: choices.configDir ?? choices.configDirs[0]?.path ?? '',
+          folder: agent.folder,
+          configDir: agent.configDir,
           message: agent.message,
           taskTitle: null,
           project: agent.project,
         });
-        results.push({
+        settle({
           project: agent.project,
           outcome: result.kind,
           key: result.kind === 'started' ? result.key : null,
@@ -125,21 +139,27 @@ export class AgentOrchestrator {
         });
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
-        results.push({ project: agent.project, outcome: 'failed', key: null, reason });
+        settle({ project: agent.project, outcome: 'failed', key: null, reason });
       }
     }
     return results;
   }
 
-  #placed(agent: OrchestratedAgent, choices: AgentStartChoices) {
+  /**
+   * Where `agent` would start: its project's kept folder, under its workspace's config folder, or `fallbackConfig`
+   * when it has none.
+   */
+  #placed(agent: OrchestratedAgent, choices: AgentStartChoices, fallbackConfig: string): PlannedAgent {
     const home = projectHomeOf(choices.projects, agent.project);
     const workspace = choices.workspaces.find((each) => each.id === home?.workspaceId) ?? null;
-    const configDir = workspace?.configDir ?? choices.configDir ?? choices.configDirs[0]?.path ?? null;
+    const configDir = workspace?.configDir ?? fallbackConfig;
     return {
-      ...agent,
+      project: agent.project,
+      message: agent.message,
       folder: home?.folder ?? null,
       workspace: workspace?.name ?? null,
-      config: configDir === null ? null : configDirLabel(configDir, this.#options.home),
+      configDir,
+      config: configDirLabel(configDir, this.#options.home),
     };
   }
 

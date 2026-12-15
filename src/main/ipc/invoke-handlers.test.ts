@@ -100,7 +100,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     set: vi.fn(async (next: AgeThresholds) => next),
   };
   const agentOrchestrator = {
-    plan: vi.fn(async () => ({ agents: [], note: '', unknown: [] })),
+    plan: vi.fn(async () => ({ agents: [], note: '', unknown: [], leftOut: 0 })),
     start: vi.fn(async () => []),
   };
   const viewPreferences = {
@@ -260,15 +260,20 @@ describe('createInvokeHandlers', () => {
     await handlers.planAgents('Update the READMEs in mboard');
     expect(dependencies.agentOrchestrator.plan).toHaveBeenCalledWith('Update the READMEs in mboard');
     await expect(handlers.planAgents(3)).rejects.toThrow(/request/);
-    await handlers.startPlannedAgents([{ project: 'mboard', message: 'Update the README.' }]);
-    expect(dependencies.agentOrchestrator.start).toHaveBeenCalledWith([
-      { project: 'mboard', message: 'Update the README.' },
-    ]);
+    const agent = {
+      project: 'mboard',
+      message: 'Update the README.',
+      folder: '/Users/me/mboard',
+      configDir: '/Users/me/.claude',
+    };
+    await handlers.startPlannedAgents([agent]);
+    expect(dependencies.agentOrchestrator.start).toHaveBeenCalledWith([agent]);
     await expect(handlers.startPlannedAgents([])).rejects.toThrow(/1 to 6/);
-    await expect(handlers.startPlannedAgents([{ project: 'mboard', message: 'x', folder: '/tmp' }])).rejects.toThrow(
-      /exactly message, project/,
+    await expect(handlers.startPlannedAgents([{ project: 'mboard', message: 'x' }])).rejects.toThrow(
+      /exactly configDir, folder, message, project/,
     );
-    await expect(handlers.startPlannedAgents([{ project: '__proto__', message: 'x' }])).rejects.toThrow(/project/);
+    await expect(handlers.startPlannedAgents([{ ...agent, project: '__proto__' }])).rejects.toThrow(/project/);
+    await expect(handlers.startPlannedAgents([agent, { ...agent, project: 'MBoard' }])).rejects.toThrow(/once/);
   });
 
   it('reads view preferences, and keeps only one mboard knows with a value it can keep', async () => {

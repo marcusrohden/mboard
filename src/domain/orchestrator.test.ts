@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_ORCHESTRATED_AGENTS, orchestratorInstructions, readOrchestratorAnswer } from './orchestrator';
+import {
+  MAX_ORCHESTRATED_AGENTS,
+  orchestratorAnswerSchema,
+  orchestratorInstructions,
+  readOrchestratorAnswer,
+} from './orchestrator';
 
 const PROJECTS = ['mboard', '3D_models', 'BSA'];
 
@@ -26,6 +31,7 @@ describe('readOrchestratorAnswer', () => {
       ],
       note: 'Started two.',
       unknown: ['CBP'],
+      leftOut: 1,
     });
   });
 
@@ -36,11 +42,18 @@ describe('readOrchestratorAnswer', () => {
       many,
     );
     expect(answer.agents).toHaveLength(MAX_ORCHESTRATED_AGENTS);
+    expect(answer.leftOut).toBe(10 - MAX_ORCHESTRATED_AGENTS);
   });
 
   it('refuses an answer that isn’t the shape asked for', () => {
     expect(() => readOrchestratorAnswer('nonsense', PROJECTS)).toThrow();
     expect(() => readOrchestratorAnswer({ agents: 'x' }, PROJECTS)).toThrow();
+  });
+});
+
+describe('orchestratorAnswerSchema', () => {
+  it('lets Claude name only the board’s projects, as written', () => {
+    expect(orchestratorAnswerSchema(PROJECTS).properties.agents.items.properties.project.enum).toEqual(PROJECTS);
   });
 });
 

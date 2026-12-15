@@ -1,7 +1,7 @@
 import os from 'node:os';
-import { projectSuggestions } from '../domain';
 import path from 'node:path';
 import { app, dialog, session, shell } from 'electron';
+import { projectSuggestions } from '../domain';
 import type { TaskId } from '../shared/contract';
 import { TerminalAgentLauncher } from './agent/agent-launcher';
 import { loginShell } from './agent/login-shell';

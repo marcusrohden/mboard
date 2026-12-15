@@ -24,9 +24,9 @@ import type {
   AgentChatSnapshot,
   AgentStartChoices,
   AgentWorkspaceDraft,
-  OrchestratedAgent,
   OrchestratedStart,
   OrchestratorPlan,
+  PlacedAgent,
   ViewPreferenceKey,
   ViewPreferences,
   AgentStartRequest,
@@ -407,7 +407,7 @@ export interface AgentStarting {
 export interface AgentOrchestrating {
   /** @throws Error with a user-presentable message when the request can't be planned. */
   plan(request: string): Promise<OrchestratorPlan>;
-  start(agents: readonly OrchestratedAgent[]): Promise<OrchestratedStart[]>;
+  start(agents: readonly PlacedAgent[]): Promise<OrchestratedStart[]>;
 }
 
 /**

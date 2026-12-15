@@ -44,7 +44,7 @@ import type {
   MboardApi,
   AgentStartChoices,
   MenuShortcut,
-  OrchestratedAgent,
+  PlacedAgent,
   OrchestratedStart,
   OrchestratorPlan,
   ViewPreferences,
@@ -631,9 +631,11 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     chooseAgentStartFolder: vi.fn(async (): Promise<string | null> => '/Users/me/Projects'),
     clearAgentStartFolder: vi.fn(async () => undefined),
     startAgent: vi.fn(async (): Promise<AgentStartResult> => ({ kind: 'started', key: '/Users/me/.claude:new' })),
-    planAgents: vi.fn(async (): Promise<OrchestratorPlan> => ({ agents: [], note: 'Nothing to plan.', unknown: [] })),
+    planAgents: vi.fn(
+      async (): Promise<OrchestratorPlan> => ({ agents: [], note: 'Nothing to plan.', unknown: [], leftOut: 0 }),
+    ),
     startPlannedAgents: vi.fn(
-      async (agents: OrchestratedAgent[]): Promise<OrchestratedStart[]> =>
+      async (agents: PlacedAgent[]): Promise<OrchestratedStart[]> =>
         agents.map((agent) => ({
           project: agent.project,
           outcome: 'started',
