@@ -49,7 +49,9 @@ function fakeHerdr(status: HerdrAgentStatus = 'idle') {
   const typed: string[] = [];
   const pressed: string[][] = [];
   const calls = { list: 0, get: 0 };
-  const terminal = { screen: 'Do you want to proceed?\n❯ 1. Yes\n  2. No' };
+  const terminal: { screen: string; onKeys?: (keys: readonly string[]) => void } = {
+    screen: 'Do you want to proceed?\n❯ 1. Yes\n  2. No',
+  };
   const failures: Partial<Record<'prompt' | 'get' | 'list' | 'sendKeys', Error>> = {};
   const failIfAsked = (command: keyof typeof failures): void => {
     const failure = failures[command];
@@ -83,6 +85,7 @@ function fakeHerdr(status: HerdrAgentStatus = 'idle') {
       sendKeys: async (_paneId: string, keys: readonly string[]) => {
         failIfAsked('sendKeys');
         pressed.push([...keys]);
+        terminal.onKeys?.(keys);
       },
       typeText: async (_paneId: string, text: string) => {
         pressed.push([`text:${text}`]);
@@ -456,18 +459,100 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
-  it('declines a question that takes several answers, which can’t be answered from the card', async () => {
+  it('ticks just the answers chosen for a question that takes several, then moves on, checking the screen each step', async () => {
     const fake = fakeHerdr('blocked');
-    await appendFile(transcript, askLine('Which layouts?', ['City', 'HQ'], true));
-    fake.terminal.screen = 'Which layouts?\n❯ 1. [ ] City\n  2. [✔] HQ\n  3. Type something else';
+    await appendFile(transcript, askLine('Which layouts?', ['City', 'HQ', 'Cards'], true));
+    const prompt = { ticked: [false, true, false], cursor: 1 };
+    const draw = (): void => {
+      const row = (number: number, text: string) => `${prompt.cursor === number ? '❯' : ' '} ${number}. ${text}`;
+      fake.terminal.screen = [
+        'Which layouts?',
+        ...['City', 'HQ', 'Cards'].map((label, index) =>
+          row(index + 1, `[${prompt.ticked[index] ? '✔' : ' '}] ${label}`),
+        ),
+        row(4, '[ ] Type something else'),
+        `${prompt.cursor === 5 ? '❯' : ' '}    Submit`,
+        '',
+        '↑/↓ to navigate · space to toggle · esc to cancel',
+      ].join('\n');
+    };
+    fake.terminal.onKeys = ([key]) => {
+      if (key === 'down') prompt.cursor = Math.min(5, prompt.cursor + 1);
+      if (key !== undefined && /^[1-3]$/.test(key)) prompt.ticked[Number(key) - 1] = !prompt.ticked[Number(key) - 1];
+      draw();
+    };
+    draw();
     const chat = createService(fake);
     await chat.watch(KEY());
-    const request = (choice: QuestionChoice) =>
-      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice });
+    const tick = (indexes: number[]) =>
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'options', indexes } });
 
-    await expect(request({ kind: 'option', index: 0 })).rejects.toThrow(ChatMessage.questionNotPickable);
-    await request({ kind: 'decline' });
-    expect(fake.pressed).toEqual([['esc']]);
+    await expect(tick([3])).rejects.toThrow(ChatMessage.noSuchAnswer);
+    await expect(
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'option', index: 0 } }),
+    ).rejects.toThrow(ChatMessage.questionNotPickable);
+    await tick([0, 2]);
+    expect(fake.pressed).toEqual([['1'], ['2'], ['3'], ['down'], ['down'], ['down'], ['down'], ['enter']]);
+    expect(prompt).toEqual({ ticked: [true, false, true], cursor: 5 });
+    chat.close();
+  });
+
+  it('presses nothing while one’s own answer is ticked or holds the cursor, or no row shows the cursor', async () => {
+    const fake = fakeHerdr('blocked');
+    await appendFile(transcript, askLine('Which layouts?', ['City', 'HQ'], true));
+    const screen = (rows: [string, string, string]) =>
+      [
+        'Which layouts?',
+        `${rows[0]} 1. [✔] City`,
+        `${rows[1]} 2. [ ] HQ`,
+        `${rows[2]}`,
+        '     Next',
+        '',
+        '↑/↓ to navigate · space to toggle · esc to cancel',
+      ].join('\n');
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    const tick = () =>
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'options', indexes: [0] } });
+
+    fake.terminal.screen = screen(['❯', ' ', '  3. [✔] Mango']);
+    await expect(tick()).rejects.toThrow(ChatMessage.ownAnswerAtTerminal);
+    fake.terminal.screen = screen([' ', ' ', '❯ 3. [ ] Type something else']);
+    await expect(tick()).rejects.toThrow(ChatMessage.ownAnswerAtTerminal);
+    fake.terminal.screen = screen([' ', ' ', '  3. [ ] Type something else']);
+    await expect(tick()).rejects.toThrow(ChatMessage.screenChanged);
+    expect(fake.pressed).toEqual([]);
+    chat.close();
+  });
+
+  it('stops ticking, without moving on, when the terminal doesn’t show the ticks it expects', async () => {
+    const fake = fakeHerdr('blocked');
+    await appendFile(transcript, askLine('Which layouts?', ['City', 'HQ'], true));
+    const screen = (ticks: string) =>
+      [
+        'Which layouts?',
+        `❯ 1. [${ticks[0]}] City`,
+        `  2. [${ticks[1]}] HQ`,
+        '  3. [ ] Type something else',
+        '     Submit',
+        '',
+        '↑/↓ to navigate · space to toggle · esc to cancel',
+      ].join('\n');
+    fake.terminal.screen = screen('  ');
+    fake.terminal.onKeys = () => {
+      fake.terminal.screen = screen('✔✔');
+    };
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    const tick = (indexes: number[]) =>
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'options', indexes } });
+
+    await expect(tick([0])).rejects.toThrow(ChatMessage.screenChanged);
+    expect(fake.pressed).toEqual([['1']]);
+    fake.terminal.screen = 'Which layouts?\n❯ 1. City\n  2. HQ';
+    await expect(tick([0])).rejects.toThrow(ChatMessage.questionNotShown);
+    await chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'decline' } });
+    expect(fake.pressed).toEqual([['1'], ['esc']]);
     chat.close();
   });
 

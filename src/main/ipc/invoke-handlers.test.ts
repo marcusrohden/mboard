@@ -421,6 +421,16 @@ describe('createInvokeHandlers', () => {
     await expect(
       handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'option', index: -1 } }),
     ).rejects.toThrow(/whole number/);
+    await handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'options', indexes: [2, 0] } });
+    expect(dependencies.agentChat.answerQuestion).toHaveBeenLastCalledWith(SESSION_KEY, {
+      ...pick,
+      choice: { kind: 'options', indexes: [0, 2] },
+    });
+    for (const indexes of [[], [1, 1], [-1], Array.from({ length: 9 }, (_, index) => index), 'all']) {
+      await expect(
+        handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'options', indexes } }),
+      ).rejects.toThrow(/answers? ticked|whole number/);
+    }
     await expect(handlers.answerAgentQuestion(SESSION_KEY, { ...pick, extra: true })).rejects.toThrow(
       'exactly choice, questionIndex, toolUseId',
     );

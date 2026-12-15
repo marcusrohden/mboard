@@ -4,6 +4,7 @@ import {
   CHAT_KEYS,
   MAX_CHAT_IMAGE_BYTES,
   MAX_CHAT_MESSAGE_LENGTH,
+  MAX_PICKABLE_OPTIONS,
   MAX_QUESTION_ANSWER_LENGTH,
   MAX_REVIEWED_ANSWERS,
   MAX_REVIEWED_ANSWER_LENGTH,
@@ -392,7 +393,18 @@ const OPTION_CHOICE_KEYS = ['index', 'kind'] as const;
 const OWN_CHOICE_KEYS = ['kind', 'text'] as const;
 const KIND_ONLY_CHOICE_KEYS = ['kind'] as const;
 const SUBMIT_CHOICE_KEYS = ['answers', 'kind'] as const;
+const OPTIONS_CHOICE_KEYS = ['indexes', 'kind'] as const;
 const TOOL_USE_ID_MAX_LENGTH = 200;
+
+/** The answers ticked: 1 to `MAX_PICKABLE_OPTIONS` distinct indexes, in ascending order. */
+function readTickedIndexes(value: unknown): number[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_PICKABLE_OPTIONS) {
+    throw invalidRequest(`the answers ticked must be a list of 1 to ${MAX_PICKABLE_OPTIONS}`);
+  }
+  const indexes = Array.from(value, (index: unknown) => readCount(index, 'an answer ticked'));
+  if (new Set(indexes).size !== indexes.length) throw invalidRequest('the answers ticked must differ');
+  return indexes.toSorted((a, b) => a - b);
+}
 
 /** The answers a review card showed, as the terminal listed them: text, or `null` for one not answered. */
 function readReviewedAnswers(value: unknown): (string | null)[] {
@@ -407,6 +419,9 @@ function readReviewedAnswers(value: unknown): (string | null)[] {
 function readQuestionChoice(value: unknown): QuestionChoice {
   if (isPlainObject(value) && value['kind'] === 'option' && hasExactKeys(value, OPTION_CHOICE_KEYS)) {
     return { kind: 'option', index: readCount(value['index'], 'the answer picked') };
+  }
+  if (isPlainObject(value) && value['kind'] === 'options' && hasExactKeys(value, OPTIONS_CHOICE_KEYS)) {
+    return { kind: 'options', indexes: readTickedIndexes(value['indexes']) };
   }
   if (isPlainObject(value) && value['kind'] === 'own' && hasExactKeys(value, OWN_CHOICE_KEYS)) {
     const text = readBoundedString(value['text'], 'the answer', MAX_QUESTION_ANSWER_LENGTH);
@@ -423,7 +438,9 @@ function readQuestionChoice(value: unknown): QuestionChoice {
   if (isPlainObject(value) && value['kind'] === 'submit' && hasExactKeys(value, SUBMIT_CHOICE_KEYS)) {
     return { kind: 'submit', answers: readReviewedAnswers(value['answers']) };
   }
-  throw invalidRequest("the choice must pick an answer by its index, give the person's own text, decline or submit");
+  throw invalidRequest(
+    "the choice must pick an answer by its index, tick answers by their indexes, give the person's own text, decline or submit",
+  );
 }
 
 /** An answer to one of Claude's questions: which call and question it answers, and the answer picked or written. */
