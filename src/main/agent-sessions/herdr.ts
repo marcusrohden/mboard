@@ -1,11 +1,9 @@
 import { execFile } from 'node:child_process';
-import { access, constants } from 'node:fs/promises';
-import path from 'node:path';
 import { promisify } from 'node:util';
+import { locateCommand } from '../platform/locate-command';
 
 const execFileAsync = promisify(execFile);
 const HERDR_TIMEOUT_MS = 5000;
-const SHELL_LOOKUP_TIMEOUT_MS = 5000;
 const LOCATE_RETRY_MS = 60_000;
 
 /** The code a `HerdrCommandError` has when Herdr didn't answer in time: the command may still have run. */
@@ -121,45 +119,9 @@ async function locateHerdr({
   home: string;
   shell: string;
 }): Promise<string> {
-  if (override !== undefined) return override;
-  const usual = [path.join(home, '.local', 'bin', 'herdr'), '/opt/homebrew/bin/herdr', '/usr/local/bin/herdr'];
-  for (const candidate of usual) if (await isExecutable(candidate)) return candidate;
-
   try {
-    const stdout = await runLookupShell(shell);
-    const line = stdout
-      .split('\n')
-      .map((text) => text.trim())
-      .findLast((text) => path.isAbsolute(text));
-    if (line !== undefined && (await isExecutable(line))) return line;
+    return await locateCommand({ name: 'herdr', override, home, shell });
   } catch {
     throw new HerdrNotFoundError();
-  }
-  throw new HerdrNotFoundError();
-}
-
-/**
- * Runs `command -v herdr` in the person's interactive login shell. Its input is closed, so a profile that asks
- * something gets end of input instead of waiting, and a shell that still hangs is killed with SIGKILL, which an
- * interactive shell can't ignore as it does SIGTERM.
- */
-function runLookupShell(shell: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      shell,
-      ['-ilc', 'command -v herdr'],
-      { timeout: SHELL_LOOKUP_TIMEOUT_MS, killSignal: 'SIGKILL' },
-      (error, stdout) => (error === null ? resolve(stdout) : reject(error)),
-    );
-    child.stdin?.end();
-  });
-}
-
-async function isExecutable(file: string): Promise<boolean> {
-  try {
-    await access(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
   }
 }

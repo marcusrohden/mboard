@@ -24,6 +24,9 @@ import type {
   AgentChatSnapshot,
   AgentStartChoices,
   AgentWorkspaceDraft,
+  OrchestratedAgent,
+  OrchestratedStart,
+  OrchestratorPlan,
   ViewPreferenceKey,
   ViewPreferences,
   AgentStartRequest,
@@ -398,6 +401,13 @@ export interface AgentStarting {
   forgetProject(project: string): Promise<AgentStartChoices>;
   /** @throws Error with a user-presentable message when the agent can't be started. */
   start(request: AgentStartRequest): Promise<AgentStartResult>;
+}
+
+/** Plans agents from a request in the person's words, and starts them once checked (ADR 0054). */
+export interface AgentOrchestrating {
+  /** @throws Error with a user-presentable message when the request can't be planned. */
+  plan(request: string): Promise<OrchestratorPlan>;
+  start(agents: readonly OrchestratedAgent[]): Promise<OrchestratedStart[]>;
 }
 
 /**

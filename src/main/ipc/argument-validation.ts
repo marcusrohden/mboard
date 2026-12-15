@@ -12,6 +12,8 @@ import {
   isViewPreferenceKey,
   isProjectHomeName,
   isWorkspaceId,
+  MAX_ORCHESTRATED_AGENTS,
+  MAX_ORCHESTRATOR_REQUEST_LENGTH,
   MAX_WORKSPACES,
   MAX_WORKSPACE_NAME_LENGTH,
   isViewPreferenceValue,
@@ -34,6 +36,7 @@ import {
 } from '../../domain';
 import type {
   AgentWorkspaceDraft,
+  OrchestratedAgent,
   ViewPreferenceKey,
   AgeThresholds,
   AgentPromptDraft,
@@ -533,5 +536,25 @@ export function readAgentWorkspaceDrafts(value: unknown): AgentWorkspaceDraft[] 
       name: readBoundedString(draft['name'], "the workspace's name", MAX_WORKSPACE_NAME_LENGTH * 2),
       configDir: readBoundedString(draft['configDir'], "the workspace's Claude config folder", 1_000),
     };
+  });
+}
+
+const ORCHESTRATED_AGENT_KEYS = ['message', 'project'] as const;
+
+/** A request for the orchestrator, in the person's words: text of at most `MAX_ORCHESTRATOR_REQUEST_LENGTH`. */
+export function readOrchestratorRequest(value: unknown): string {
+  return readBoundedString(value, 'the request', MAX_ORCHESTRATOR_REQUEST_LENGTH);
+}
+
+/** The planned agents to start: 1 to `MAX_ORCHESTRATED_AGENTS`, each exactly a project and a first message. */
+export function readOrchestratedAgents(value: unknown): OrchestratedAgent[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_ORCHESTRATED_AGENTS) {
+    throw invalidRequest(`the agents to start must be a list of 1 to ${MAX_ORCHESTRATED_AGENTS}`);
+  }
+  return Array.from(value, (agent: unknown) => {
+    if (!isPlainObject(agent) || !hasExactKeys(agent, ORCHESTRATED_AGENT_KEYS)) {
+      throw invalidRequest(`an agent to start needs exactly ${ORCHESTRATED_AGENT_KEYS.join(', ')}`);
+    }
+    return { project: readProjectHomeName(agent['project']), message: readChatText(agent['message']) };
   });
 }

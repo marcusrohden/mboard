@@ -99,6 +99,10 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     get: vi.fn(() => THRESHOLDS),
     set: vi.fn(async (next: AgeThresholds) => next),
   };
+  const agentOrchestrator = {
+    plan: vi.fn(async () => ({ agents: [], note: '', unknown: [] })),
+    start: vi.fn(async () => []),
+  };
   const viewPreferences = {
     read: vi.fn(async () => ({ 'mboard.agentsLayout': 'cards' })),
     set: vi.fn(async () => ({})),
@@ -133,6 +137,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     platform,
     ageThresholds,
     viewPreferences,
+    agentOrchestrator,
     agent,
     agentPrompts,
     agentSessions,
@@ -247,6 +252,23 @@ describe('createInvokeHandlers', () => {
     await expect(handlers.setProjectWorkspace('mboard')).rejects.toThrow();
     await expect(handlers.saveAgentWorkspaces([{ ...draft, extra: 1 }])).rejects.toThrow(/exactly configDir, id, name/);
     await expect(handlers.saveAgentWorkspaces(Array.from({ length: 14 }, () => draft))).rejects.toThrow(/at most 13/);
+  });
+
+  it('plans agents from a request and starts only planned agents of the shape it takes', async () => {
+    const { dependencies } = fakeDependencies();
+    const handlers = createInvokeHandlers(dependencies);
+    await handlers.planAgents('Update the READMEs in mboard');
+    expect(dependencies.agentOrchestrator.plan).toHaveBeenCalledWith('Update the READMEs in mboard');
+    await expect(handlers.planAgents(3)).rejects.toThrow(/request/);
+    await handlers.startPlannedAgents([{ project: 'mboard', message: 'Update the README.' }]);
+    expect(dependencies.agentOrchestrator.start).toHaveBeenCalledWith([
+      { project: 'mboard', message: 'Update the README.' },
+    ]);
+    await expect(handlers.startPlannedAgents([])).rejects.toThrow(/1 to 6/);
+    await expect(handlers.startPlannedAgents([{ project: 'mboard', message: 'x', folder: '/tmp' }])).rejects.toThrow(
+      /exactly message, project/,
+    );
+    await expect(handlers.startPlannedAgents([{ project: '__proto__', message: 'x' }])).rejects.toThrow(/project/);
   });
 
   it('reads view preferences, and keeps only one mboard knows with a value it can keep', async () => {
