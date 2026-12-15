@@ -88,7 +88,8 @@ export function chatOpenerFor(
  * doing, in the words and colour of its district in the city and HQ; and, for a terminal session, Clear context,
  * which runs `/clear`. Below: where it was started, its model, uptime, tool calls and pid, its folder on a line of its
  * own, its latest tool call and prompt, or what it asked when it waits on the person, and its subagents; and at its
- * foot a bin that stops it, once confirmed, beside Reply when it waits on the person.
+ * foot an eye that hides it from the Agents view (ADR 0053) and a bin that stops it, once confirmed, beside Reply when
+ * it waits on the person.
  */
 export function AgentSessionCard({
   session,
@@ -219,9 +220,8 @@ export function HideControl({ name, isHidden, onToggle }: { name: string; isHidd
   return (
     <button
       type="button"
-      className={styles.stopIcon}
+      className={styles.hideIcon}
       aria-label={isHidden ? `Show ${name} again` : `Hide ${name}`}
-      aria-pressed={isHidden}
       title={isHidden ? 'Show this agent again' : 'Hide this agent from the Agents view'}
       onClick={onToggle}
     >

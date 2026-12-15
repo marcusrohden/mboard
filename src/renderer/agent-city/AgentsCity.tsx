@@ -26,6 +26,8 @@ interface AgentsCityProps {
   onSelect: (key: string) => void;
   /** What sits in the Live agents box's heading, such as New agent and the layout picker. */
   liveAgentsActions?: ReactNode;
+  /** How many sessions running are hidden and not shown, for the box to say so when it shows none (ADR 0053). */
+  hiddenCount?: number;
   /** What shows above the live agents' names, such as the tasks of a column. */
   children?: ReactNode;
 }
@@ -47,6 +49,7 @@ export function AgentsCity({
   selectedKey,
   onSelect,
   liveAgentsActions,
+  hiddenCount = 0,
   children,
 }: AgentsCityProps) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -91,7 +94,7 @@ export function AgentsCity({
       <div className={styles.top}>
         <div className={styles.topContent} {...{ [CITY_TOP_CONTENT_ATTRIBUTE]: '' }}>
           {children}
-          <LiveAgents count={sessions.length} actions={liveAgentsActions}>
+          <LiveAgents count={sessions.length} hiddenCount={hiddenCount} actions={liveAgentsActions}>
             <CityAgentList
               label={scene === 'hq' ? 'Agents in the HQ' : 'Agents in the city'}
               sessions={sessions}

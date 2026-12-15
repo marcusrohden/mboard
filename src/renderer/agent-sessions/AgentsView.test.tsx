@@ -401,17 +401,17 @@ describe('the Agents view', () => {
     );
   });
 
-  it('hides an agent everywhere with its eye, until Show hidden shows it faded, and forgets it once it ends', async () => {
+  it('hides an agent everywhere with its eye, until Show hidden shows it faded, then off again once none are hidden', async () => {
     const { fake, user } = await openAgentsView();
     expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull();
     await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Hide Deploy the API' }));
 
     expect(screen.queryByRole('article', { name: /^Deploy the API,/ })).toBeNull();
-    expect(screen.getByRole('heading', { name: /Live agents/ }).textContent).toContain('1');
     expect(within(card('Plan the release')).getByText('⌘1')).toBeTruthy();
     await waitFor(() => expect(fake.viewPreferences()[HIDDEN_AGENTS_KEY]).toBe('["/Users/me/.claude:Deploy the API"]'));
-
     const showHidden = screen.getByRole('button', { name: /^Show hidden \(1\)/ });
+    await waitFor(() => expect(document.activeElement).toBe(showHidden));
+
     expect(showHidden.getAttribute('aria-pressed')).toBe('false');
     await user.click(showHidden);
     expect(card('Deploy the API').getAttribute('data-hidden')).toBe('true');
@@ -419,10 +419,26 @@ describe('the Agents view', () => {
     expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull();
 
     await user.click(within(card('Plan the release')).getByRole('button', { name: 'Hide Plan the release' }));
+    expect(screen.queryByRole('article', { name: /^Plan the release,/ })).toBeNull();
+    await user.keyboard('{Shift>}{Meta>}h{/Meta}{/Shift}');
+    expect(card('Plan the release').getAttribute('data-hidden')).toBe('true');
+  });
+
+  it('says when every agent is hidden, and forgets one only once its session has been gone a while', async () => {
+    const { fake, user } = await openAgentsView();
+    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Hide Deploy the API' }));
+    await user.click(within(card('Plan the release')).getByRole('button', { name: 'Hide Plan the release' }));
+    expect(screen.getByText(/All 2 agents running are hidden/)).toBeTruthy();
+
     const [deploy] = SESSIONS.sessions;
     if (deploy === undefined) throw new Error('missing fixture');
     act(() => fake.pushAgentSessions({ ...SESSIONS, sessions: [deploy] }));
-    await waitFor(() => expect(fake.viewPreferences()[HIDDEN_AGENTS_KEY]).toBe('[]'));
+    act(() => fake.pushAgentSessions({ ...SESSIONS }));
+    expect(screen.getByRole('button', { name: /^Show hidden \(2\)/ })).toBeTruthy();
+    act(() => fake.pushAgentSessions({ ...SESSIONS, now: NOW + 1_000, sessions: [deploy] }));
+    act(() => fake.pushAgentSessions({ ...SESSIONS, now: NOW + 40_000, sessions: [deploy] }));
+    await waitFor(() => expect(fake.viewPreferences()[HIDDEN_AGENTS_KEY]).toBe('["/Users/me/.claude:Deploy the API"]'));
+    expect(screen.getByText('The only agent running is hidden.', { exact: false })).toBeTruthy();
   });
 
   it('opens the chat of an agent waiting on the person from Reply', async () => {

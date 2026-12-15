@@ -28,7 +28,7 @@ interface IdleAgentRowProps {
 /**
  * An idle session in the Cards view, on one line (ADR 0047): its dot in the idle colour, its name, which opens its
  * chat as a click anywhere else on the row does, how long it has run and its tool calls, Clear context for a terminal
- * session, and the bin that stops it.
+ * session, the eye that hides it (ADR 0053), and the bin that stops it.
  */
 export function IdleAgentRow({
   session,
