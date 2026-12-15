@@ -1,16 +1,15 @@
-import { useRef, type CSSProperties, type MouseEvent } from 'react';
+import { useRef, type MouseEvent } from 'react';
 import {
   CONTEXT_WARNING_SHARE,
   contextPercent,
   contextShare,
   isAwaitingBackground,
   isContextHigh,
-  sessionCityStage,
   workingFolder,
+  type CityStage,
 } from '../../domain';
 import type { AgentSession, AgentSessionActivity, Subagent } from '../../shared/contract';
 import { CITY_STAGE_WORDS } from '../agent-city/city-text';
-import { ACTIVE_CITY_THEME } from '../agent-city/themes';
 import { ariaShortcut, formatShortcut, type ShortcutId } from '../shortcuts/keymap';
 import { Button } from '../ui/Button';
 import { TrashIcon } from '../ui/TrashIcon';
@@ -23,6 +22,7 @@ import {
   shortModel,
   shortenPath,
 } from './agent-session-text';
+import { stageColourStyle } from './StageSummary';
 import styles from './AgentsView.module.css';
 
 /** Where stopping a session has got to: not asked, SIGTERM sent, or SIGTERM ignored long enough to offer SIGKILL. */
@@ -32,8 +32,8 @@ interface AgentSessionCardProps {
   session: AgentSession;
   now: number;
   stopProgress: StopProgress;
-  /** The agent's colour, as the city and the chat show it, for its status dot. */
-  hue?: string;
+  /** What the agent is doing, as its group in the Cards view and its place in the city show it. */
+  stage: CityStage;
   /** The key that opens its chat, ⌘1 to ⌘9 by its place among the cards (ADR 0039). */
   shortcut?: ShortcutId | null;
   onStop: (force: boolean) => void;
@@ -62,17 +62,34 @@ function hasSelectedTextIn(card: HTMLElement): boolean {
 }
 
 /**
- * One running agent session: its status dot in the agent's colour, filled while it works; its name, which opens its
- * chat, as a click anywhere else on the card does; what it is doing, in the words and colours of its district in the
- * city and HQ; and, for a terminal session, Clear context, which runs `/clear`. Below: where it was started, its model,
- * uptime, tool calls, pid and folder, its latest tool call and prompt, and its subagents; and in its bottom corner a
- * bin that stops it, once confirmed.
+ * Opens the chat from a click on a card or row that wasn't on one of its controls or the end of selecting its
+ * text, focusing its name first so focus has somewhere to come back to.
+ */
+export function chatOpenerFor(
+  onChat: (() => void) | undefined,
+  nameButton: { current: HTMLButtonElement | null },
+): ((event: MouseEvent<HTMLElement>) => void) | undefined {
+  if (onChat === undefined) return undefined;
+  return (event) => {
+    if (isOnControl(event) || hasSelectedTextIn(event.currentTarget)) return;
+    nameButton.current?.focus({ preventScroll: true });
+    onChat();
+  };
+}
+
+/**
+ * One running agent session, edged in the colour of its stage (ADR 0047): its status dot in that colour, filled
+ * while it works; its name, which opens its chat, as a click anywhere else on the card does; a tag saying what it is
+ * doing, in the words and colour of its district in the city and HQ; and, for a terminal session, Clear context,
+ * which runs `/clear`. Below: where it was started, its model, uptime, tool calls and pid, its folder on a line of its
+ * own, its latest tool call and prompt, or what it asked when it waits on the person, and its subagents; and at its
+ * foot a bin that stops it, once confirmed, beside Reply when it waits on the person.
  */
 export function AgentSessionCard({
   session,
   now,
   stopProgress,
-  hue,
+  stage,
   shortcut = null,
   onStop,
   onClearContext,
@@ -83,28 +100,18 @@ export function AgentSessionCard({
   const titleRef = useRef<HTMLButtonElement>(null);
   const folder = workingFolder(session);
   const name = sessionName(session);
-  const stage = sessionCityStage(session);
   const doing = CITY_STAGE_WORDS[stage];
   const model = shortModel(activity.model);
-  const look = {
-    ...(hue === undefined ? {} : { '--agent-hue': hue }),
-    '--stage-colour': ACTIVE_CITY_THEME.districts[stage].neon,
-  } as CSSProperties;
-
-  function openChatFromCard(event: MouseEvent<HTMLElement>): void {
-    if (onChat === undefined || isOnControl(event) || hasSelectedTextIn(event.currentTarget)) return;
-    titleRef.current?.focus({ preventScroll: true });
-    onChat();
-  }
+  const isWaiting = stage === 'waiting';
 
   return (
     <article
       className={styles.card}
       data-stage={stage}
       data-opens-chat={onChat !== undefined}
-      style={look}
+      style={stageColourStyle(stage)}
       aria-label={`${name}, ${doing}`}
-      onClick={onChat === undefined ? undefined : openChatFromCard}
+      onClick={chatOpenerFor(onChat, titleRef)}
     >
       <div className={styles.cardHead}>
         <span className={styles.sessionDot} data-working={state === 'working'} aria-hidden="true" />
@@ -117,20 +124,22 @@ export function AgentSessionCard({
             className={styles.titleButton}
             aria-label={`Chat with ${name}`}
             aria-keyshortcuts={shortcut === null ? undefined : ariaShortcut(shortcut)}
+            data-chat-opener={session.key}
             onClick={onChat}
           >
             {name}
           </button>
         )}
+        <span className={styles.stage}>{doing}</span>
         {onChat !== undefined && shortcut !== null && (
           <kbd className={styles.agentKey} aria-hidden="true">
             {formatShortcut(shortcut)}
           </kbd>
         )}
-        <span className={styles.stage}>{doing}</span>
         {onClearContext !== undefined && record.entrypoint === 'cli' && (
           <Button
             variant="quiet"
+            className={styles.clearContext}
             aria-label={`Clear the context of ${name}`}
             title="Runs /clear, so the agent starts its context afresh"
             disabled={isClearing}
@@ -152,20 +161,35 @@ export function AgentSessionCard({
           </span>
         )}
         <span>{`pid ${record.pid}`}</span>
-        <span className={styles.path} title={folder ?? ''}>
-          {shortenPath(folder)}
-        </span>
       </div>
-      <ActivityLine activity={activity} now={now} />
+      {folder !== null && (
+        <div className={styles.path} title={folder}>
+          {shortenPath(folder)}
+        </div>
+      )}
+      <ActivityLine activity={activity} now={now} isWaiting={isWaiting} />
       {session.subagents.length > 0 && <SubagentList subagents={session.subagents} now={now} />}
       <div className={styles.cardFoot}>
+        {isWaiting && onChat !== undefined && (
+          <button
+            type="button"
+            className={styles.reply}
+            aria-label={`Reply to ${name}`}
+            onClick={() => {
+              titleRef.current?.focus({ preventScroll: true });
+              onChat();
+            }}
+          >
+            Reply
+          </button>
+        )}
         <StopControl progress={stopProgress} name={name} onStop={onStop} />
       </div>
     </article>
   );
 }
 
-/** How much of its context window the session has used, flagged once it is high. */
+/** How much of its context window the session has used, in amber once it is high. */
 function ContextUse({ activity }: { activity: AgentSessionActivity }) {
   const share = contextShare(activity);
   if (share === null) return null;
@@ -176,17 +200,13 @@ function ContextUse({ activity }: { activity: AgentSessionActivity }) {
       data-high={isHigh}
       title={isHigh ? `Context is past ${Math.round(CONTEXT_WARNING_SHARE * 100)}% of the window` : undefined}
     >
-      {isHigh && (
-        <span className={styles.warning} aria-hidden="true">
-          !
-        </span>
-      )}
       {`${contextPercent(share)}% context`}
     </span>
   );
 }
 
-function StopControl({
+/** The bin that stops a session once confirmed, then Stopping…, then Force stop when it hangs on. */
+export function StopControl({
   progress,
   name,
   onStop,
@@ -223,7 +243,20 @@ function StopControl({
   );
 }
 
-function ActivityLine({ activity, now }: { activity: AgentSessionActivity; now: number }) {
+/**
+ * The latest tool call, its summary and how long ago, and under it the person's latest prompt, or, while the agent
+ * waits on the person, what it last said to them, such as its question, when it has said anything since the prompt.
+ */
+function ActivityLine({
+  activity,
+  now,
+  isWaiting,
+}: {
+  activity: AgentSessionActivity;
+  now: number;
+  isWaiting: boolean;
+}) {
+  const ask = isWaiting ? activity.latestReplyLine : null;
   return (
     <div className={styles.activity}>
       <div className={styles.activityRow}>
@@ -233,7 +266,13 @@ function ActivityLine({ activity, now }: { activity: AgentSessionActivity; now: 
         </span>
         <span className={styles.ago}>{formatAgo(activity.lastEventAt, now)}</span>
       </div>
-      {activity.lastPrompt !== null && <div className={styles.prompt}>{activity.lastPrompt}</div>}
+      {ask !== null ? (
+        <div className={styles.prompt} data-from="claude" title="What the agent said last">
+          {ask}
+        </div>
+      ) : (
+        activity.lastPrompt !== null && <div className={styles.prompt}>{activity.lastPrompt}</div>
+      )}
     </div>
   );
 }

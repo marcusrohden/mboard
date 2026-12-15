@@ -30,6 +30,12 @@ export interface AgentSessionActivity {
   lastToolSummary: string | null;
   /** The latest prompt typed into this thread, without the blocks the harness adds. */
   lastPrompt: string | null;
+  /**
+   * What Claude last said to the person since their latest prompt, on one line: the question it asked, or else the
+   * last line of its latest text. `null` until it says something after the prompt, and again once its question is
+   * answered.
+   */
+  latestReplyLine: string | null;
   /** The model of the latest assistant message. */
   model: string | null;
   /** Epoch milliseconds of the latest prompt or reply. */
@@ -160,6 +166,7 @@ export function emptyAgentSessionActivity(): AgentSessionActivity {
     lastTool: null,
     lastToolSummary: null,
     lastPrompt: null,
+    latestReplyLine: null,
     model: null,
     lastEventAt: null,
     turnEnded: false,
@@ -229,6 +236,10 @@ function applyAssistant(activity: AgentSessionActivity, entry: TranscriptEntry):
     lastEventAt: timestampOf(entry) ?? activity.lastEventAt,
     lastTool: (lastToolUse && stringAt(lastToolUse, 'name')) ?? activity.lastTool,
     lastToolSummary: lastToolUse ? summariseToolInput(lastToolUse['input']) : activity.lastToolSummary,
+    latestReplyLine:
+      entry['isSidechain'] === true || isSynthetic
+        ? activity.latestReplyLine
+        : (replyLineOf(message) ?? activity.latestReplyLine),
     toolCalls: activity.toolCalls + toolUses.length,
     turnEnded,
     interrupted: false,
@@ -246,6 +257,10 @@ function applyUser(activity: AgentSessionActivity, entry: TranscriptEntry): Agen
     lastEventAt: timestampOf(entry) ?? activity.lastEventAt,
     lastPrompt: prompt ?? activity.lastPrompt,
     interrupted: isInterruptNote(entry),
+    latestReplyLine:
+      entry['isSidechain'] !== true && (prompt !== null || answers(entry, activity.openQuestionId))
+        ? null
+        : activity.latestReplyLine,
     turnEnded: prompt === null ? entry['toolEndsTurn'] === true || activity.turnEnded : false,
     openQuestionId: prompt !== null || answers(entry, activity.openQuestionId) ? null : activity.openQuestionId,
   };
@@ -267,6 +282,33 @@ function isInterruptNote(entry: TranscriptEntry): boolean {
         INTERRUPT_NOTE.test(block['text'].trim()),
     )
   );
+}
+
+/**
+ * What a step of Claude's says to the person, on one line: the first question of a question it asks, or else the last
+ * line of its text, without markdown's heading, list and quote marks, its bold stars or its code ticks. `null` when it
+ * says neither.
+ */
+function replyLineOf(message: TranscriptEntry | null): string | null {
+  const blocks = contentBlocks(message);
+  const question = blocks.findLast((block) => block['type'] === 'tool_use' && block['name'] === QUESTION_TOOL);
+  const questions = recordAt(question ?? {}, 'input')?.['questions'];
+  const asked = Array.isArray(questions) && isRecord(questions[0]) ? stringAt(questions[0], 'question') : null;
+  if (asked !== null && asked.trim() !== '') return truncate(asked);
+  const text = blocks
+    .filter((block) => block['type'] === 'text' && typeof block['text'] === 'string')
+    .map((block) => block['text'] as string)
+    .join('\n');
+  const lastLine = text
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|>\s*|\d+[.)]\s+)/, '')
+        .replace(/\*\*|`/g, '')
+        .trim(),
+    )
+    .findLast((line) => line !== '');
+  return lastLine === undefined ? null : truncate(lastLine);
 }
 
 /** The id of the question to the person among a step's tool calls, or `null` when it asks none. */

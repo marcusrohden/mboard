@@ -42,20 +42,6 @@
   font-weight: 600;
 }
 
-.warning {
-  display: inline-grid;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-  margin-right: 3px;
-  border-radius: 3px;
-  background: var(--age-amber-edge);
-  color: #ffffff;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-}
-
 .chat {
   display: contents;
 }
@@ -79,26 +65,83 @@
   align-items: start;
 }
 
-.card {
+.groups {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.group {
   display: grid;
   gap: var(--space-2);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
+}
+
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.groupHead::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--color-border);
+}
+
+.groupCount {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.idleRows {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.card,
+.idleRow {
+  border: 1px solid color-mix(in oklab, var(--stage-colour) 45%, var(--color-border));
   border-radius: var(--radius-medium);
   background: var(--color-surface);
   box-shadow: var(--shadow-card);
 }
 
-.card[data-opens-chat='true'] {
+.card {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+
+.idleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+}
+
+.idleDetails {
+  flex: 1;
+  overflow: hidden;
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card[data-opens-chat='true'],
+.idleRow[data-opens-chat='true'] {
   cursor: pointer;
 }
 
-.card[data-opens-chat='true']:hover {
-  border-color: color-mix(in oklab, var(--stage-colour) 60%, var(--color-border));
+.card[data-opens-chat='true']:hover,
+.idleRow[data-opens-chat='true']:hover {
+  border-color: var(--stage-colour);
 }
 
 .sessionDot {
-  --dot-colour: color-mix(in oklab, var(--agent-hue, var(--color-accent)) 75%, var(--color-text));
+  --dot-colour: color-mix(in oklab, var(--stage-colour) 70%, var(--color-text));
   position: relative;
   flex: none;
   box-sizing: border-box;
@@ -195,6 +238,7 @@
 }
 
 .card[data-opens-chat='true']:hover .titleButton,
+.idleRow[data-opens-chat='true']:hover .titleButton,
 .titleButton:hover,
 .titleButton:focus-visible {
   text-decoration: underline;
@@ -209,15 +253,26 @@
 }
 
 .stage {
-  margin-left: auto;
-  padding: 1px var(--space-2);
-  border-radius: 999px;
-  background: var(--stage-colour);
-  color: #1d1d1f;
+  flex: none;
+  padding: 1px var(--space-1);
+  border: 1px solid color-mix(in oklab, var(--stage-colour) 60%, transparent);
+  border-radius: var(--radius-small);
+  background: color-mix(in oklab, var(--stage-colour) 14%, transparent);
+  color: color-mix(in oklab, var(--stage-colour) 50%, var(--color-text));
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
   font-size: var(--font-size-small);
   font-weight: 600;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   white-space: nowrap;
+}
+
+.groupHead .stage {
+  padding: 2px var(--space-2);
+}
+
+.clearContext {
+  margin-left: auto;
 }
 
 .meta {
@@ -237,7 +292,9 @@
 .path {
   overflow: hidden;
   max-width: 100%;
+  color: var(--color-text-muted);
   font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: var(--font-size-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -287,6 +344,10 @@
   content: '› ';
 }
 
+.prompt[data-from='claude'] {
+  color: var(--color-text);
+}
+
 .ago {
   flex: none;
   margin-left: auto;
@@ -334,7 +395,29 @@
 
 .cardFoot {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.reply {
+  flex: 1;
+  min-height: 30px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--stage-colour);
+  color: #1d1d1f;
+  font: inherit;
+  font-weight: 600;
+}
+
+.reply:hover {
+  background: color-mix(in oklab, var(--stage-colour) 85%, #ffffff);
+}
+
+.reply:focus-visible {
+  outline: 2px solid var(--color-text);
+  outline-offset: 2px;
 }
 
 .stopIcon {
