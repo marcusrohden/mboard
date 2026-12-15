@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.44.0](https://github.com/marcusrohden/mboard/compare/v0.43.0...v0.44.0) (2026-12-15)
+
+### Features
+
+* plan agents from a request with Claude Code, and start them on Start all ([#89](https://github.com/marcusrohden/mboard/pull/89)) ([42c3551](https://github.com/marcusrohden/mboard/commit/42c3551a28dc4d97cac6087ab731b928182bbc70))
+
 ## [0.43.0](https://github.com/marcusrohden/mboard/compare/v0.42.0...v0.43.0) (2026-12-15)
 
 ### Features
