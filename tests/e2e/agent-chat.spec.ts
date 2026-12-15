@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -125,6 +125,73 @@ test('chats with a session in Herdr from the Agents view', async ({ userDataDir 
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
     await expect(page.getByRole('button', { name: 'Chat with mboard' })).toBeFocused();
+  } finally {
+    await app.close();
+  }
+});
+
+test('the reply box grows with what is typed, up to 30% of the drawer, then scrolls', async ({ userDataDir }) => {
+  const earlier = Array.from({ length: 40 }, (_, index) => ({
+    type: 'assistant',
+    uuid: `earlier-${index}`,
+    timestamp: new Date().toISOString(),
+    message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: `Earlier reply ${index + 1}.` }] },
+  }));
+  const last = {
+    type: 'assistant',
+    uuid: 'last',
+    timestamp: new Date().toISOString(),
+    message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: 'The last reply.' }] },
+  };
+  await appendFile(transcript, [...earlier, last].map((entry) => JSON.stringify(entry)).join('\n') + '\n');
+  const app = await launchMboard(userDataDir, { MBOARD_CLAUDE_CONFIG_DIRS: folder, MBOARD_HERDR_BIN: herdr });
+  try {
+    const page = await app.firstWindow();
+    await page.getByRole('button', { name: /^Agents/ }).click();
+    await page.getByRole('combobox', { name: 'Show agents as' }).selectOption('Cards');
+    await page.getByRole('button', { name: 'Chat with mboard' }).click();
+
+    const drawer = page.getByRole('complementary', { name: 'Chat with mboard' });
+    const box = drawer.getByRole('textbox', { name: 'Message' });
+    const lastReply = drawer.getByText('The last reply.');
+    await expect(box).toBeEditable();
+    await expect(lastReply).toBeInViewport();
+    const cap = ((await drawer.boundingBox())?.height ?? 0) * 0.3;
+    const measure = async () => ({
+      height: (await box.boundingBox())?.height ?? 0,
+      scrolls: await box.evaluate(
+        (element: { scrollHeight: number; clientHeight: number }) => element.scrollHeight > element.clientHeight,
+      ),
+    });
+    const empty = await measure();
+    expect(empty.scrolls).toBe(false);
+
+    await box.fill('line 1\nline 2');
+    expect((await measure()).height).toBe(empty.height);
+
+    await box.fill(Array.from({ length: 6 }, (_, line) => `line ${line + 1}`).join('\n'));
+    const six = await measure();
+    expect(six.height).toBeGreaterThan(empty.height);
+    expect(six.scrolls).toBe(false);
+
+    await box.fill(Array.from({ length: 80 }, (_, line) => `line ${line + 1}`).join('\n'));
+    const long = await measure();
+    expect(long.height).toBeGreaterThan(six.height);
+    expect(long.height).toBeLessThanOrEqual(Math.ceil(cap));
+    expect(long.scrolls).toBe(true);
+    await expect(lastReply).toBeInViewport({ timeout: 500 });
+
+    await box.fill(`https://example.com/${'a'.repeat(300)}`);
+    const drawerBox = await drawer.boundingBox();
+    const sendBox = await drawer.getByRole('button', { name: 'Send' }).boundingBox();
+    expect((sendBox?.x ?? 0) + (sendBox?.width ?? 0)).toBeLessThanOrEqual(
+      (drawerBox?.x ?? 0) + (drawerBox?.width ?? 0),
+    );
+    expect((await measure()).height).toBeGreaterThan(empty.height);
+
+    await box.fill('');
+    expect((await measure()).height).toBe(empty.height);
+    await expect(lastReply).toBeInViewport({ timeout: 500 });
   } finally {
     await app.close();
   }

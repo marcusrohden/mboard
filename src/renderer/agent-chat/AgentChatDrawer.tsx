@@ -501,8 +501,10 @@ function ContextBar({ session }: { session: AgentSession }) {
 }
 
 /**
- * The conversation, newest at the bottom, kept scrolled to the end as lines arrive unless the person scrolled up. It
- * is a log, so a screen reader reads out lines as they arrive.
+ * The conversation, newest at the bottom, kept scrolled to the end as lines arrive, and as it gets shorter or taller
+ * while the reply box grows or shrinks, unless the person scrolled up. A scroll event for its own move to the end,
+ * which can arrive after the list has shrunk again, never unpins it. It is a log, so a screen reader reads out lines
+ * as they arrive.
  */
 function Conversation({
   entries,
@@ -515,10 +517,25 @@ function Conversation({
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   const isPinnedRef = useRef(true);
+  const pinnedScrollTopRef = useRef<number | null>(null);
+
+  function keepAtEnd(list: HTMLDivElement): void {
+    if (!isPinnedRef.current) return;
+    list.scrollTop = list.scrollHeight;
+    pinnedScrollTopRef.current = list.scrollTop;
+  }
+
   useEffect(() => {
     const list = listRef.current;
-    if (list !== null && isPinnedRef.current) list.scrollTop = list.scrollHeight;
+    if (list !== null) keepAtEnd(list);
   }, [entries, pending]);
+  useEffect(() => {
+    const list = listRef.current;
+    if (list === null) return;
+    const observer = new ResizeObserver(() => keepAtEnd(list));
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [isLoading]);
 
   if (isLoading) {
     return (
@@ -535,6 +552,8 @@ function Conversation({
       aria-label="Conversation"
       onScroll={(event) => {
         const list = event.currentTarget;
+        if (list.scrollTop === pinnedScrollTopRef.current) return;
+        pinnedScrollTopRef.current = null;
         isPinnedRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
       }}
     >
@@ -919,7 +938,6 @@ function Composer({
               ? 'Reply to Claude… / for skills, paste or drop files to attach them'
               : 'Claude can’t take a message right now'
           }
-          rows={3}
           value={draft}
           readOnly={!isEnabled}
           aria-disabled={!isEnabled}

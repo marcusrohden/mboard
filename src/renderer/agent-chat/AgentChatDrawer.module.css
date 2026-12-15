@@ -10,6 +10,7 @@
   border-left: 1px solid var(--color-border);
   background: var(--color-surface);
   box-shadow: var(--shadow-drawer);
+  container-type: size;
   --chat-hue: var(--agent-hue, var(--color-accent));
 }
 
@@ -225,13 +226,16 @@
 
 .composer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
+  --reply-box-height: calc(3lh + 2 * var(--space-2) + 2px);
 }
 
 .composerRow {
   display: flex;
   align-items: flex-end;
   gap: var(--space-2);
+  min-width: 0;
 }
 
 .composerActions {
@@ -295,14 +299,17 @@
 
 .input {
   flex: 1;
-  min-height: 56px;
+  field-sizing: content;
+  min-height: var(--reply-box-height);
+  max-height: 30cqh;
   padding: var(--space-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-medium);
   background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
-  resize: vertical;
+  overflow-y: auto;
+  resize: none;
 }
 
 .input:focus-visible {
@@ -325,6 +332,7 @@
 }
 
 .input[aria-disabled='true'] {
+  max-height: var(--reply-box-height);
   opacity: 0.6;
   cursor: not-allowed;
 }
