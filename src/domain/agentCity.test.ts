@@ -18,13 +18,13 @@ const T0 = 1_000_000;
 
 function session(
   lastTool: string | null,
-  { state = 'working', status = 'busy', subagents = [] as SubagentState[] } = {},
+  { state = 'working', status = 'busy' as string | null, subagents = [] as SubagentState[], background = true } = {},
 ) {
   return {
     state: state as 'working' | 'idle',
     record: { status } as never,
     activity: { ...emptyAgentSessionActivity(), lastTool },
-    subagents: subagents.map((subagentState) => ({ state: subagentState }) as Subagent),
+    subagents: subagents.map((subagentState) => ({ state: subagentState, background }) as Subagent),
   };
 }
 
@@ -88,6 +88,12 @@ describe('sessionCityStage', () => {
     expect(sessionCityStage({ ...orchestrating, activity: { ...orchestrating.activity, lastTool: 'Read' } })).toBe(
       'delegate',
     );
+  });
+
+  it('counts a foreground subagent only while Claude Code does not call the session idle', () => {
+    const foreground = { subagents: ['running'] as SubagentState[], background: false };
+    expect(sessionCityStage(session('Agent', { state: 'idle', status: 'idle', ...foreground }))).toBe('idle');
+    expect(sessionCityStage(session('Agent', { state: 'idle', status: null, ...foreground }))).toBe('delegate');
   });
 
   it('sends an idle session on a break once its subagents are done or quiet', () => {

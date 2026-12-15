@@ -121,7 +121,7 @@ export class SubagentScanner {
       description: text(meta.description),
       model: text(meta.model) ?? activity.model,
       background: meta.requestShape === 'background',
-      state: subagentState({ finished, idleMs, staleMs: timings.staleMs }),
+      state: subagentState({ finished: finished || activity.interrupted, idleMs, staleMs: timings.staleMs }),
       updatedAt,
       activity,
     };

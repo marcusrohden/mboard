@@ -54,9 +54,15 @@ export function isAwaitingBackground({
   return state === 'idle' && record.status !== 'waiting' && activity.backgroundTasks.length > 0;
 }
 
-/** Whether any subagent the session started is still running, so the session orchestrates it rather than resting. */
-export function hasRunningSubagent({ subagents }: Pick<AgentSession, 'subagents'>): boolean {
-  return subagents.some((subagent) => subagent.state === 'running');
+/**
+ * Whether a subagent the session started still runs for it, so the session orchestrates rather than rests. A
+ * subagent run in the foreground counts only when Claude Code doesn't say the session is idle: its turn waits on such
+ * a subagent, so a session it calls idle has stopped waiting, as when the person interrupted it.
+ */
+export function hasRunningSubagent({ record, subagents }: Pick<AgentSession, 'record' | 'subagents'>): boolean {
+  return subagents.some(
+    (subagent) => subagent.state === 'running' && (subagent.background || record.status !== 'idle'),
+  );
 }
 
 /**

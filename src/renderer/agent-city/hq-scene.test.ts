@@ -93,6 +93,7 @@ describe('HqScene', () => {
   it('names the idle station a coffee break, and the others by what an agent there is doing', () => {
     expect(hqPillText('idle')).toBe('COFFEE BREAK - IDLE');
     expect(hqPillText('waiting')).toBe('WAITING ON YOU');
+    expect(hqPillText('delegate')).toBe('ORCHESTRATING');
   });
 
   it('keeps every station’s pill inside the room', () => {

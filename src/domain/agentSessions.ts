@@ -36,6 +36,8 @@ export interface AgentSessionActivity {
   lastEventAt: number | null;
   /** Whether the latest assistant step finished its turn. */
   turnEnded: boolean;
+  /** Whether the thread's latest entry from the person's side is Claude Code's note that the person interrupted it. */
+  interrupted: boolean;
   /** The id of the question the session asked the person and is still waiting on, or `null` when none is open. */
   openQuestionId: string | null;
   /** Tool calls seen since mboard started reading the transcript. */
@@ -161,6 +163,7 @@ export function emptyAgentSessionActivity(): AgentSessionActivity {
     model: null,
     lastEventAt: null,
     turnEnded: false,
+    interrupted: false,
     openQuestionId: null,
     toolCalls: 0,
     contextTokens: null,
@@ -228,6 +231,7 @@ function applyAssistant(activity: AgentSessionActivity, entry: TranscriptEntry):
     lastToolSummary: lastToolUse ? summariseToolInput(lastToolUse['input']) : activity.lastToolSummary,
     toolCalls: activity.toolCalls + toolUses.length,
     turnEnded,
+    interrupted: false,
     openQuestionId: turnEnded ? null : (questionAskedIn(toolUses) ?? activity.openQuestionId),
   };
 }
@@ -241,9 +245,28 @@ function applyUser(activity: AgentSessionActivity, entry: TranscriptEntry): Agen
       started === null ? activity.backgroundTasks : [...activity.backgroundTasks, started].slice(-MAX_BACKGROUND_TASKS),
     lastEventAt: timestampOf(entry) ?? activity.lastEventAt,
     lastPrompt: prompt ?? activity.lastPrompt,
+    interrupted: isInterruptNote(entry),
     turnEnded: prompt === null ? entry['toolEndsTurn'] === true || activity.turnEnded : false,
     openQuestionId: prompt !== null || answers(entry, activity.openQuestionId) ? null : activity.openQuestionId,
   };
+}
+
+const INTERRUPT_NOTE = /^\[Request interrupted\b/;
+
+/** Whether `entry` is the note Claude Code writes when the person interrupts a turn, such as with Esc. */
+function isInterruptNote(entry: TranscriptEntry): boolean {
+  const content = recordAt(entry, 'message')?.['content'];
+  if (typeof content === 'string') return INTERRUPT_NOTE.test(content.trim());
+  return (
+    Array.isArray(content) &&
+    content.some(
+      (block) =>
+        isRecord(block) &&
+        block['type'] === 'text' &&
+        typeof block['text'] === 'string' &&
+        INTERRUPT_NOTE.test(block['text'].trim()),
+    )
+  );
 }
 
 /** The id of the question to the person among a step's tool calls, or `null` when it asks none. */
