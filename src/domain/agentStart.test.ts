@@ -130,6 +130,8 @@ describe('sanitiseAgentStartSettings, with workspaces and project homes', () => 
         ],
         projects: {
           mboard: { folder: '/Users/me/Projects/mboard', workspaceId: 'workspace-1' },
+          MBoard: { folder: '/Users/me/Other', workspaceId: null },
+          ' padded ': { folder: '/Users/me/Padded', workspaceId: null },
           BSA: { folder: 'relative', workspaceId: 'workspace-9' },
           Notes: { folder: '/Users/me/Notes', workspaceId: null },
         },
@@ -150,9 +152,13 @@ describe('sanitiseAgentStartSettings, with workspaces and project homes', () => 
     expect(
       suggestedWorkspaces(['/Users/me/.claude', '/Users/me/.claude-personal', '/Users/me/.claude-april9']),
     ).toEqual([
-      { id: 'workspace-1', name: 'Default', configDir: '/Users/me/.claude' },
-      { id: 'workspace-2', name: 'Personal', configDir: '/Users/me/.claude-personal' },
-      { id: 'workspace-3', name: 'April9', configDir: '/Users/me/.claude-april9' },
+      { id: 'workspace-default', name: 'Default', configDir: '/Users/me/.claude' },
+      { id: 'workspace-personal', name: 'Personal', configDir: '/Users/me/.claude-personal' },
+      { id: 'workspace-april9', name: 'April9', configDir: '/Users/me/.claude-april9' },
+    ]);
+    expect(suggestedWorkspaces(['/Users/me/.claude', '/Users/me/.claude-default']).map((each) => each.name)).toEqual([
+      'Default',
+      'Default 2',
     ]);
   });
 

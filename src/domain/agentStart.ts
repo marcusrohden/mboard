@@ -154,32 +154,51 @@ export function workspaceName(raw: unknown): string | null {
 
 function readWorkspaces(raw: unknown): AgentWorkspace[] | null {
   if (!Array.isArray(raw)) return null;
-  const seen = new Set<string>();
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
   return raw
     .flatMap((entry): AgentWorkspace[] => {
       if (!isRecord(entry)) return [];
       const id = isWorkspaceId(entry['id']) ? entry['id'] : null;
       const name = workspaceName(entry['name']);
       const configDir = readAbsolutePath(entry['configDir']);
-      if (id === null || name === null || configDir === null || seen.has(id)) return [];
-      seen.add(id);
+      if (id === null || name === null || configDir === null) return [];
+      if (seenIds.has(id) || seenNames.has(name.toLowerCase())) return [];
+      seenIds.add(id);
+      seenNames.add(name.toLowerCase());
       return [{ id, name, configDir }];
     })
     .slice(0, MAX_WORKSPACES);
 }
 
+/**
+ * Whether `name` can name a project's home: not blank, without spaces at either end, on one line, without control
+ * characters, and not one of an object's own built-in keys.
+ */
+export function isProjectHomeName(name: string): boolean {
+  return (
+    name !== '' &&
+    name === name.trim() &&
+    !/[\n\t]/.test(name) &&
+    withoutControlCharacters(name) === name &&
+    name !== '__proto__'
+  );
+}
+
 function readProjects(raw: unknown, workspaces: readonly AgentWorkspace[] | null): Record<string, ProjectHome> {
   if (!isRecord(raw)) return {};
   const ids = new Set((workspaces ?? []).map((workspace) => workspace.id));
-  const projects: Record<string, ProjectHome> = {};
-  for (const [project, home] of Object.entries(raw)) {
-    if (!isRecord(home) || project.trim() === '' || withoutControlCharacters(project) !== project) continue;
+  const seen = new Set<string>();
+  const entries = Object.entries(raw).flatMap(([project, home]): [string, ProjectHome][] => {
+    if (!isRecord(home) || !isProjectHomeName(project) || seen.has(project.toLowerCase())) return [];
     const folder = readAbsolutePath(home['folder']);
     const workspaceId =
       typeof home['workspaceId'] === 'string' && ids.has(home['workspaceId']) ? home['workspaceId'] : null;
-    if (folder !== null || workspaceId !== null) projects[project] = { folder, workspaceId };
-  }
-  return projects;
+    if (folder === null && workspaceId === null) return [];
+    seen.add(project.toLowerCase());
+    return [[project, { folder, workspaceId }]];
+  });
+  return Object.fromEntries(entries);
 }
 
 /**
@@ -201,19 +220,29 @@ export function sanitiseAgentStartSettings(raw: unknown): AgentStartSettings {
 /** The home kept for `project`, matched without regard to case, or `null` when none is kept. */
 export function projectHomeOf(projects: Readonly<Record<string, ProjectHome>>, project: string): ProjectHome | null {
   const key = Object.keys(projects).find((known) => known.toLowerCase() === project.toLowerCase());
-  return key === undefined ? null : (projects[key] ?? null);
+  return key === undefined || !Object.hasOwn(projects, key) ? null : (projects[key] ?? null);
 }
 
 /**
  * The workspaces mboard offers before the person has any: one for each Claude config folder there is, named from the
- * folder, such as Personal for `~/.claude-personal`, or Default for `~/.claude`.
+ * folder, such as Personal for `~/.claude-personal`, or Default for `~/.claude`, numbered where two would share a
+ * name, with an id from the name, so a folder read later doesn't move another's id.
  */
 export function suggestedWorkspaces(configDirs: readonly string[]): AgentWorkspace[] {
-  return configDirs.slice(0, MAX_WORKSPACES).map((configDir, index) => {
+  const taken = new Set<string>();
+  return configDirs.slice(0, MAX_WORKSPACES).map((configDir) => {
     const base = configDir.split('/').at(-1) ?? '';
     const suffix = base.replace(/^\.?claude-?/, '');
-    const name = suffix === '' ? 'Default' : suffix.charAt(0).toUpperCase() + suffix.slice(1);
-    return { id: `workspace-${index + 1}`, name: name.slice(0, MAX_WORKSPACE_NAME_LENGTH), configDir };
+    const plain = suffix === '' ? 'Default' : suffix.charAt(0).toUpperCase() + suffix.slice(1);
+    let name = plain.slice(0, MAX_WORKSPACE_NAME_LENGTH);
+    for (let count = 2; taken.has(name.toLowerCase()); count += 1) name = `${plain.slice(0, 34)} ${count}`;
+    taken.add(name.toLowerCase());
+    const slug =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'default';
+    return { id: `workspace-${slug}`.slice(0, 40), name, configDir };
   });
 }
 

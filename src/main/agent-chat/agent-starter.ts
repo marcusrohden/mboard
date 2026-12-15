@@ -62,7 +62,8 @@ function withHome(
   change: (home: ProjectHome) => ProjectHome,
 ): Record<string, ProjectHome> {
   const key = Object.keys(projects).find((known) => known.toLowerCase() === project.toLowerCase()) ?? project;
-  const next = change(projects[key] ?? { folder: null, workspaceId: null });
+  const current = Object.hasOwn(projects, key) ? projects[key] : undefined;
+  const next = change(current ?? { folder: null, workspaceId: null });
   const { [key]: _previous, ...rest } = projects;
   return next.folder === null && next.workspaceId === null ? rest : { ...rest, [key]: next };
 }
@@ -80,6 +81,9 @@ export const AgentStartMessage = {
   workspaceUnnamed: 'Give every workspace a name.',
   workspaceNameTaken: 'Two workspaces can’t share a name.',
   workspaceUnknown: "That workspace isn't there any more. Open Settings again.",
+  workspaceDuplicate: 'Two workspaces were the same one. Open Settings again.',
+  workspaceConfigUnknown: (name: string) =>
+    `mboard doesn't read the Claude config folder of ${name} any more. Choose another for it.`,
   tooManyWorkspaces: `mboard keeps up to ${MAX_WORKSPACES} workspaces.`,
   empty: 'Write a first message for the agent.',
   tooLong: `The first message can be up to ${MAX_CHAT_MESSAGE_LENGTH.toLocaleString('en')} characters.`,
@@ -179,20 +183,25 @@ export class AgentStarter {
   async saveWorkspaces(drafts: readonly AgentWorkspaceDraft[]): Promise<AgentStartChoices> {
     await this.#edits.run(async () => {
       const dirs = await this.#options.configDirs();
+      const saved = await this.#options.settings.read();
+      const before = saved.workspaces ?? suggestedWorkspaces(dirs);
+      if (drafts.length > MAX_WORKSPACES) throw new Error(AgentStartMessage.tooManyWorkspaces);
       const workspaces = drafts.map((draft) => {
         const name = workspaceName(draft.name);
         if (name === null) throw new Error(AgentStartMessage.workspaceUnnamed);
-        if (!dirs.includes(draft.configDir)) throw new Error(AgentStartMessage.unknownConfig);
+        const isUnchanged = before.some((kept) => kept.id === draft.id && kept.configDir === draft.configDir);
+        if (!isUnchanged && !dirs.includes(draft.configDir)) {
+          throw new Error(AgentStartMessage.workspaceConfigUnknown(name));
+        }
         return { id: draft.id ?? `workspace-${this.#options.randomSuffix()}`, name, configDir: draft.configDir };
       });
       const names = new Set(workspaces.map((workspace) => workspace.name.toLowerCase()));
       if (names.size !== workspaces.length) throw new Error(AgentStartMessage.workspaceNameTaken);
       if (new Set(workspaces.map((workspace) => workspace.id)).size !== workspaces.length) {
-        throw new Error(AgentStartMessage.workspaceUnknown);
+        throw new Error(AgentStartMessage.workspaceDuplicate);
       }
-      if (workspaces.length > MAX_WORKSPACES) throw new Error(AgentStartMessage.tooManyWorkspaces);
       const ids = new Set(workspaces.map((workspace) => workspace.id));
-      const { projects } = await this.#options.settings.read();
+      const { projects } = saved;
       const kept = Object.fromEntries(
         Object.entries(projects).map(([project, home]) => [
           project,
@@ -270,13 +279,13 @@ export class AgentStarter {
     const folder = await this.#options.pickFolder();
     if (folder === null) return (await this.#options.settings.read()).folder;
     const resolved = path.resolve(folder);
-    await this.#options.settings.update({ folder: resolved });
+    await this.#edits.run(() => this.#options.settings.update({ folder: resolved }));
     return resolved;
   }
 
   /** Forgets the active profile's default folder, so new agents ask for one. */
   async clearDefaultFolder(): Promise<void> {
-    await this.#options.settings.update({ folder: null });
+    await this.#edits.run(() => this.#options.settings.update({ folder: null }));
   }
 
   #remember(resolved: string): string {
@@ -296,9 +305,11 @@ export class AgentStarter {
     const { folder, message } = await this.#validate(request);
     const label = agentWorkspaceLabel(request.taskTitle ?? path.basename(folder));
     const workspace = await this.#openWorkspace(folder, request.configDir, label);
-    await this.#options.settings.update({ configDir: request.configDir }).catch((error: unknown) => {
-      console.error('mboard could not remember the Claude config folder:', error);
-    });
+    await this.#edits
+      .run(() => this.#options.settings.update({ configDir: request.configDir }))
+      .catch((error: unknown) => {
+        console.error('mboard could not remember the Claude config folder:', error);
+      });
     const name = herdrAgentName(path.basename(folder), this.#options.randomSuffix());
     try {
       await this.#options.runHerdr(

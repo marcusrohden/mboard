@@ -108,8 +108,8 @@ describe('AgentStarter', () => {
       folder: PROJECTS,
       configDir: PERSONAL,
       workspaces: [
-        { id: 'workspace-1', name: 'Default', configDir: DEFAULT },
-        { id: 'workspace-2', name: 'Personal', configDir: PERSONAL },
+        { id: 'workspace-default', name: 'Default', configDir: DEFAULT },
+        { id: 'workspace-personal', name: 'Personal', configDir: PERSONAL },
       ],
       projects: {},
     });
@@ -119,17 +119,17 @@ describe('AgentStarter', () => {
     const { starter, settings } = createStarter(fakeHerdr());
     const choices = await starter.saveWorkspaces([
       { id: null, name: '  April9 ', configDir: DEFAULT },
-      { id: 'workspace-2', name: 'Personal', configDir: PERSONAL },
+      { id: 'workspace-personal', name: 'Personal', configDir: PERSONAL },
     ]);
     expect(choices.workspaces).toEqual([
       { id: 'workspace-ab12', name: 'April9', configDir: DEFAULT },
-      { id: 'workspace-2', name: 'Personal', configDir: PERSONAL },
+      { id: 'workspace-personal', name: 'Personal', configDir: PERSONAL },
     ]);
     expect(settings.saved.workspaces).toEqual(choices.workspaces);
     await expect(
       starter.saveWorkspaces([
         { id: null, name: 'Same', configDir: DEFAULT },
-        { id: 'workspace-2', name: 'same', configDir: PERSONAL },
+        { id: 'workspace-personal', name: 'same', configDir: PERSONAL },
       ]),
     ).rejects.toThrow(AgentStartMessage.workspaceNameTaken);
     await expect(starter.saveWorkspaces([{ id: null, name: '  ', configDir: DEFAULT }])).rejects.toThrow(
@@ -137,20 +137,58 @@ describe('AgentStarter', () => {
     );
     await expect(
       starter.saveWorkspaces([{ id: null, name: 'Gone', configDir: '/Users/me/.claude-gone' }]),
-    ).rejects.toThrow(AgentStartMessage.unknownConfig);
+    ).rejects.toThrow(AgentStartMessage.workspaceConfigUnknown('Gone'));
+    await expect(
+      starter.saveWorkspaces([
+        { id: 'workspace-personal', name: 'One', configDir: DEFAULT },
+        { id: 'workspace-personal', name: 'Two', configDir: PERSONAL },
+      ]),
+    ).rejects.toThrow(AgentStartMessage.workspaceDuplicate);
+    const long = await starter.saveWorkspaces([{ id: null, name: 'x'.repeat(60), configDir: DEFAULT }]);
+    expect(long.workspaces[0]?.name).toHaveLength(40);
+  });
+
+  it('keeps a workspace whose config folder mboard no longer reads while it is unchanged', async () => {
+    const gone = '/Users/me/.claude-gone';
+    const { starter } = createStarter(
+      fakeHerdr(),
+      {},
+      memorySettings({ workspaces: [{ id: 'workspace-old', name: 'Old', configDir: gone }] }),
+    );
+    const choices = await starter.saveWorkspaces([
+      { id: 'workspace-old', name: 'Older', configDir: gone },
+      { id: null, name: 'New', configDir: DEFAULT },
+    ]);
+    expect(choices.workspaces.map((workspace) => workspace.name)).toEqual(['Older', 'New']);
+  });
+
+  it('runs every change to the agent start settings one at a time, so none undoes another', async () => {
+    const { starter, settings } = createStarter(fakeHerdr());
+    await Promise.all([
+      starter.chooseDefaultFolder(),
+      starter.chooseProjectFolder('mboard'),
+      starter.setProjectWorkspace('mboard', 'workspace-personal'),
+    ]);
+    expect(settings.saved.folder).toBe(FOLDER);
+    expect(settings.saved.projects).toEqual({ mboard: { folder: FOLDER, workspaceId: 'workspace-personal' } });
   });
 
   it('keeps each project’s folder and workspace, keeping suggested workspaces once one is chosen, and forgets them', async () => {
     const { starter, settings } = createStarter(fakeHerdr());
     await starter.chooseProjectFolder('mboard');
-    let choices = await starter.setProjectWorkspace('MBOARD', 'workspace-2');
-    expect(choices.projects).toEqual({ mboard: { folder: FOLDER, workspaceId: 'workspace-2' } });
-    expect(settings.saved.workspaces?.map((workspace) => workspace.id)).toEqual(['workspace-1', 'workspace-2']);
+    let choices = await starter.setProjectWorkspace('MBOARD', 'workspace-personal');
+    expect(choices.projects).toEqual({ mboard: { folder: FOLDER, workspaceId: 'workspace-personal' } });
+    expect(settings.saved.workspaces?.map((workspace) => workspace.id)).toEqual([
+      'workspace-default',
+      'workspace-personal',
+    ]);
     await expect(starter.setProjectWorkspace('mboard', 'workspace-9')).rejects.toThrow(
       AgentStartMessage.workspaceUnknown,
     );
-    choices = await starter.saveWorkspaces([{ id: 'workspace-1', name: 'Default', configDir: DEFAULT }]);
+    choices = await starter.saveWorkspaces([{ id: 'workspace-default', name: 'Default', configDir: DEFAULT }]);
     expect(choices.projects).toEqual({ mboard: { folder: FOLDER, workspaceId: null } });
+    await starter.chooseProjectFolder('MBoard');
+    expect(Object.keys(settings.saved.projects)).toEqual(['mboard']);
     choices = await starter.forgetProject('Mboard');
     expect(choices.projects).toEqual({});
   });

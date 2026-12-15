@@ -225,6 +225,30 @@ describe('createInvokeHandlers', () => {
     expect(Object.keys(handlers).sort()).toEqual(Object.keys(IPC.invoke).sort());
   });
 
+  it('edits workspaces and project homes only with names, ids and drafts it can keep', async () => {
+    const { dependencies } = fakeDependencies();
+    const handlers = createInvokeHandlers(dependencies);
+    const starter = dependencies.agentStarter;
+    const draft = { id: null, name: 'April9', configDir: '/Users/me/.claude-april9' };
+
+    await handlers.saveAgentWorkspaces([draft]);
+    expect(starter.saveWorkspaces).toHaveBeenCalledWith([draft]);
+    await handlers.chooseProjectFolder('  my   project ');
+    expect(starter.chooseProjectFolder).toHaveBeenCalledWith('my project');
+    await handlers.setProjectWorkspace('mboard', 'workspace-personal');
+    expect(starter.setProjectWorkspace).toHaveBeenCalledWith('mboard', 'workspace-personal');
+    await handlers.forgetProjectHome('mboard');
+    expect(starter.forgetProject).toHaveBeenCalledWith('mboard');
+
+    for (const project of ['', '   ', 3, 'a\tb', 'a\nb', '__proto__', 'x'.repeat(201)]) {
+      await expect(handlers.chooseProjectFolder(project)).rejects.toThrow(/project/);
+    }
+    await expect(handlers.setProjectWorkspace('mboard', 'Bad Id')).rejects.toThrow(/workspace/);
+    await expect(handlers.setProjectWorkspace('mboard')).rejects.toThrow();
+    await expect(handlers.saveAgentWorkspaces([{ ...draft, extra: 1 }])).rejects.toThrow(/exactly configDir, id, name/);
+    await expect(handlers.saveAgentWorkspaces(Array.from({ length: 14 }, () => draft))).rejects.toThrow(/at most 13/);
+  });
+
   it('reads view preferences, and keeps only one mboard knows with a value it can keep', async () => {
     const { dependencies, viewPreferences } = fakeDependencies();
     const handlers = createInvokeHandlers(dependencies);

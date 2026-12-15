@@ -110,7 +110,6 @@ const NAMED = {
   chooseAgentFolder: { chord: letter('O', { alt: true }), scopes: ['dialog'] },
   clearAgentFolder: { chord: { code: 'Backspace', alt: true }, scopes: ['dialog'] },
   addWorkspace: { chord: letter('N', { alt: true }), scopes: ['dialog'] },
-  saveWorkspaces: { chord: letter('S', { alt: true }), scopes: ['dialog'] },
 
   tryAgain: { chord: letter('R'), scopes: ['screen'] },
 } as const satisfies Record<string, ShortcutDefinition>;

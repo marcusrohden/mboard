@@ -604,6 +604,10 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
         name: draft.name.trim(),
         configDir: draft.configDir,
       }));
+      const ids = new Set(agentStart.workspaces.map((workspace) => workspace.id));
+      for (const home of Object.values(agentStart.projects)) {
+        if (home.workspaceId !== null && !ids.has(home.workspaceId)) home.workspaceId = null;
+      }
       return structuredClone(agentStart);
     }),
     chooseProjectFolder: vi.fn(async (project: string): Promise<AgentStartChoices> => {
