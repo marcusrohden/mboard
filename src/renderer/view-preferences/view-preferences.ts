@@ -1,4 +1,9 @@
-import { VIEW_PREFERENCE_KEYS, type ViewPreferenceKey, type ViewPreferences } from '../../domain';
+import {
+  VIEW_PREFERENCE_KEYS,
+  isViewPreferenceValue,
+  type ViewPreferenceKey,
+  type ViewPreferences,
+} from '../../domain';
 import type { MboardApi } from '../../shared/contract';
 
 /**
@@ -21,7 +26,11 @@ class ViewPreferencesCache {
     if (this.values[key] === value) return;
     this.values = { ...this.values, [key]: value };
     for (const listener of this.listeners) listener();
-    this.api?.setViewPreference(key, value).catch((error: unknown) => {
+    if (this.api === null) {
+      console.error(`mboard could not keep the view preference ${key}: its preferences aren't loaded yet.`);
+      return;
+    }
+    this.api.setViewPreference(key, value).catch((error: unknown) => {
       console.error(`mboard could not keep the view preference ${key}:`, error);
     });
   }
@@ -67,30 +76,33 @@ function forgetLocally(key: ViewPreferenceKey): void {
   }
 }
 
-/**
- * Loads the view preferences main keeps into `viewPreferences`. A preference an earlier mboard kept in the renderer's
- * local storage, and main doesn't keep yet, is moved to main once, then cleared from local storage. When main can't
- * be read, the views start from their defaults, and local storage is left as it is for the next launch.
- */
-export async function loadViewPreferences(
-  api: Pick<MboardApi, 'getViewPreferences' | 'setViewPreference'>,
-): Promise<void> {
-  let kept: ViewPreferences;
-  try {
-    kept = await api.getViewPreferences();
-  } catch (error) {
-    console.error('mboard could not read how you last left its views:', error);
-    viewPreferences.start({}, api);
-    return;
-  }
-  const values: ViewPreferences = { ...kept };
+/** What an earlier mboard kept in local storage for each key, where it is a value main could keep. */
+function earlierPreferences(): ViewPreferences {
+  const earlier: ViewPreferences = {};
   for (const key of VIEW_PREFERENCE_KEYS) {
-    const earlier = fromLocalStorage(key);
-    if (earlier === null) continue;
+    const value = fromLocalStorage(key);
+    if (value === null) continue;
+    if (isViewPreferenceValue(value)) earlier[key] = value;
+    else forgetLocally(key);
+  }
+  return earlier;
+}
+
+/**
+ * Moves what an earlier mboard kept in local storage to main, for each key main doesn't keep yet, and clears each one
+ * moved, or already kept, from local storage. One that can't be moved stays in local storage, to be tried again at
+ * the next launch, and is shown meanwhile. Resolves with the preferences to start from.
+ */
+async function moveEarlierPreferences(
+  kept: ViewPreferences,
+  api: Pick<MboardApi, 'setViewPreference'>,
+): Promise<ViewPreferences> {
+  const values: ViewPreferences = { ...kept };
+  for (const [key, earlier] of Object.entries(earlierPreferences()) as [ViewPreferenceKey, string][]) {
     if (values[key] === undefined) {
+      values[key] = earlier;
       try {
         await api.setViewPreference(key, earlier);
-        values[key] = earlier;
       } catch (error) {
         console.error(`mboard could not move the view preference ${key} to its app folder:`, error);
         continue;
@@ -98,5 +110,34 @@ export async function loadViewPreferences(
     }
     forgetLocally(key);
   }
-  viewPreferences.start(values, api);
+  return values;
+}
+
+let loading: Promise<void> | null = null;
+
+/**
+ * Loads the view preferences main keeps into `viewPreferences`, once however often it is asked, as StrictMode asks
+ * twice. A preference an earlier mboard kept in the renderer's local storage, and main doesn't keep yet, is moved to
+ * main, then cleared from local storage. When main can't be read, the views start from what local storage still
+ * holds, and it is left as it is for the next launch.
+ */
+export function loadViewPreferences(api: Pick<MboardApi, 'getViewPreferences' | 'setViewPreference'>): Promise<void> {
+  loading ??= (async () => {
+    let kept: ViewPreferences;
+    try {
+      kept = await api.getViewPreferences();
+    } catch (error) {
+      console.error('mboard could not read how you last left its views:', error);
+      viewPreferences.start(earlierPreferences(), api);
+      return;
+    }
+    viewPreferences.start(await moveEarlierPreferences(kept, api), api);
+  })();
+  return loading;
+}
+
+/** Forgets everything loaded, for a test to start afresh. */
+export function resetViewPreferences(): void {
+  loading = null;
+  viewPreferences.reset();
 }

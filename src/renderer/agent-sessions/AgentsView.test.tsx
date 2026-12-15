@@ -73,8 +73,10 @@ const SESSIONS: AgentSessionsSnapshot = {
 };
 
 async function openAgentsView(snapshot: AgentSessionsSnapshot = SESSIONS, layout: 'city' | 'cards' = 'cards') {
-  window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, layout);
-  const rendered = await renderBoard({ agentSessions: snapshot });
+  const rendered = await renderBoard({
+    agentSessions: snapshot,
+    viewPreferences: { [AGENTS_LAYOUT_STORAGE_KEY]: layout },
+  });
   await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
   await screen.findAllByText(/Looking for agent sessions|No Claude Code sessions|Deploy the API/);
   return rendered;

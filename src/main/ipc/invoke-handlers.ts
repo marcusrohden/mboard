@@ -12,8 +12,8 @@ import type {
   BoardSetupService,
   Platform,
   Profiles,
+  ViewPreferencesStore,
 } from '../ports';
-import type { FileViewPreferencesStore } from '../settings/view-preferences-store';
 import { userFacingMessage } from '../user-facing-error';
 import {
   expectArguments,
@@ -58,7 +58,7 @@ export interface InvokeHandlerDependencies {
   board: BoardService;
   platform: Pick<Platform, 'preferences' | 'setOpenAtLogin' | 'reminderBanner' | 'dismissReminderBanner'>;
   ageThresholds: Pick<AgeThresholdsSetting, 'get' | 'set'>;
-  viewPreferences: Pick<FileViewPreferencesStore, 'read' | 'set'>;
+  viewPreferences: ViewPreferencesStore;
   agent: AgentLauncher;
   agentPrompts: AgentPromptStore;
   agentSessions: AgentSessions;

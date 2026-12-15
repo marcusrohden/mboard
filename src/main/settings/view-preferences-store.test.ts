@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FileViewPreferencesStore, VIEW_PREFERENCES_FILE_NAME } from './view-preferences-store';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FileViewPreferencesStore, VIEW_PREFERENCES_FILE_NAME, ViewPreferencesMessage } from './view-preferences-store';
 
 let folder: string;
 
@@ -30,5 +30,21 @@ describe('FileViewPreferencesStore', () => {
     expect(await store.read()).toEqual({});
     await store.set('mboard.agentsLayout', 'hq');
     expect(await store.read()).toEqual({ 'mboard.agentsLayout': 'hq' });
+  });
+});
+
+describe('FileViewPreferencesStore, with a file it can’t read', () => {
+  it('refuses a change rather than write over it', async () => {
+    const filePath = path.join(folder, VIEW_PREFERENCES_FILE_NAME);
+    await writeFile(filePath, '{"mboard.agentsLayout":"hq"}');
+    await chmod(filePath, 0o000);
+    const store = new FileViewPreferencesStore(folder);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      await expect(store.set('mboard.agentsLayout', 'cards')).rejects.toThrow(ViewPreferencesMessage.notRead);
+    } finally {
+      await chmod(filePath, 0o600);
+    }
+    expect(await readFile(filePath, 'utf8')).toBe('{"mboard.agentsLayout":"hq"}');
   });
 });

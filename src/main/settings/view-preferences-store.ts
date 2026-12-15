@@ -4,6 +4,7 @@ import { sanitiseViewPreferences, type ViewPreferenceKey, type ViewPreferences }
 import { AtomicFileWriter } from '../fs/atomic-file-writer';
 import { isNotFound } from '../fs/fs-errors';
 import { SerialQueue } from '../fs/serial-queue';
+import type { ViewPreferencesStore } from '../ports';
 
 export const VIEW_PREFERENCES_FILE_NAME = 'view-preferences.json';
 
@@ -17,7 +18,7 @@ export const ViewPreferencesMessage = {
  * every profile (ADR 0050). Reads go to disk, and each change is a serialised read-modify-write, written atomically,
  * so two quick changes never lose one another.
  */
-export class FileViewPreferencesStore {
+export class FileViewPreferencesStore implements ViewPreferencesStore {
   private readonly filePath: string;
   private readonly updates = new SerialQueue();
   private readonly writer = new AtomicFileWriter();
