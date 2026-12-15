@@ -1,7 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
 import { app, dialog, session, shell } from 'electron';
-import { projectSuggestions } from '../domain';
 import type { TaskId } from '../shared/contract';
 import { TerminalAgentLauncher } from './agent/agent-launcher';
 import { loginShell } from './agent/login-shell';
@@ -121,7 +120,6 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     sessions: agentSessions,
     chat: agentChat,
     starter: agentStarter,
-    orchestrator: agentOrchestrator,
   } = createAgentSessions({
     launchConfig,
     clock,
@@ -129,7 +127,6 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     shell: personShell,
     claudeConfigDirEnv: process.env['CLAUDE_CONFIG_DIR'],
     askedQuestionsFolder: path.join(userDataPath, 'asked-questions'),
-    boardProjects: () => projectSuggestions(board.snapshot().tasks),
     pickAgentFolder: () => dialogs.pickAgentFolder(),
     agentStartSettings: {
       read: async () => (await settings.read()).agentStart,
@@ -200,7 +197,6 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       agentChat,
       chatImages: new ChatImages({ folder: path.join(app.getPath('temp'), 'mboard-chat-images') }),
       agentStarter,
-      agentOrchestrator,
       appUpdates,
       settingsRequests,
       pickBoardFolder: () => dialogs.pickBoardFolder(),

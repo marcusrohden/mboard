@@ -99,10 +99,6 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     get: vi.fn(() => THRESHOLDS),
     set: vi.fn(async (next: AgeThresholds) => next),
   };
-  const agentOrchestrator = {
-    plan: vi.fn(async () => ({ agents: [], note: '', unknown: [], leftOut: 0 })),
-    start: vi.fn(async () => []),
-  };
   const viewPreferences = {
     read: vi.fn(async () => ({ 'mboard.agentsLayout': 'cards' })),
     set: vi.fn(async () => ({})),
@@ -137,7 +133,6 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     platform,
     ageThresholds,
     viewPreferences,
-    agentOrchestrator,
     agent,
     agentPrompts,
     agentSessions,
@@ -269,28 +264,6 @@ describe('createInvokeHandlers', () => {
     await expect(handlers.setProjectFirstMessage('mboard', 42)).rejects.toThrow();
     await expect(handlers.saveAgentWorkspaces([{ ...draft, extra: 1 }])).rejects.toThrow(/exactly configDir, id, name/);
     await expect(handlers.saveAgentWorkspaces(Array.from({ length: 14 }, () => draft))).rejects.toThrow(/at most 13/);
-  });
-
-  it('plans agents from a request and starts only planned agents of the shape it takes', async () => {
-    const { dependencies } = fakeDependencies();
-    const handlers = createInvokeHandlers(dependencies);
-    await handlers.planAgents('Update the READMEs in mboard');
-    expect(dependencies.agentOrchestrator.plan).toHaveBeenCalledWith('Update the READMEs in mboard');
-    await expect(handlers.planAgents(3)).rejects.toThrow(/request/);
-    const agent = {
-      project: 'mboard',
-      message: 'Update the README.',
-      folder: '/Users/me/mboard',
-      configDir: '/Users/me/.claude',
-    };
-    await handlers.startPlannedAgents([agent]);
-    expect(dependencies.agentOrchestrator.start).toHaveBeenCalledWith([agent]);
-    await expect(handlers.startPlannedAgents([])).rejects.toThrow(/1 to 6/);
-    await expect(handlers.startPlannedAgents([{ project: 'mboard', message: 'x' }])).rejects.toThrow(
-      /exactly configDir, folder, message, project/,
-    );
-    await expect(handlers.startPlannedAgents([{ ...agent, project: '__proto__' }])).rejects.toThrow(/project/);
-    await expect(handlers.startPlannedAgents([agent, { ...agent, project: 'MBoard' }])).rejects.toThrow(/once/);
   });
 
   it('reads view preferences, and keeps only one mboard knows with a value it can keep', async () => {

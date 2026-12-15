@@ -1,7 +1,6 @@
 import { cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { resetHiddenAgents } from '../agent-sessions/hidden-agents';
-import { resetOrchestrator } from '../orchestrator/orchestrator-store';
 import { resetViewPreferences } from '../view-preferences/view-preferences';
 
 class ResizeObserverStub {
@@ -41,7 +40,6 @@ export function useDomEnvironment(): void {
     window.localStorage.clear();
     resetViewPreferences();
     resetHiddenAgents();
-    resetOrchestrator();
     delete (window as { mboard?: unknown }).mboard;
   });
 }
