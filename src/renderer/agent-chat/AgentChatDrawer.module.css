@@ -226,13 +226,16 @@
 
 .composer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
+  --reply-box-height: calc(3lh + 2 * var(--space-2) + 2px);
 }
 
 .composerRow {
   display: flex;
   align-items: flex-end;
   gap: var(--space-2);
+  min-width: 0;
 }
 
 .composerActions {
@@ -297,7 +300,7 @@
 .input {
   flex: 1;
   field-sizing: content;
-  min-height: 56px;
+  min-height: var(--reply-box-height);
   max-height: 30cqh;
   padding: var(--space-2);
   border: 1px solid var(--color-border);
@@ -329,7 +332,7 @@
 }
 
 .input[aria-disabled='true'] {
-  max-height: 56px;
+  max-height: var(--reply-box-height);
   opacity: 0.6;
   cursor: not-allowed;
 }

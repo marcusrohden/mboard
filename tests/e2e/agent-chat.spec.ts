@@ -166,7 +166,7 @@ test('the reply box grows with what is typed, up to 30% of the drawer, then scro
     const empty = await measure();
     expect(empty.scrolls).toBe(false);
 
-    await box.fill('one line');
+    await box.fill('line 1\nline 2');
     expect((await measure()).height).toBe(empty.height);
 
     await box.fill(Array.from({ length: 6 }, (_, line) => `line ${line + 1}`).join('\n'));
@@ -180,6 +180,14 @@ test('the reply box grows with what is typed, up to 30% of the drawer, then scro
     expect(long.height).toBeLessThanOrEqual(Math.ceil(cap));
     expect(long.scrolls).toBe(true);
     await expect(lastReply).toBeInViewport({ timeout: 500 });
+
+    await box.fill(`https://example.com/${'a'.repeat(300)}`);
+    const drawerBox = await drawer.boundingBox();
+    const sendBox = await drawer.getByRole('button', { name: 'Send' }).boundingBox();
+    expect((sendBox?.x ?? 0) + (sendBox?.width ?? 0)).toBeLessThanOrEqual(
+      (drawerBox?.x ?? 0) + (drawerBox?.width ?? 0),
+    );
+    expect((await measure()).height).toBeGreaterThan(empty.height);
 
     await box.fill('');
     expect((await measure()).height).toBe(empty.height);
