@@ -171,7 +171,8 @@ function questionHookSetupNotice({ added, failed }: QuestionHookSetup): string {
  * the reply box, or to the title until there is one; when focus falls out after following a pane, confirming a
  * command or the details going, as when the session ends, it moves to the title. Esc never closes it, only ✕ does:
  * while it shows a question Claude asked as a card, Esc declines the question as Esc does in the terminal, and
- * otherwise acts only within the chat, as closing the skills list (ADR 0045).
+ * otherwise it is left to the chat's own controls, such as the skills list, and never reaches the rest of the window
+ * (ADR 0045).
  */
 export function AgentChatDrawer({
   chatKey,
@@ -326,11 +327,11 @@ export function AgentChatDrawer({
   function onKeyDown(event: KeyboardEvent<HTMLElement>): void {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (confirming !== null || isConfirmingHook) return;
+    event.preventDefault();
     const target = event.target;
     const isTextField = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement;
     if (isTextField && target.value !== '') return;
     if (target === inputRef.current && attachments.length > 0) return;
-    event.preventDefault();
     const isCancellable =
       shownQuestion !== null && !event.repeat && !isQuestionSettled && !isReviewAfterSettledAnswer && inFlight === null;
     if (isCancellable) void cancelQuestion(shownQuestion);

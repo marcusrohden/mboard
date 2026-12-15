@@ -707,6 +707,7 @@ describe('the chat drawer', () => {
     await waitFor(() => expect(document.activeElement).toBe(drawer.getByRole('textbox', { name: 'Message' })));
     await user.type(drawer.getByRole('textbox', { name: 'Message' }), 'draft{Escape}');
     expect(screen.getByRole('complementary', { name: 'Chat with mboard' })).toBeTruthy();
+    expect(fireEvent.keyDown(drawer.getByRole('textbox', { name: 'Message' }), { key: 'Escape' })).toBe(false);
     await user.clear(drawer.getByRole('textbox', { name: 'Message' }));
     await user.keyboard('{Escape}');
     drawer.getByRole('heading', { name: 'mboard' }).focus();

@@ -11,6 +11,7 @@ Esc in the chat drawer did two jobs: it acted on the chat, declining a question 
 
 - **Esc never closes the chat drawer.** Only its ✕ does, and focus still goes back to the agent's name on its card.
 - **Esc acts only within the chat**, as before: it declines the question a card shows, closes the skills list, and does nothing while the person is typing, has files attached, an answer is being sent, or the key is held down.
+- **Esc in the drawer never reaches the rest of the window**, even while the person is typing or has files attached, so it can't close a task drawer open beside the chat and lose what is being edited there.
 - **Where Esc used to close the drawer, it now does nothing**: with no question card, at a prompt shown only as the terminal, while a card settles after an answer or decline (ADR 0042), and on the review step while the last answer settles (ADR 0044). It still never reaches the terminal there; the terminal's own Esc key below a prompt still presses it.
 
 ## Consequences
