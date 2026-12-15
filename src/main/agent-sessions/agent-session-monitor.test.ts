@@ -237,6 +237,26 @@ describe('AgentSessionMonitor', () => {
     expect(states).toEqual({ abc: 'running', 'done-new': 'done', stuck: 'quiet' });
   });
 
+  it('counts a subagent the person interrupted as done, and as running again once it carries on', async () => {
+    await seedBusySession();
+    const interruptNote = {
+      type: 'user',
+      message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] },
+    };
+    await config.addSubagent(SESSION_ID, 'stopped', { agentType: 'Plan' }, [toolUse('Read', {}), interruptNote]);
+    await config.addSubagent(SESSION_ID, 'resumed', { agentType: 'Plan' }, [
+      toolUse('Read', {}),
+      interruptNote,
+      toolUse('Grep', {}),
+    ]);
+    const monitor = createMonitor();
+    await monitor.poll();
+    const states = Object.fromEntries(
+      monitor.snapshot().sessions[0]?.subagents.map((subagent) => [subagent.id, subagent.state]) ?? [],
+    );
+    expect(states).toEqual({ abc: 'running', stopped: 'done', resumed: 'running' });
+  });
+
   it('counts background work until it reports back, or until its output stands still too long', async () => {
     await config.addSession({ pid: 4242, sessionId: SESSION_ID, name: 'Fix build', status: 'idle', procStart: START });
     const output = path.join(config.root, 'build.output');

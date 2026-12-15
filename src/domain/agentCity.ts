@@ -55,14 +55,28 @@ export function isAwaitingBackground({
 }
 
 /**
- * A session's stage. Waiting on the person, when Claude Code says so or a question it asked is unanswered; idle when
- * Claude is and nothing it started runs in the background; otherwise what its latest tool call does, so one
- * waiting on background work stays where it worked; and planning when it has no tool yet or one the city doesn't
- * know.
+ * Whether a subagent the session started still runs for it, so the session orchestrates rather than rests. A
+ * subagent run in the foreground counts only when Claude Code doesn't say the session is idle: its turn waits on such
+ * a subagent, so a session it calls idle has stopped waiting, as when the person interrupted it.
  */
-export function sessionCityStage(session: Pick<AgentSession, 'record' | 'state' | 'activity'>): CityStage {
+export function hasRunningSubagent({ record, subagents }: Pick<AgentSession, 'record' | 'subagents'>): boolean {
+  return subagents.some(
+    (subagent) => subagent.state === 'running' && (subagent.background || record.status !== 'idle'),
+  );
+}
+
+/**
+ * A session's stage. Waiting on the person, when Claude Code says so or a question it asked is unanswered;
+ * orchestrating when Claude is idle but a subagent it started still runs (ADR 0046); idle when Claude is and nothing it
+ * started runs in the background; otherwise what its latest tool call does, so one waiting on background work stays
+ * where it worked; and planning when it has no tool yet or one the city doesn't know.
+ */
+export function sessionCityStage(
+  session: Pick<AgentSession, 'record' | 'state' | 'activity' | 'subagents'>,
+): CityStage {
   const { record, state, activity } = session;
   if (record.status === 'waiting' || activity.openQuestionId !== null) return 'waiting';
+  if (state === 'idle' && hasRunningSubagent(session)) return 'delegate';
   if (state === 'idle' && !isAwaitingBackground(session)) return 'idle';
   return toolStage(activity.lastTool) ?? 'plan';
 }
@@ -110,7 +124,9 @@ export function cityHueIndex(key: string, count: number): number {
 }
 
 /** How many sessions are waiting on the person: the ones the Agents button flags. */
-export function agentsWaitingOnYou(sessions: readonly Pick<AgentSession, 'record' | 'state' | 'activity'>[]): number {
+export function agentsWaitingOnYou(
+  sessions: readonly Pick<AgentSession, 'record' | 'state' | 'activity' | 'subagents'>[],
+): number {
   return sessions.filter((session) => sessionCityStage(session) === 'waiting').length;
 }
 

@@ -4,7 +4,7 @@ import type { CityStage } from '../../domain';
 export const CITY_STAGE_WORDS: Readonly<Record<CityStage, string>> = {
   research: 'researching',
   execute: 'executing',
-  delegate: 'delegating',
+  delegate: 'orchestrating',
   plan: 'planning',
   waiting: 'waiting on you',
   idle: 'idle',

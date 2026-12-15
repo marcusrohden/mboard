@@ -64,6 +64,18 @@ describe('foldAgentSessionActivity', () => {
     });
   });
 
+  it('notes when the latest entry is the interrupt note, until Claude carries on', () => {
+    const interrupted = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      toolUse('Read', {}),
+      typed([{ type: 'text', text: '[Request interrupted by user for tool use]' }], 1000),
+    ]);
+    expect(interrupted.interrupted).toBe(true);
+    expect(foldAgentSessionActivity(interrupted, [toolUse('Grep', {}, 2000)]).interrupted).toBe(false);
+    expect(
+      foldAgentSessionActivity(emptyAgentSessionActivity(), [typed('[Request interrupted by user]')]).interrupted,
+    ).toBe(true);
+  });
+
   it('never changes the activity it folds into', () => {
     const before = emptyAgentSessionActivity();
     foldAgentSessionActivity(before, [toolUse('Bash', {})]);
