@@ -271,19 +271,23 @@ describe('the Agents view', () => {
     }
   });
 
-  it('opens an agent’s chat with ⌘ and its number, and steps through them in order with ⌘] and ⌘[', async () => {
-    const { user } = await openAgentsView();
+  it('opens an agent’s chat with ⌘ and its number, and steps to the next with ⌘`, Next agent or the menu', async () => {
+    const { user, fake } = await openAgentsView();
     expect(within(card('Plan the release')).getByText('⌘2')).toBeTruthy();
     const chatWith = (name: string) => screen.findByRole('complementary', { name: `Chat with ${name}` });
 
     await user.keyboard('{Meta>}2{/Meta}');
     expect(await chatWith('Plan the release')).toBeTruthy();
-    await user.keyboard('{Meta>}[BracketRight]{/Meta}');
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
     expect(await chatWith('Deploy the API')).toBeTruthy();
-    await user.keyboard('{Meta>}[BracketLeft]{/Meta}');
+    act(() => fake.pressMenuShortcut('nextAgent'));
     expect(await chatWith('Plan the release')).toBeTruthy();
+    const next = screen.getByRole('button', { name: /^Next agent/ });
+    expect(next.getAttribute('aria-keyshortcuts')).toBe('Meta+`');
+    await user.click(next);
+    expect(await chatWith('Deploy the API')).toBeTruthy();
     await user.keyboard('{Meta>}9{/Meta}');
-    expect(await chatWith('Plan the release')).toBeTruthy();
+    expect(await chatWith('Deploy the API')).toBeTruthy();
   });
 
   it('keeps what was typed to an agent while another’s chat shows, and puts it back', async () => {

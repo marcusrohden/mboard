@@ -120,11 +120,10 @@ export function AgentsView({
     const key = sessionKeys[index];
     if (key !== undefined) openChat(key);
   };
-  const stepAgent = (step: 1 | -1): void => {
+  const showNextAgent = (): void => {
     if (sessionKeys.length === 0) return;
     const current = chat === null ? -1 : sessionKeys.indexOf(chat.key);
-    const next = current === -1 ? (step === 1 ? 0 : sessionKeys.length - 1) : current + step;
-    showAgentAt((next + sessionKeys.length) % sessionKeys.length);
+    showAgentAt((current + 1) % sessionKeys.length);
   };
   useShortcuts(
     [
@@ -132,8 +131,7 @@ export function AgentsView({
         const id = agentShortcut(index + 1);
         return id === null ? [] : [[id, () => showAgentAt(index)] as const];
       }).flat(),
-      ['nextAgent', () => stepAgent(1)],
-      ['previousAgent', () => stepAgent(-1)],
+      ['nextAgent', showNextAgent],
     ],
     !isTaskOpen,
   );
@@ -173,6 +171,15 @@ export function AgentsView({
         }}
       >
         New agent
+      </Button>
+      <Button
+        className={styles.newAgent}
+        shortcutHint="nextAgent"
+        disabled={sessions.length === 0}
+        title="Opens the next agent's chat, in the cards' order, wrapping round"
+        onClick={showNextAgent}
+      >
+        Next agent
       </Button>
       <select
         className={styles.layoutPicker}

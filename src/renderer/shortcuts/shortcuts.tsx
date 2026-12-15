@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { getMboardApi } from '../mboard-api';
 import { ariaShortcut, formatShortcut, type ShortcutId } from './keymap';
 import { BASE_LAYER, ShortcutRegistry } from './shortcut-registry';
 import styles from './shortcuts.module.css';
@@ -8,7 +9,8 @@ const ShortcutLayerContext = createContext(BASE_LAYER);
 
 /**
  * Listens for Command shortcuts anywhere in the window, text fields included, and runs the handler the
- * top layer registered for the chord. A handled key goes no further.
+ * top layer registered for the chord. A handled key goes no further. A shortcut pressed through the app menu, as
+ * for a chord macOS keeps, runs the same way (ADR 0048).
  */
 export function ShortcutProvider({ children }: { children: ReactNode }) {
   const [registry] = useState(() => new ShortcutRegistry());
@@ -20,7 +22,11 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
       event.stopPropagation();
     }
     document.addEventListener('keydown', handleKeyDown, { capture: true });
-    return () => document.removeEventListener('keydown', handleKeyDown, { capture: true });
+    const stopMenuShortcuts = getMboardApi().onMenuShortcut((shortcut) => registry.trigger(shortcut));
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, { capture: true });
+      stopMenuShortcuts();
+    };
   }, [registry]);
 
   return <ShortcutRegistryContext value={registry}>{children}</ShortcutRegistryContext>;

@@ -75,8 +75,7 @@ const NAMED = {
   toggleBoardLayout: { chord: { code: 'Backslash' }, scopes: ['board'] },
   previousColumn: { chord: { code: 'BracketLeft', shift: true }, scopes: ['board'] },
   nextColumn: { chord: { code: 'BracketRight', shift: true }, scopes: ['board'] },
-  previousAgent: { chord: { code: 'BracketLeft' }, scopes: ['agents'] },
-  nextAgent: { chord: { code: 'BracketRight' }, scopes: ['agents'] },
+  nextAgent: { chord: { code: 'Backquote' }, scopes: ['agents'] },
 
   saveTask: { chord: letter('S'), scopes: ['task'] },
   closeTask: { chord: { code: 'Period' }, scopes: ['task'] },
@@ -186,6 +185,7 @@ const KEY_GLYPHS: Readonly<Record<string, string>> = {
   Backslash: '\\',
   BracketLeft: '[',
   BracketRight: ']',
+  Backquote: '`',
   Enter: '↵',
   Backspace: '⌫',
 };
@@ -196,6 +196,7 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   Backslash: '\\',
   BracketLeft: '[',
   BracketRight: ']',
+  Backquote: '`',
   Enter: 'Enter',
   Backspace: 'Backspace',
 };
