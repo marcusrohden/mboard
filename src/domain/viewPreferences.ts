@@ -13,8 +13,7 @@ export const VIEW_PREFERENCE_KEYS = [
   'mboard.agentsTasksColumn',
   'mboard.agentsWalkingSpeed',
   'mboard.agentChatWidth',
-  'mboard.hiddenAgents',
-  'mboard.showHiddenAgents',
+  'mboard.agentsWorkspaceFilter',
 ] as const;
 
 export type ViewPreferenceKey = (typeof VIEW_PREFERENCE_KEYS)[number];
@@ -22,7 +21,7 @@ export type ViewPreferenceKey = (typeof VIEW_PREFERENCE_KEYS)[number];
 /** The view preferences kept, by key. A key missing has no preference kept. */
 export type ViewPreferences = Partial<Record<ViewPreferenceKey, string>>;
 
-/** The longest a view preference may be, in characters: room for the keys of the agents hidden, as JSON, and more. */
+/** The longest a view preference may be, in characters, as ADR 0053 raised it; kept so no view preference kept since is dropped. */
 export const MAX_VIEW_PREFERENCE_LENGTH = 16_000;
 
 /** Whether `key` names one of the view preferences mboard keeps. */

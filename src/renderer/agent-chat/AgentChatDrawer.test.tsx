@@ -21,6 +21,7 @@ const session: AgentSession = {
   state: 'working',
   activity: { ...emptyAgentSessionActivity(), model: 'claude-opus-5-5', contextTokens: 420_000 },
   projectFolder: null,
+  systemPromptHint: null,
   subagents: [],
   record: {
     configDir: '/Users/me/.claude',

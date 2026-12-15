@@ -30,6 +30,12 @@ export const systemProcessInspector: ProcessInspector = {
   },
 };
 
+/** The process's arguments as `ps` prints them, whole, or `null` when they can't be read. */
+export async function commandLineOf(pid: number): Promise<string | null> {
+  const output = await readPs(['-ww', '-o', 'args=', '-p', String(pid)]);
+  return output === null || output === '' ? null : output;
+}
+
 async function readPs(args: readonly string[]): Promise<string | null> {
   try {
     const { stdout } = await execFileAsync(PS, [...args], {

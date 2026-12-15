@@ -355,13 +355,16 @@ describe('Settings agent', () => {
     return within(section('Agent')).getByLabelText(label) as T;
   }
 
-  it('shows the terminal, the agent command and the columns, and leaves prompts to the Open agent dialog', async () => {
+  it('shows the system prompt and the columns, and leaves prompts to the Open agent dialog', async () => {
     await openFromGear(
-      { agentSettings: { terminal: 'Ghostty', command: 'claude-personal', columns: ['In progress', 'Done'] } },
+      { agentSettings: { columns: ['In progress', 'Done'] }, agentSystemPrompt: 'Use pnpm.' },
       'Agent',
     );
-    expect((await within(section('Agent')).findByLabelText<HTMLSelectElement>('Terminal')).value).toBe('Ghostty');
-    expect(agentField<HTMLInputElement>('Agent command').value).toBe('claude-personal');
+    expect((await within(section('Agent')).findByLabelText<HTMLTextAreaElement>('System prompt')).value).toBe(
+      'Use pnpm.',
+    );
+    expect(within(section('Agent')).queryByLabelText('Terminal')).toBeNull();
+    expect(within(section('Agent')).queryByLabelText('Agent command')).toBeNull();
     expect(within(settingsDialog()).queryByLabelText('Prompt')).toBeNull();
     expect(within(section('Tasks')).getByText(/Your prompts are saved in the Open agent dialog/)).toBeTruthy();
     const ticked = within(section('Tasks'))
@@ -369,49 +372,26 @@ describe('Settings agent', () => {
       .filter((box) => (box as HTMLInputElement).checked)
       .map((box) => box.parentElement?.textContent);
     expect(ticked).toEqual(['In progress', 'Done']);
-    expect(agentField('Terminal').getAttribute('aria-keyshortcuts')).toBe('Meta+T');
   });
 
-  it('saves the terminal as soon as it is picked, and switches it with ⌘T', async () => {
+  it('keeps the system prompt when its box loses focus, and a blank one as none', async () => {
     const { user, fake } = await openFromGear({}, 'Agent');
-    await user.selectOptions(await within(section('Agent')).findByLabelText('Terminal'), 'Terminal');
-    expect(fake.api.setAgentSettings).toHaveBeenLastCalledWith(expect.objectContaining({ terminal: 'Terminal' }));
-    await user.keyboard('{Meta>}t{/Meta}');
-    expect(fake.api.setAgentSettings).toHaveBeenLastCalledWith(expect.objectContaining({ terminal: 'Ghostty' }));
-    expect(agentField<HTMLSelectElement>('Terminal').value).toBe('Ghostty');
-  });
-
-  it('saves the command on Enter, trimmed', async () => {
-    const { user, fake } = await openFromGear({}, 'Agent');
-    const command = await within(section('Agent')).findByLabelText('Agent command');
-    await user.clear(command);
-    await user.type(command, '  claude-april9 {Enter}');
-    expect(fake.api.setAgentSettings).toHaveBeenLastCalledWith({
-      terminal: 'Ghostty',
-      command: '  claude-april9 ',
-      columns: ['Done'],
-    });
-    expect(agentField<HTMLInputElement>('Agent command').value).toBe('claude-april9');
-  });
-
-  it('explains a command that cannot be saved, and saves nothing', async () => {
-    const { user, fake } = await openFromGear({}, 'Agent');
-    await user.clear(await within(section('Agent')).findByLabelText('Agent command'));
+    const prompt = await within(section('Agent')).findByLabelText('System prompt');
+    await user.type(prompt, 'Use pnpm.');
     await user.tab();
-    expect(within(section('Agent')).getByRole('alert').textContent).toBe(
-      'Enter the command that starts your agent, for example claude.',
-    );
-    expect(fake.api.setAgentSettings).not.toHaveBeenCalled();
+    expect(fake.api.setAgentSystemPrompt).toHaveBeenLastCalledWith('Use pnpm.');
+    await user.clear(agentField('System prompt'));
+    await user.tab();
+    expect(fake.api.setAgentSystemPrompt).toHaveBeenLastCalledWith('');
+    expect(fake.api.setAgentSystemPrompt).toHaveBeenCalledTimes(2);
   });
 
-  it('saves a command still being typed when Settings closes with Esc', async () => {
+  it('keeps a system prompt still being typed when Settings closes with Esc', async () => {
     const { user, fake } = await openFromGear({}, 'Agent');
-    const command = await within(section('Agent')).findByLabelText('Agent command');
-    await user.clear(command);
-    await user.type(command, 'codex');
+    await user.type(await within(section('Agent')).findByLabelText('System prompt'), 'Never push.');
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
-    expect(fake.api.setAgentSettings).toHaveBeenLastCalledWith(expect.objectContaining({ command: 'codex' }));
+    expect(fake.api.setAgentSystemPrompt).toHaveBeenLastCalledWith('Never push.');
   });
 });
 
@@ -460,7 +440,7 @@ describe('Settings agent columns', () => {
 
   it('saves a column as soon as it is ticked or unticked, and keeps the last one ticked', async () => {
     const { user, fake } = await openFromGear({}, 'Agent');
-    await within(section('Agent')).findByLabelText('Agent command');
+    await within(section('Agent')).findByLabelText('System prompt');
     expect(columnBox('Done').checked).toBe(true);
     expect(columnBox('Done').disabled).toBe(true);
 
@@ -478,7 +458,7 @@ describe('Settings agent columns', () => {
   it('tells Open agent which columns the agent gets, even with nothing in Done', async () => {
     const { user } = await openFromGear({ tasks: [buildTask({ title: 'Doing', status: 'In progress' })] }, 'Agent');
     const openAgent = () => screen.getByRole('button', { name: 'Open agent', hidden: true }) as HTMLButtonElement;
-    await within(section('Agent')).findByLabelText('Agent command');
+    await within(section('Agent')).findByLabelText('System prompt');
     await user.click(columnBox('In progress'));
     expect(openAgent().disabled).toBe(false);
     expect(openAgent().title).toBe('Choose a prompt and open your agent with the tasks in In progress and Done');

@@ -2,6 +2,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_AGENT_PROMPT,
+  agentSystemPrompt,
   isRecord,
   legacyAgentPrompt,
   sanitiseBoardSettings,
@@ -54,6 +55,8 @@ export function sanitiseAppSettings(raw: unknown): AppSettings {
   const settings: AppSettings = { openAtLogin: readOpenAtLogin(source['openAtLogin']) };
   const windowBounds = readWindowBounds(source['windowBounds']);
   if (windowBounds !== undefined) settings.windowBounds = windowBounds;
+  const systemPrompt = agentSystemPrompt(source['agentSystemPrompt']);
+  if (systemPrompt !== null) settings.agentSystemPrompt = systemPrompt;
   return settings;
 }
 

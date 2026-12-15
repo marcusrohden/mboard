@@ -26,8 +26,10 @@ interface AgentsCityProps {
   onSelect: (key: string) => void;
   /** What sits in the Live agents box's heading, such as New agent and the layout picker. */
   liveAgentsActions?: ReactNode;
-  /** How many sessions running are hidden and not shown, for the box to say so when it shows none (ADR 0053). */
-  hiddenCount?: number;
+  /** What the Live agents box says when it shows none because of the workspace filter (ADR 0057). */
+  emptyNote?: string | null;
+  /** The name of the workspace the session with this key belongs to, for its name box's tag, or `null`. */
+  workspaceOf?: (key: string) => string | null;
   /** What shows above the live agents' names, such as the tasks of a column. */
   children?: ReactNode;
 }
@@ -49,7 +51,8 @@ export function AgentsCity({
   selectedKey,
   onSelect,
   liveAgentsActions,
-  hiddenCount = 0,
+  emptyNote = null,
+  workspaceOf,
   children,
 }: AgentsCityProps) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -94,11 +97,12 @@ export function AgentsCity({
       <div className={styles.top}>
         <div className={styles.topContent} {...{ [CITY_TOP_CONTENT_ATTRIBUTE]: '' }}>
           {children}
-          <LiveAgents count={sessions.length} hiddenCount={hiddenCount} actions={liveAgentsActions}>
+          <LiveAgents count={sessions.length} emptyNote={emptyNote} actions={liveAgentsActions}>
             <CityAgentList
               label={scene === 'hq' ? 'Agents in the HQ' : 'Agents in the city'}
               sessions={sessions}
               hueOf={hueOf}
+              workspaceOf={workspaceOf}
               selectedKey={selectedKey}
               onOpen={onSelect}
               onFocusChange={setFocusedKey}

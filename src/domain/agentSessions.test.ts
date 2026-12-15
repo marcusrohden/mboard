@@ -318,6 +318,7 @@ describe('compareAgentSessions', () => {
     state,
     activity: { ...emptyAgentSessionActivity(), lastEventAt },
     projectFolder: null,
+    systemPromptHint: null,
     subagents: [],
   });
 

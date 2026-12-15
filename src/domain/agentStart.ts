@@ -1,9 +1,11 @@
 /**
  * Starting a new agent from mboard (ADR 0029, ADR 0030): the pure rules for naming it in Herdr, showing the Claude
- * config folders it can run under, the folder and config it starts with, and the first message it is offered.
+ * config folders it can run under, the folder and config it starts with, the first message it is offered, the system
+ * prompt it starts with, and which workspace a running agent belongs to.
  */
 import { MAX_CHAT_MESSAGE_LENGTH, withoutControlCharacters } from './agentChat';
 import type { Task } from './model';
+import { canonicalProject } from './projects';
 import { isRecord } from './records';
 
 /** The longest name Herdr takes for an agent, and the pattern it must match. */
@@ -74,6 +76,11 @@ export interface AgentStartChoices {
   workspaces: AgentWorkspace[];
   /** Each project's home, by the project's name. */
   projects: Record<string, ProjectHome>;
+  /**
+   * The profile's default workspace (ADR 0057): that of every project without one of its own, and the one agents
+   * without a project, and Open agent's (ADR 0058), run under. `null` for none.
+   */
+  defaultWorkspaceId: string | null;
 }
 
 /**
@@ -103,29 +110,38 @@ export interface AgentWorkspace {
   configDir: string;
 }
 
-/**
- * Where a project's agents start (ADR 0051): its folder, and the workspace whose Claude config they run under; and the
- * first message New agent offers for it, set in Settings (ADR 0055).
- */
+/** Where a project's agents start (ADR 0051): its folder, and the workspace whose Claude config they run under. */
 export interface ProjectHome {
   folder: string | null;
   workspaceId: string | null;
-  firstMessage: string | null;
 }
 
 /** Whether `home` keeps nothing, so it needn't be kept at all. */
 export function isEmptyProjectHome(home: ProjectHome): boolean {
-  return home.folder === null && home.workspaceId === null && home.firstMessage === null;
+  return home.folder === null && home.workspaceId === null;
 }
 
+/** The longest system prompt mboard keeps for its agents, in characters (ADR 0057). */
+export const MAX_SYSTEM_PROMPT_LENGTH = MAX_CHAT_MESSAGE_LENGTH;
+
 /**
- * A project's first message as kept: without control characters but newlines and tabs, cut to the chat's length
- * limit; `null` for anything else, or one that is blank.
+ * The system prompt every agent mboard starts is given, as kept (ADR 0057): without control characters but newlines
+ * and tabs, cut to `MAX_SYSTEM_PROMPT_LENGTH`; `null` for anything else, or one that is blank.
  */
-export function projectFirstMessage(raw: unknown): string | null {
+export function agentSystemPrompt(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const message = withoutControlCharacters(raw).slice(0, MAX_CHAT_MESSAGE_LENGTH);
-  return message.trim() === '' ? null : message;
+  const prompt = withoutControlCharacters(raw).slice(0, MAX_SYSTEM_PROMPT_LENGTH);
+  return prompt.trim() === '' ? null : prompt;
+}
+
+/** The longest hint of a system prompt an agent's details show, in characters. */
+export const SYSTEM_PROMPT_HINT_LENGTH = 160;
+
+/** The start of `prompt` on one line, its spaces and line breaks run together, cut to fit an agent's details. */
+export function systemPromptHint(prompt: string): string | null {
+  const line = prompt.replace(/\s+/g, ' ').trim();
+  if (line === '') return null;
+  return line.length > SYSTEM_PROMPT_HINT_LENGTH ? `${line.slice(0, SYSTEM_PROMPT_HINT_LENGTH - 1).trimEnd()}…` : line;
 }
 
 /**
@@ -139,6 +155,11 @@ export interface AgentStartSettings {
   configDir: string | null;
   workspaces: AgentWorkspace[] | null;
   projects: Record<string, ProjectHome>;
+  /**
+   * The workspace of every project without one of its own, and the one agents without a project and Open agent's run
+   * under (ADR 0057, ADR 0058), or `null` for none.
+   */
+  defaultWorkspaceId: string | null;
 }
 
 export const DEFAULT_AGENT_START_SETTINGS: Readonly<AgentStartSettings> = Object.freeze({
@@ -146,6 +167,7 @@ export const DEFAULT_AGENT_START_SETTINGS: Readonly<AgentStartSettings> = Object
   configDir: null,
   workspaces: null,
   projects: {},
+  defaultWorkspaceId: null,
 });
 
 /** A workspace as the person edits it in Settings: its id, or `null` for a new one, its name and its config folder. */
@@ -219,7 +241,7 @@ function readProjects(raw: unknown, workspaces: readonly AgentWorkspace[] | null
     const folder = readAbsolutePath(home['folder']);
     const workspaceId =
       typeof home['workspaceId'] === 'string' && ids.has(home['workspaceId']) ? home['workspaceId'] : null;
-    const kept = { folder, workspaceId, firstMessage: projectFirstMessage(home['firstMessage']) };
+    const kept = { folder, workspaceId };
     if (isEmptyProjectHome(kept)) return [];
     seen.add(project.toLowerCase());
     return [[project, kept]];
@@ -229,17 +251,22 @@ function readProjects(raw: unknown, workspaces: readonly AgentWorkspace[] | null
 
 /**
  * Reads saved agent start settings. Each one that is missing or isn't valid reads as none: a path that isn't
- * absolute, a workspace without an id, name or absolute config folder, a project home naming a workspace there
- * isn't, or a blank first message.
+ * absolute, a workspace without an id, name or absolute config folder, or a project home or the default workspace
+ * naming a workspace there isn't. The first messages an earlier mboard kept with project homes are dropped (ADR 0057).
  */
 export function sanitiseAgentStartSettings(raw: unknown): AgentStartSettings {
   const source = isRecord(raw) ? raw : {};
   const workspaces = readWorkspaces(source['workspaces']);
+  const defaultWorkspaceId = source['defaultWorkspaceId'];
   return {
     folder: readAbsolutePath(source['folder']),
     configDir: readAbsolutePath(source['configDir']),
     workspaces,
     projects: readProjects(source['projects'], workspaces),
+    defaultWorkspaceId:
+      typeof defaultWorkspaceId === 'string' && (workspaces ?? []).some((each) => each.id === defaultWorkspaceId)
+        ? defaultWorkspaceId
+        : null,
   };
 }
 
@@ -272,6 +299,18 @@ export function suggestedWorkspaces(configDirs: readonly string[]): AgentWorkspa
   });
 }
 
+/**
+ * The id of the workspace `project`'s agents start in (ADR 0057): its own, else the profile's default one, else `null`.
+ * A project without a home of its own takes the default too.
+ */
+export function projectWorkspaceId(
+  homes: Readonly<Record<string, ProjectHome>>,
+  project: string,
+  defaultWorkspaceId: string | null,
+): string | null {
+  return projectHomeOf(homes, project)?.workspaceId ?? defaultWorkspaceId;
+}
+
 /** Projects whose agents start in one workspace, or in none for `workspace: null`. */
 export interface ProjectGroup {
   workspace: AgentWorkspace | null;
@@ -280,19 +319,18 @@ export interface ProjectGroup {
 
 /**
  * `projects` grouped by the workspace their agents start in, for choosing one (ADR 0055): a group for each workspace
- * with projects, in the workspaces' order, then one for the projects without a workspace, or with one there isn't.
- * Each group's projects are sorted by name; empty groups are left out.
+ * with projects, in the workspaces' order, then one for the projects without a workspace, or with one there isn't. A
+ * project without a workspace of its own is in the profile's default one (ADR 0057). Each group's projects are sorted
+ * by name; empty groups are left out.
  */
 export function projectsByWorkspace(
   projects: readonly string[],
   homes: Readonly<Record<string, ProjectHome>>,
   workspaces: readonly AgentWorkspace[],
+  defaultWorkspaceId: string | null = null,
 ): ProjectGroup[] {
   const sorted = [...projects].sort((a, b) => a.localeCompare(b));
-  const workspaceByProject = new Map(
-    Object.entries(homes).map(([project, home]) => [project.toLowerCase(), home.workspaceId]),
-  );
-  const workspaceOf = (project: string): string | null => workspaceByProject.get(project.toLowerCase()) ?? null;
+  const workspaceOf = (project: string): string | null => projectWorkspaceId(homes, project, defaultWorkspaceId);
   const known = new Set(workspaces.map((workspace) => workspace.id));
   const grouped: ProjectGroup[] = workspaces.map((workspace) => ({
     workspace,
@@ -309,23 +347,79 @@ export function projectsByWorkspace(
 }
 
 /**
- * The first message a new agent is offered, which the person can change (ADR 0055): its project's first message, set
- * in Settings, or nothing; then, for an agent on `task`, the task's title, project and description. Without control
- * characters and cut to fit the chat's length limit, so it can be sent as it is.
+ * The first message a new agent is offered, which the person can change: nothing for an agent on its own (ADR 0057);
+ * for an agent on `task`, the task's title, project and description. Without control characters and cut to fit the
+ * chat's length limit, so it can be sent as it is.
  */
-export function offeredAgentMessage(
-  task: Pick<Task, 'title' | 'project' | 'description'> | null,
-  projectMessage: string | null,
-): string {
-  const opening = projectMessage?.trim() ? projectMessage.trimEnd() : null;
-  if (task === null) return opening ?? '';
-  const lines = [opening === null ? 'Work on this task from my board.' : 'Then work on this task from my board.'];
-  lines.push('', `Task: ${task.title}`);
+export function offeredAgentMessage(task: Pick<Task, 'title' | 'project' | 'description'> | null): string {
+  if (task === null) return '';
+  const lines = ['Work on this task from my board.', '', `Task: ${task.title}`];
   if (task.project !== null) lines.push(`Project: ${task.project}`);
   if (task.description.trim() !== '') lines.push('', task.description.trim());
-  const body = lines.join('\n');
-  const message = withoutControlCharacters(opening === null ? body : `${opening}\n\n${body}`);
+  const message = withoutControlCharacters(lines.join('\n'));
   return message.length > MAX_CHAT_MESSAGE_LENGTH ? `${message.slice(0, MAX_CHAT_MESSAGE_LENGTH - 1)}…` : message;
+}
+
+/**
+ * How to start an agent on `task` straight away, without the New agent dialog (ADR 0057): in its project's kept folder,
+ * under its project's workspace, or the profile's default one, with the task as its first message. `null` when that
+ * place isn't known yet, as for a task without a project, a project without a folder or a workspace, or a workspace
+ * whose Claude config folder mboard no longer reads, so the dialog can ask.
+ */
+export function directAgentStart(
+  task: Pick<Task, 'title' | 'project' | 'description'>,
+  boardProjects: readonly string[],
+  choices: Pick<AgentStartChoices, 'projects' | 'workspaces' | 'defaultWorkspaceId' | 'configDirs'>,
+): AgentStartRequest | null {
+  const project = canonicalProject(task.project, boardProjects);
+  if (project === null) return null;
+  const folder = projectHomeOf(choices.projects, project)?.folder ?? null;
+  const workspaceId = projectWorkspaceId(choices.projects, project, choices.defaultWorkspaceId);
+  const workspace = choices.workspaces.find((each) => each.id === workspaceId);
+  if (folder === null || workspace === undefined) return null;
+  if (!choices.configDirs.some((dir) => dir.path === workspace.configDir)) return null;
+  return { folder, configDir: workspace.configDir, message: offeredAgentMessage(task), taskTitle: task.title, project };
+}
+
+/** Whether `folder` is `parent` or inside it. */
+function isWithin(folder: string, parent: string): boolean {
+  const base = parent.endsWith('/') ? parent.slice(0, -1) : parent;
+  return folder === base || folder.startsWith(`${base}/`);
+}
+
+/** What `workspaceOfAgent` reads of a running agent: the folders it works in and the config folder it runs under. */
+export interface AgentPlace {
+  projectFolder: string | null;
+  cwd: string | null;
+  configDir: string;
+}
+
+/**
+ * The workspace a running agent belongs to (ADR 0057): that of the project whose kept folder holds the folder it works
+ * in, the deepest such folder first, which is the profile's default one for a project without its own; else the
+ * default workspace when the agent runs under its config folder; else the one workspace whose config folder it runs
+ * under. `null` when none tells, as for two workspaces sharing its config folder, neither of them the default.
+ */
+export function workspaceOfAgent(
+  agent: AgentPlace,
+  homes: Readonly<Record<string, ProjectHome>>,
+  workspaces: readonly AgentWorkspace[],
+  defaultWorkspaceId: string | null = null,
+): AgentWorkspace | null {
+  const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
+  const folders = [agent.projectFolder, agent.cwd].filter((folder): folder is string => folder !== null);
+  const homesWithFolder = Object.values(homes)
+    .filter((home): home is ProjectHome & { folder: string } => home.folder !== null)
+    .sort((a, b) => b.folder.length - a.folder.length);
+  for (const folder of folders) {
+    const home = homesWithFolder.find((candidate) => isWithin(folder, candidate.folder));
+    const workspace = byId.get(home?.workspaceId ?? defaultWorkspaceId ?? '');
+    if (home !== undefined && workspace !== undefined && workspace.configDir === agent.configDir) return workspace;
+  }
+  const sharingConfig = workspaces.filter((workspace) => workspace.configDir === agent.configDir);
+  const fallback = sharingConfig.find((workspace) => workspace.id === defaultWorkspaceId);
+  if (fallback !== undefined) return fallback;
+  return sharingConfig.length === 1 ? (sharingConfig[0] ?? null) : null;
 }
 
 /**

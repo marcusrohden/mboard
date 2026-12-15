@@ -12,7 +12,6 @@ import type { AgentSession, AgentSessionActivity, Subagent } from '../../shared/
 import { CITY_STAGE_WORDS } from '../agent-city/city-text';
 import { ariaShortcut, formatShortcut, type ShortcutId } from '../shortcuts/keymap';
 import { Button } from '../ui/Button';
-import { EyeIcon } from '../ui/EyeIcon';
 import { TrashIcon } from '../ui/TrashIcon';
 import {
   SUBAGENT_STATE_LABELS,
@@ -40,10 +39,8 @@ interface AgentSessionCardProps {
   onStop: (force: boolean) => void;
   /** Runs `/clear` in the session, for one in a terminal, which Herdr hosts. */
   onClearContext?: () => void;
-  /** Whether the person hid the agent, which then shows only when hidden agents do, faded (ADR 0053). */
-  isHidden?: boolean;
-  /** Hides the agent, or shows it again; left out where the card sits above its chat. */
-  onToggleHidden?: () => void;
+  /** The name of the workspace the agent belongs to, shown in a tag beside its name (ADR 0057), or `null` for none. */
+  workspace?: string | null;
   isClearing?: boolean;
   /**
    * Opens the session's conversation in the chat drawer: from its name, or a click anywhere on the card that isn't on
@@ -88,8 +85,8 @@ export function chatOpenerFor(
  * doing, in the words and colour of its district in the city and HQ; and, for a terminal session, Clear context,
  * which runs `/clear`. Below: where it was started, its model, uptime, tool calls and pid, its folder on a line of its
  * own, its latest tool call and prompt, or what it asked when it waits on the person, and its subagents; and at its
- * foot an eye that hides it from the Agents view (ADR 0053) and a bin that stops it, once confirmed, beside Reply when
- * it waits on the person.
+ * foot a bin that stops it, once confirmed, beside Reply when it waits on the person. Its workspace shows in a tag
+ * beside its name, and above its chat, a hint of the system prompt mboard started it with (ADR 0057).
  */
 export function AgentSessionCard({
   session,
@@ -100,8 +97,7 @@ export function AgentSessionCard({
   onStop,
   onClearContext,
   isClearing = false,
-  isHidden = false,
-  onToggleHidden,
+  workspace = null,
   onChat,
 }: AgentSessionCardProps) {
   const { record, activity, state } = session;
@@ -117,7 +113,6 @@ export function AgentSessionCard({
       className={styles.card}
       data-stage={stage}
       data-opens-chat={onChat !== undefined}
-      data-hidden={isHidden}
       style={stageColourStyle(stage)}
       aria-label={`${name}, ${doing}`}
       onClick={chatOpenerFor(onChat, titleRef)}
@@ -139,6 +134,7 @@ export function AgentSessionCard({
             {name}
           </button>
         )}
+        {workspace !== null && <WorkspaceTag name={workspace} />}
         <span className={styles.stage}>{doing}</span>
         {onChat !== undefined && shortcut !== null && (
           <kbd className={styles.agentKey} aria-hidden="true">
@@ -176,6 +172,11 @@ export function AgentSessionCard({
           {shortenPath(folder)}
         </div>
       )}
+      {onChat === undefined && session.systemPromptHint !== null && (
+        <p className={styles.systemPromptHint} title="The system prompt mboard started this agent with">
+          <span className={styles.systemPromptLabel}>System prompt</span> {session.systemPromptHint}
+        </p>
+      )}
       <ActivityLine activity={activity} now={now} isWaiting={isWaiting} />
       {session.subagents.length > 0 && <SubagentList subagents={session.subagents} now={now} />}
       <div className={styles.cardFoot}>
@@ -192,7 +193,6 @@ export function AgentSessionCard({
             Reply
           </button>
         )}
-        {onToggleHidden !== undefined && <HideControl name={name} isHidden={isHidden} onToggle={onToggleHidden} />}
         <StopControl progress={stopProgress} name={name} onStop={onStop} />
       </div>
     </article>
@@ -215,18 +215,12 @@ function ContextUse({ activity }: { activity: AgentSessionActivity }) {
   );
 }
 
-/** The eye that hides an agent from the Agents view, or shows a hidden one again (ADR 0053). */
-export function HideControl({ name, isHidden, onToggle }: { name: string; isHidden: boolean; onToggle: () => void }) {
+/** The small box beside an agent's name that names the workspace it belongs to (ADR 0057). */
+export function WorkspaceTag({ name }: { name: string }) {
   return (
-    <button
-      type="button"
-      className={styles.hideIcon}
-      aria-label={isHidden ? `Show ${name} again` : `Hide ${name}`}
-      title={isHidden ? 'Show this agent again' : 'Hide this agent from the Agents view'}
-      onClick={onToggle}
-    >
-      <EyeIcon isStruck={isHidden} />
-    </button>
+    <span className={styles.workspaceTag} title={`In the ${name} workspace`}>
+      {name}
+    </span>
   );
 }
 

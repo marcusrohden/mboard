@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { LocalDate, Task, TaskId } from '../../domain';
+import { workspaceOfAgent, type AgentWorkspace, type LocalDate, type Task, type TaskId } from '../../domain';
 import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { AgentChatDrawer } from '../agent-chat/AgentChatDrawer';
+import { useAgentStartChoices } from '../agent-chat/use-agent-start-choices';
 import { Button } from '../ui/Button';
 import { AgentsCity } from '../agent-city/AgentsCity';
 import { CITY_STAGE_WORDS } from '../agent-city/city-text';
@@ -11,7 +12,6 @@ import { AGENT_SHORTCUT_COUNT, agentShortcut } from '../shortcuts/keymap';
 import { useShortcuts } from '../shortcuts/shortcuts';
 import { AgentSessionCard } from './AgentSessionCard';
 import { ColumnTasks } from './ColumnTasks';
-import { useHiddenAgents } from './hidden-agents';
 import { IdleAgentRow } from './IdleAgentRow';
 import { LiveAgents } from './LiveAgents';
 import { findSelectedAgent } from './selected-agent';
@@ -21,6 +21,7 @@ import { SubagentDetails } from './SubagentDetails';
 import { useAgentSessionActions } from './use-agent-session-actions';
 import { useAgentsLayout, type AgentsLayout } from './use-agents-layout';
 import { useSettledStages } from './use-settled-stages';
+import { SHOW_ALL_AGENTS, useWorkspaceFilter } from './use-workspace-filter';
 import styles from './AgentsView.module.css';
 
 const LAYOUTS: readonly { layout: AgentsLayout; label: string }[] = [
@@ -51,8 +52,10 @@ interface AgentsViewProps {
   tasks: readonly Task[];
   today: LocalDate;
   onOpenTask: (id: TaskId) => void;
-  /** Opens the New agent dialog: for a task, or for an agent on its own. */
-  onNewAgent: (taskId: TaskId | null) => void;
+  /** Opens the New agent dialog for an agent on its own. */
+  onNewAgent: () => void;
+  /** Starts an agent on the task straight away, or opens New agent for it when its project's place isn't set. */
+  onStartAgentOnTask: (taskId: TaskId) => void;
   chatRequest: ChatRequest | null;
   /** Whether a task is open over the view, whose number keys then win over the agents' (ADR 0039). */
   isTaskOpen?: boolean;
@@ -72,8 +75,9 @@ interface ShownChat {
  * (ADR 0022), in a Live agents box under the tasks of a column the person picks (ADR 0030, ADR 0033), whose heading holds New agent, Next
  * agent (⌘`, ADR 0048) and the choice of layout. It shows them as a neon street (ADR 0024) or a top-down HQ room (ADR 0028), where agents walk to
  * what they are doing, or as cards grouped by what they are doing, waiting on the person first, under a bar and a count
- * of each stage (ADR 0047), remembered between launches. Every layout, and the agents' keys, take them in the cards'
- * order. Each session keeps one colour in the city, the HQ and its chat; its card shows its stage's. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
+ * of each stage (ADR 0047), remembered between launches. Each agent's workspace is tagged beside its name, and a
+ * filter, remembered too, shows every agent or one workspace's (ADR 0057). Every layout, and the agents' keys, take
+ * the agents shown in the cards' order. Each session keeps one colour in the city, the HQ and its chat; its card shows its stage's. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
  * agent's details and Stop on top; Stop asks first (ADR 0037).
  */
 export function AgentsView({
@@ -82,6 +86,7 @@ export function AgentsView({
   today,
   onOpenTask,
   onNewAgent,
+  onStartAgentOnTask,
   chatRequest,
   isTaskOpen = false,
 }: AgentsViewProps) {
@@ -89,13 +94,34 @@ export function AgentsView({
   const actions = useAgentSessionActions(snapshot?.sessions);
   const { colours, hueOf } = useAgentColours(snapshot?.sessions, ACTIVE_CITY_THEME);
   const stageOf = useSettledStages(snapshot?.sessions);
-  const hiddenAgents = useHiddenAgents();
-  const { hidden, showHidden, forgetEnded } = hiddenAgents;
+  const choices = useAgentStartChoices();
+  const { filter: storedFilter, setFilter } = useWorkspaceFilter();
+  const workspaces = useMemo(() => choices?.workspaces ?? [], [choices]);
+  const filter = workspaces.some((workspace) => workspace.id === storedFilter) ? storedFilter : SHOW_ALL_AGENTS;
+  const workspaceByKey = useMemo(() => {
+    const byKey = new Map<string, AgentWorkspace | null>();
+    for (const session of snapshot?.sessions ?? []) {
+      const place = {
+        projectFolder: session.projectFolder,
+        cwd: session.record.cwd,
+        configDir: session.record.configDir,
+      };
+      byKey.set(
+        session.key,
+        choices === null ? null : workspaceOfAgent(place, choices.projects, workspaces, choices.defaultWorkspaceId),
+      );
+    }
+    return byKey;
+  }, [snapshot?.sessions, choices, workspaces]);
+  const workspaceNameOf = useCallback((key: string) => workspaceByKey.get(key)?.name ?? null, [workspaceByKey]);
   const shownSessions = useMemo(
-    () => (snapshot?.sessions ?? []).filter((session) => showHidden || !hidden.has(session.key)),
-    [snapshot?.sessions, hidden, showHidden],
+    () =>
+      (snapshot?.sessions ?? []).filter(
+        (session) => filter === SHOW_ALL_AGENTS || workspaceByKey.get(session.key)?.id === filter,
+      ),
+    [snapshot?.sessions, filter, workspaceByKey],
   );
-  const hiddenCount = (snapshot?.sessions ?? []).filter((session) => hidden.has(session.key)).length;
+  const filteredWorkspace = workspaces.find((workspace) => workspace.id === filter) ?? null;
   const groups = useMemo(() => groupByStage(shownSessions, stageOf), [shownSessions, stageOf]);
   const ordered = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   const [chat, setChat] = useState<ShownChat | null>(null);
@@ -107,8 +133,7 @@ export function AgentsView({
     if (snapshot === null) return;
     const running = new Set(snapshot.sessions.map((session) => session.key));
     for (const key of drafts.current.keys()) if (!running.has(key)) drafts.current.delete(key);
-    forgetEnded([...running], snapshot.now);
-  }, [snapshot, forgetEnded]);
+  }, [snapshot]);
   const showChatFor = useCallback((key: string, agentKey: string, opener: HTMLElement | null) => {
     if (!chatRef.current?.contains(opener)) chatOpener.current = opener;
     focusRequests.current += 1;
@@ -141,19 +166,13 @@ export function AgentsView({
         return id === null ? [] : [[id, () => showAgentAt(index)] as const];
       }).flat(),
       ['nextAgent', showNextAgent],
-      [
-        'toggleHiddenAgents',
-        () => {
-          if (hiddenCount > 0) hiddenAgents.setShowHidden(!showHidden);
-        },
-      ],
     ],
     !isTaskOpen,
   );
   const closeChat = useCallback((key: string) => {
     setChat(null);
     const opener = chatOpener.current?.isConnected === true ? chatOpener.current : chatOpenerOf(key);
-    (opener ?? document.querySelector<HTMLElement>('[data-show-hidden]'))?.focus();
+    (opener ?? document.querySelector<HTMLElement>('[data-agents-filter]'))?.focus();
     chatOpener.current = null;
   }, []);
 
@@ -167,13 +186,10 @@ export function AgentsView({
 
   const sessions = ordered;
   const allSessions = snapshot.sessions;
-  const toggleHidden = (key: string): void => {
-    const isHiding = !hidden.has(key);
-    hiddenAgents.toggle(key);
-    if (isHiding && !showHidden) {
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-show-hidden]')?.focus());
-    }
-  };
+  const emptyNote =
+    filteredWorkspace === null || allSessions.length === 0
+      ? null
+      : `No agents are running in ${filteredWorkspace.name}. Choose Show all to see the ${allSessions.length === 1 ? 'one' : allSessions.length} running elsewhere.`;
   const shortcutOf = (session: AgentSession) => agentShortcut(sessionKeys.indexOf(session.key) + 1);
   const selectAgent = (agentKey: string): void => {
     const picked = findSelectedAgent(sessions, agentKey);
@@ -181,7 +197,7 @@ export function AgentsView({
     openChat(picked.session.key, agentKey);
   };
   const columnTasksBox = (
-    <ColumnTasks tasks={tasks} today={today} onOpen={onOpenTask} onStartAgent={(id) => onNewAgent(id)} />
+    <ColumnTasks tasks={tasks} today={today} onOpen={onOpenTask} onStartAgent={onStartAgentOnTask} />
   );
   const liveAgentsActions = (
     <>
@@ -190,7 +206,7 @@ export function AgentsView({
         shortcut="newAgent"
         onClick={(event) => {
           newAgentButton.current = event.currentTarget;
-          onNewAgent(null);
+          onNewAgent();
         }}
       >
         New agent
@@ -204,18 +220,20 @@ export function AgentsView({
       >
         Next agent
       </Button>
-      {hiddenCount > 0 && (
-        <Button
-          className={styles.headingAction}
-          shortcutHint="toggleHiddenAgents"
-          aria-pressed={showHidden}
-          data-show-hidden
-          title={showHidden ? 'Leaves the agents you hid out of the view again' : 'Shows the agents you hid, faded'}
-          onClick={() => hiddenAgents.setShowHidden(!showHidden)}
-        >
-          {`Show hidden (${hiddenCount})`}
-        </Button>
-      )}
+      <select
+        className={styles.layoutPicker}
+        aria-label="Show the agents of"
+        data-agents-filter
+        value={filter}
+        onChange={(event) => setFilter(event.target.value)}
+      >
+        <option value={SHOW_ALL_AGENTS}>Show all</option>
+        {workspaces.map((workspace) => (
+          <option key={workspace.id} value={workspace.id}>
+            {workspace.name}
+          </option>
+        ))}
+      </select>
       <select
         className={styles.layoutPicker}
         aria-label="Show agents as"
@@ -240,6 +258,7 @@ export function AgentsView({
         now={snapshot.now}
         stopProgress={actions.stopProgressOf(shownSession)}
         stage={stageOf(shownSession)}
+        workspace={workspaceNameOf(shownSession.key)}
         onStop={(force) => actions.requestStop(shownSession, force)}
       />
     </>
@@ -258,14 +277,15 @@ export function AgentsView({
             selectedKey={chat === null ? null : shownAgent !== null ? chat.agentKey : chat.key}
             onSelect={selectAgent}
             liveAgentsActions={liveAgentsActions}
-            hiddenCount={showHidden ? 0 : hiddenCount}
+            emptyNote={emptyNote}
+            workspaceOf={workspaceNameOf}
           >
             {columnTasksBox}
           </AgentsCity>
         ) : (
           <div className={styles.sections}>
             {columnTasksBox}
-            <LiveAgents count={sessions.length} hiddenCount={showHidden ? 0 : hiddenCount} actions={liveAgentsActions}>
+            <LiveAgents count={sessions.length} emptyNote={emptyNote} actions={liveAgentsActions}>
               <StageSummary counts={countByStage(sessions, stageOf)} />
               <div className={styles.groups}>
                 {groups.map(({ stage, items }) => (
@@ -284,8 +304,7 @@ export function AgentsView({
                             shortcut={shortcutOf(session)}
                             stopProgress={actions.stopProgressOf(session)}
                             onStop={(force) => actions.requestStop(session, force)}
-                            isHidden={hidden.has(session.key)}
-                            onToggleHidden={() => toggleHidden(session.key)}
+                            workspace={workspaceNameOf(session.key)}
                             onClearContext={() => actions.clearContext(session)}
                             isClearing={actions.isClearing(session.key)}
                             onChat={() => openChat(session.key)}
@@ -303,8 +322,7 @@ export function AgentsView({
                             stopProgress={actions.stopProgressOf(session)}
                             stage={stage}
                             onStop={(force) => actions.requestStop(session, force)}
-                            isHidden={hidden.has(session.key)}
-                            onToggleHidden={() => toggleHidden(session.key)}
+                            workspace={workspaceNameOf(session.key)}
                             onClearContext={() => actions.clearContext(session)}
                             isClearing={actions.isClearing(session.key)}
                             onChat={() => openChat(session.key)}

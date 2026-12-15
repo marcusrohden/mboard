@@ -65,7 +65,7 @@ describe('the New agent dialog', () => {
     });
   });
 
-  it('lists the projects under a divider for each workspace, then those without one, and offers each project’s first message', async () => {
+  it('lists the projects under a divider for each workspace, then those without one, with an empty message', async () => {
     const { dialog, user } = await openNewAgent({
       tasks: [
         buildTask({ title: 'One', project: 'mboard' }),
@@ -74,8 +74,8 @@ describe('the New agent dialog', () => {
       ],
       agentStart: {
         projects: {
-          mboard: { folder: '/Users/me/Projects/mboard', workspaceId: 'workspace-1', firstMessage: 'Read the README.' },
-          BSA: { folder: '/Users/me/Projects/bsa', workspaceId: 'workspace-2', firstMessage: null },
+          mboard: { folder: '/Users/me/Projects/mboard', workspaceId: 'workspace-1' },
+          BSA: { folder: '/Users/me/Projects/bsa', workspaceId: 'workspace-2' },
         },
       },
     });
@@ -90,12 +90,33 @@ describe('the New agent dialog', () => {
       ['Work', ['BSA']],
       ['No workspace', ['Notes']],
     ]);
-
-    const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
     await user.selectOptions(project, 'mboard');
-    await waitFor(() => expect(message.value).toBe('Read the README.'));
-    await user.selectOptions(project, 'BSA');
-    await waitFor(() => expect(message.value).toBe(''));
+    expect((dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('puts projects without a workspace of their own in the default one, and starts them under it', async () => {
+    const { dialog, fake, user } = await openNewAgent({
+      tasks: [buildTask({ title: 'One', project: 'PokeSwap App' }), buildTask({ title: 'Two', project: 'BSA' })],
+      agentStart: {
+        defaultWorkspaceId: 'workspace-2',
+        projects: {
+          'PokeSwap App': { folder: '/Users/me/Projects/pokeswap', workspaceId: null },
+          BSA: { folder: '/Users/me/Projects/bsa', workspaceId: 'workspace-1' },
+        },
+      },
+    });
+    const project = dialog.getByRole('combobox', { name: 'Project' });
+    await waitFor(() => expect(project.querySelectorAll('optgroup')).toHaveLength(2));
+    expect([...project.querySelectorAll('optgroup')].map((group) => group.label)).toEqual(['Default', 'Work']);
+    await user.selectOptions(project, 'PokeSwap App');
+    const workspace = dialog.getByRole('combobox', { name: 'Workspace' }) as HTMLSelectElement;
+    expect(workspace.selectedOptions[0]?.text).toBe('Default workspace: Work');
+    expect(dialog.queryByRole('combobox', { name: 'Claude config' })).toBeNull();
+    await user.type(dialog.getByRole('textbox', { name: 'First message' }), 'Ship it');
+    await user.click(dialog.getByRole('button', { name: /^Start/ }));
+    expect(fake.api.startAgent).toHaveBeenCalledWith(
+      expect.objectContaining({ project: 'PokeSwap App', configDir: '/Users/me/.claude-work' }),
+    );
   });
 
   it('says what to do when Claude asks something in Herdr first', async () => {
@@ -152,6 +173,7 @@ describe('the New agent dialog', () => {
       configDir: null,
       workspaces: [],
       projects: {},
+      defaultWorkspaceId: null,
     });
     await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
     await rendered.user.click(await screen.findByRole('button', { name: 'New agent' }));

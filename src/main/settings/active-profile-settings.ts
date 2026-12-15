@@ -10,10 +10,11 @@ function boardPatch({ boardPath, ageThresholds, agent, agentStart }: Partial<Set
   };
 }
 
-function appPatch({ openAtLogin, windowBounds }: Partial<Settings>): Partial<AppSettings> {
+function appPatch({ openAtLogin, windowBounds, agentSystemPrompt }: Partial<Settings>): Partial<AppSettings> {
   return {
     ...(openAtLogin !== undefined && { openAtLogin }),
     ...(windowBounds !== undefined && { windowBounds }),
+    ...(agentSystemPrompt !== undefined && { agentSystemPrompt }),
   };
 }
 
@@ -23,7 +24,8 @@ function isEmpty(patch: object): boolean {
 
 /**
  * The settings as the rest of main sees them (ADR 0019): the active profile's board folder, age colours, agent
- * and agent start settings from `profiles.json`, with open at login and the window bounds from `settings.json`. An update writes
+ * and agent start settings from `profiles.json`, with open at login, the window bounds and the agents' system prompt
+ * from `settings.json`. An update writes
  * each setting to the file it belongs to.
  */
 export class ActiveProfileSettings implements SettingsStore {

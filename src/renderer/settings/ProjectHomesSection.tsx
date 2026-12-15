@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  MAX_CHAT_MESSAGE_LENGTH,
   MAX_WORKSPACES,
   MAX_WORKSPACE_NAME_LENGTH,
   projectHomeOf,
@@ -10,6 +9,7 @@ import {
   type AgentWorkspaceDraft,
 } from '../../domain';
 import type { MboardApi } from '../../shared/contract';
+import { getMboardApi } from '../mboard-api';
 import { useRunCommand } from '../state/use-run-command';
 import { Button } from '../ui/Button';
 import styles from './SettingsDialog.module.css';
@@ -18,13 +18,14 @@ import { SettingsRow, SettingsSection } from './SettingsSection';
 /**
  * Where each project's agents start (ADR 0051): the workspaces, each a name and the Claude config folder its agents
  * run under, such as Personal or April9; and for each project on the board, and each one kept before, its folder,
- * chosen with the system's folder picker, which main keeps, its workspace and its first message (ADR 0055). New agents
- * tagged with a project start in its folder under its workspace's config, offered its first message.
+ * chosen with the system's folder picker, which main keeps, and its workspace, or the profile's default one (ADR 0057).
+ * New agents tagged with a project start in its folder under its workspace's config.
  */
 export function ProjectHomesSection() {
   const run = useRunCommand();
   const [choices, setChoices] = useState<AgentStartChoices | null>(null);
   const [boardProjects, setBoardProjects] = useState<string[]>([]);
+  const latestRead = useRef(0);
 
   useEffect(() => {
     let isCurrent = true;
@@ -34,15 +35,23 @@ export function ProjectHomesSection() {
       setChoices(loaded);
       setBoardProjects(projectSuggestions(snapshot.tasks));
     });
+    const stopFollowing = getMboardApi().onAgentStartChoices(() => {
+      const thisRead = (latestRead.current += 1);
+      void run((api) => api.getAgentStartChoices()).then((reread) => {
+        if (isCurrent && thisRead === latestRead.current && reread.ok) setChoices(reread.value);
+      });
+    });
     return () => {
       isCurrent = false;
+      stopFollowing();
     };
   }, [run]);
 
   const apply = useCallback(
     async (change: (api: MboardApi) => Promise<AgentStartChoices>): Promise<boolean> => {
+      const thisChange = (latestRead.current += 1);
       const result = await run(change);
-      if (result.ok) setChoices(result.value);
+      if (result.ok && thisChange === latestRead.current) setChoices(result.value);
       return result.ok;
     },
     [run],
@@ -65,6 +74,8 @@ export function ProjectHomesSection() {
     choices.configDirs.find((choice) => choice.path === configDir)?.label ?? `${configDir} (not found)`;
   const saveWorkspaces = (next: AgentWorkspaceDraft[]): Promise<boolean> =>
     apply((api) => api.saveAgentWorkspaces(next));
+  const defaultWorkspace = choices.workspaces.find((workspace) => workspace.id === choices.defaultWorkspaceId);
+  const defaultLabel = defaultWorkspace === undefined ? 'No workspace' : `Default (${defaultWorkspace.name})`;
   const freeName = (): string => {
     const taken = new Set(drafts.map((draft) => draft.name.toLowerCase()));
     let count = drafts.length + 1;
@@ -112,7 +123,7 @@ export function ProjectHomesSection() {
       </SettingsRow>
       <SettingsRow
         label="Project folders"
-        description="A new agent tagged with a project starts in its folder, under its workspace's Claude config, and is offered its first message. Forget clears all three."
+        description="A new agent tagged with a project starts in its folder, under its workspace's Claude config. A project without a workspace is in the default one, set under New agents. Forget clears both."
         layout="stacked"
       >
         {projects.length === 0 ? (
@@ -140,7 +151,7 @@ export function ProjectHomesSection() {
                       void apply((api) => api.setProjectWorkspace(project, event.target.value || null))
                     }
                   >
-                    <option value="">No workspace</option>
+                    <option value="">{defaultLabel}</option>
                     {choices.workspaces.map((workspace) => (
                       <option key={workspace.id} value={workspace.id}>
                         {`${workspace.name} (${configLabel(workspace.configDir)})`}
@@ -156,11 +167,6 @@ export function ProjectHomesSection() {
                       Forget
                     </Button>
                   )}
-                  <FirstMessageBox
-                    project={project}
-                    saved={home?.firstMessage ?? null}
-                    onSave={(message) => apply((api) => api.setProjectFirstMessage(project, message))}
-                  />
                 </li>
               );
             })}
@@ -237,57 +243,4 @@ function WorkspaceRow({
       </Button>
     </li>
   );
-}
-
-/**
- * A project's first message (ADR 0055): kept when the box loses focus, or when Settings closes with it changed, and put
- * back when it can't be kept. A blank one keeps none, so New agent offers an empty message.
- */
-function FirstMessageBox({
-  project,
-  saved,
-  onSave,
-}: {
-  project: string;
-  saved: string | null;
-  onSave: (message: string | null) => Promise<boolean>;
-}) {
-  const [text, setText] = useState(saved ?? '');
-  const sending = useRef<string | null>(null);
-  const pending = useRef({ text, saved, onSave });
-  pending.current = { text, saved, onSave };
-  useEffect(() => setText(saved ?? ''), [saved]);
-  useEffect(
-    () => () => {
-      const latest = pending.current;
-      if (latest.text !== sending.current && hasChanged(latest.text, latest.saved)) void latest.onSave(latest.text);
-    },
-    [],
-  );
-
-  async function keep(): Promise<void> {
-    if (!hasChanged(text, saved)) return;
-    sending.current = text;
-    const isKept = await onSave(text);
-    sending.current = null;
-    if (!isKept) setText(saved ?? '');
-  }
-
-  return (
-    <textarea
-      className={styles.homeMessage}
-      aria-label={`First message for ${project}`}
-      placeholder="First message for its new agents. Empty until you write one."
-      value={text}
-      maxLength={MAX_CHAT_MESSAGE_LENGTH}
-      rows={2}
-      onChange={(event) => setText(event.target.value)}
-      onBlur={() => void keep()}
-    />
-  );
-}
-
-/** Whether `text` as typed would keep something other than `saved`; blank text keeps none. */
-function hasChanged(text: string, saved: string | null): boolean {
-  return (text.trim() === '' ? null : text) !== saved;
 }

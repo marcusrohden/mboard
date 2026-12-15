@@ -42,7 +42,7 @@ import {
   readViewPreferenceKey,
   readAgentWorkspaceDrafts,
   readOptionalWorkspaceId,
-  readProjectFirstMessageText,
+  readAgentSystemPromptText,
   readProjectHomeName,
   readViewPreferenceValue,
   readProjectName,
@@ -151,7 +151,12 @@ function boardHandlers(dependencies: InvokeHandlerDependencies) {
     },
     renameProject: async (...args: unknown[]) => {
       const [from, to] = expectArguments(args, 2);
-      return board.renameProject(readProjectName(from), readProjectName(to));
+      const project = readProjectName(from);
+      const rename = await board.renameProject(project, readProjectName(to));
+      await dependencies.agentStarter.renameProject(project, rename.project).catch((error: unknown) => {
+        console.error('mboard could not move the renamed project’s folder and workspace:', error);
+      });
+      return rename;
     },
     openProjectNote: async (...args: unknown[]) => {
       const notePath = await board.projectNotePath(readProjectName(expectArguments(args, 1)[0]));
@@ -210,6 +215,9 @@ function settingsHandlers({ ageThresholds, agent, viewPreferences }: InvokeHandl
     setAgeThresholds: async (...args: unknown[]) => ageThresholds.set(readAgeThresholds(expectArguments(args, 1)[0])),
     getAgentSettings: withoutArguments(() => agent.settings()),
     setAgentSettings: async (...args: unknown[]) => agent.saveSettings(readAgentSettings(expectArguments(args, 1)[0])),
+    getAgentSystemPrompt: withoutArguments(() => agent.systemPrompt()),
+    setAgentSystemPrompt: async (...args: unknown[]) =>
+      agent.saveSystemPrompt(readAgentSystemPromptText(expectArguments(args, 1)[0])),
   };
 }
 
@@ -255,10 +263,8 @@ function agentStartHandlers({ agentStarter }: InvokeHandlerDependencies) {
       const [project, workspaceId] = expectArguments(args, 2);
       return agentStarter.setProjectWorkspace(readProjectHomeName(project), readOptionalWorkspaceId(workspaceId));
     },
-    setProjectFirstMessage: async (...args: unknown[]) => {
-      const [project, message] = expectArguments(args, 2);
-      return agentStarter.setProjectFirstMessage(readProjectHomeName(project), readProjectFirstMessageText(message));
-    },
+    setDefaultWorkspace: async (...args: unknown[]) =>
+      agentStarter.setDefaultWorkspace(readOptionalWorkspaceId(expectArguments(args, 1)[0])),
     forgetProjectHome: async (...args: unknown[]) =>
       agentStarter.forgetProject(readProjectHomeName(expectArguments(args, 1)[0])),
     startAgent: async (...args: unknown[]) => agentStarter.start(readAgentStartRequest(expectArguments(args, 1)[0])),

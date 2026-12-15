@@ -154,6 +154,38 @@ describe('AgentSessionMonitor', () => {
     expect(listener).toHaveBeenCalledWith(expect.objectContaining({ now: clock.now }));
   });
 
+  it('carries the hint of the system prompt each process started with, read once for each process', async () => {
+    await seedBusySession();
+    const systemPromptHintOf = vi.fn(async () => 'Use pnpm.');
+    const monitor = new AgentSessionMonitor({
+      configDirs: async () => [config.root],
+      inspector: fakeProcesses({ 4242: { startTime: START } }),
+      now: () => clock.now,
+      elapsed: () => clock.elapsed,
+      systemPromptHintOf,
+    });
+    await monitor.poll();
+    await monitor.poll();
+    expect(monitor.snapshot().sessions[0]?.systemPromptHint).toBe('Use pnpm.');
+    expect(systemPromptHintOf).toHaveBeenCalledTimes(1);
+    expect(systemPromptHintOf).toHaveBeenCalledWith(expect.objectContaining({ pid: 4242 }));
+  });
+
+  it('carries no hint when the process’s command line can’t be read', async () => {
+    await seedBusySession();
+    const monitor = new AgentSessionMonitor({
+      configDirs: async () => [config.root],
+      inspector: fakeProcesses({ 4242: { startTime: START } }),
+      now: () => clock.now,
+      elapsed: () => clock.elapsed,
+      systemPromptHintOf: async () => {
+        throw new Error('ps failed');
+      },
+    });
+    await monitor.poll();
+    expect(monitor.snapshot().sessions[0]?.systemPromptHint).toBeNull();
+  });
+
   it('never shows a session whose process is gone, nor reads its transcript', async () => {
     await seedBusySession();
     const monitor = createMonitor([]);

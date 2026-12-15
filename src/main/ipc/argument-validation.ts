@@ -4,6 +4,7 @@ import {
   CHAT_KEYS,
   MAX_CHAT_IMAGE_BYTES,
   MAX_CHAT_MESSAGE_LENGTH,
+  MAX_SYSTEM_PROMPT_LENGTH,
   MAX_PICKABLE_OPTIONS,
   MAX_QUESTION_ANSWER_LENGTH,
   MAX_REVIEWED_ANSWERS,
@@ -19,14 +20,12 @@ import {
   VIEW_PREFERENCE_KEYS,
   hasControlCharacters,
   AGENT_PROMPT_NAME_MAX_LENGTH,
-  AGENT_TERMINALS,
   COLUMNS,
   PROFILE_NAME_MAX_LENGTH,
   PROJECT_COLOURS,
   ageThresholdsProblem,
   agentSettingsProblem,
   isAgentPromptId,
-  isAgentTerminal,
   isOpenableLink,
   isProfileId,
   isProjectColour,
@@ -63,7 +62,7 @@ const REVERT_EXPECTATION_KEYS = ['at', 'historyLength', 'text'] as const;
 const TASK_COMMENT_KEYS = ['at', 'text'] as const;
 const EDITED_TASK_COMMENT_KEYS = ['at', 'edited', 'text'] as const;
 const AGE_THRESHOLD_KEYS = ['nudgeFrom', 'staleFrom', 'stallingFrom'] as const;
-const AGENT_SETTINGS_KEYS = ['columns', 'command', 'terminal'] as const;
+const AGENT_SETTINGS_KEYS = ['columns'] as const;
 const AGENT_PROMPT_DRAFT_KEYS = ['name', 'text'] as const;
 /** Room for the whitespace a draft is trimmed of, while keeping what the renderer can send bounded. */
 const DRAFT_TEXT_SLACK = 1_000;
@@ -275,7 +274,7 @@ export function readProjectColour(value: unknown): ProjectColour | null {
 }
 
 /**
- * Agent settings, with exactly `terminal`, `command` and `columns`.
+ * Agent settings, with exactly `columns`.
  *
  * @throws Error naming the problem in plain words when they can't be saved.
  */
@@ -283,15 +282,9 @@ export function readAgentSettings(value: unknown): AgentSettings {
   if (!isPlainObject(value) || !hasExactKeys(value, AGENT_SETTINGS_KEYS)) {
     throw invalidRequest(`agent settings need exactly ${AGENT_SETTINGS_KEYS.join(', ')}`);
   }
-  const terminal = value['terminal'];
-  if (!isAgentTerminal(terminal)) throw invalidRequest(`the terminal must be one of ${AGENT_TERMINALS.join(', ')}`);
   const columns = value['columns'];
   if (!Array.isArray(columns)) throw invalidRequest("the agent's columns must be a list");
-  const settings: AgentSettings = {
-    terminal,
-    command: readString(value['command'], 'the agent command'),
-    columns: columns.map(readStatus),
-  };
+  const settings: AgentSettings = { columns: columns.map(readStatus) };
   const problem = agentSettingsProblem(settings);
   if (problem !== null) throw new Error(problem);
   return settings;
@@ -351,13 +344,13 @@ export function readChatText(value: unknown): string {
 }
 
 /**
- * A project's first message as typed, or `null` for none: text up to the chat's limit. Control characters are the
- * starter's to strip, so a pasted one doesn't lose the whole message.
+ * The agents' system prompt as typed, or `null` for none: text up to its limit. Control characters are main's to
+ * strip, so a pasted one doesn't lose the whole prompt.
  */
-export function readProjectFirstMessageText(value: unknown): string | null {
+export function readAgentSystemPromptText(value: unknown): string | null {
   if (value === null) return null;
-  const text = readString(value, 'the first message');
-  if (text.length > MAX_CHAT_MESSAGE_LENGTH) throw invalidRequest('the first message is too long');
+  const text = readString(value, 'the system prompt');
+  if (text.length > MAX_SYSTEM_PROMPT_LENGTH) throw invalidRequest('the system prompt is too long');
   return text;
 }
 

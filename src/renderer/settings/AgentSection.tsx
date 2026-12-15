@@ -1,70 +1,36 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import {
-  AGENT_PROMPT_PLACEHOLDER,
-  AGENT_TERMINALS,
-  COLUMNS,
-  agentSettingsProblem,
-  normaliseAgentSettings,
-  type AgentSettings,
-  type AgentTerminal,
-  type Status,
-} from '../../domain';
-import { useProfiles } from '../profiles/ProfilesProvider';
-import { ShortcutHint, shortcutAttributes, useShortcut } from '../shortcuts/shortcuts';
+import { COLUMNS, MAX_SYSTEM_PROMPT_LENGTH, agentSettingsProblem, type AgentSettings, type Status } from '../../domain';
 import { useRunCommand } from '../state/use-run-command';
 import fields from '../ui/fields.module.css';
 import styles from './SettingsDialog.module.css';
 import { SettingsRow, SettingsSection } from './SettingsSection';
 
-function terminalAfter(terminal: AgentTerminal): AgentTerminal {
-  const next = AGENT_TERMINALS[(AGENT_TERMINALS.indexOf(terminal) + 1) % AGENT_TERMINALS.length];
-  return next ?? terminal;
-}
-
-type Field = keyof AgentSettings;
-
-const SECTION_OF_FIELD: Readonly<Record<Field, 'launch' | 'tasks'>> = {
-  terminal: 'launch',
-  command: 'launch',
-  columns: 'tasks',
-};
-
-function sameSettings(a: AgentSettings, b: AgentSettings): boolean {
-  const left = normaliseAgentSettings(a);
-  const right = normaliseAgentSettings(b);
-  return (
-    left.terminal === right.terminal &&
-    left.command === right.command &&
-    left.columns.join('\n') === right.columns.join('\n')
-  );
-}
-
 /**
- * Settings for **Open agent**, in two groups: Agent (the terminal and the command that starts the agent) and
- * Tasks (the columns whose tasks follow the prompt). The prompts themselves are kept in the Open agent dialog.
- * The terminal saves as soon as it is picked, or switched with ⌘T, and a column as soon as it is ticked; the last
- * ticked column can't be unticked. The command saves when its field is left, Enter is pressed in it, or Settings
- * closes, but never to another profile than the one it was typed for. Settings that can't be saved show the
- * reason under their group and save nothing.
+ * Settings for the agents mboard starts, in two groups. Agent: the system prompt every agent mboard starts is given,
+ * shared by every profile (ADR 0057), kept when its box loses focus or when Settings closes, once, and put back when
+ * it can't be kept; the box then shows it as main kept it. Tasks: the columns whose tasks follow **Open agent**'s prompt, each saved as soon as it is ticked;
+ * the last ticked column can't be unticked. The prompts themselves are kept in the Open agent dialog.
  */
 export function AgentSection() {
   const run = useRunCommand();
-  const { active, isActive } = useProfiles();
-  const [profileId] = useState(() => active?.id ?? null);
-  const ids = { terminal: useId(), command: useId(), commandHint: useId() };
-  const [saved, setSaved] = useState<AgentSettings | null>(null);
-  const [draft, setDraft] = useState<AgentSettings | null>(null);
-  const [problem, setProblem] = useState<{ field: Field; message: string } | null>(null);
-  const latest = useRef({ saved, draft });
-  latest.current = { saved, draft };
-  const submitted = useRef<AgentSettings | null>(null);
+  const promptId = useId();
+  const promptHintId = useId();
+  const [settings, setSettings] = useState<AgentSettings | null>(null);
+  const [savedPrompt, setSavedPrompt] = useState<string | null | undefined>(undefined);
+  const [prompt, setPrompt] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const pending = useRef({ prompt, savedPrompt });
+  pending.current = { prompt, savedPrompt };
+  const sending = useRef<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
-    void run((api) => api.getAgentSettings()).then((result) => {
+    void run((api) => Promise.all([api.getAgentSettings(), api.getAgentSystemPrompt()])).then((result) => {
       if (!isMounted || !result.ok) return;
-      setSaved(result.value);
-      setDraft(result.value);
+      const [loaded, systemPrompt] = result.value;
+      setSettings(loaded);
+      setSavedPrompt(systemPrompt);
+      setPrompt(systemPrompt ?? '');
     });
     return () => {
       isMounted = false;
@@ -73,63 +39,42 @@ export function AgentSection() {
 
   useEffect(
     () => () => {
-      const { saved: lastSaved, draft: lastDraft } = latest.current;
-      if (profileId !== null && !isActive(profileId)) return;
-      if (lastSaved === null || lastDraft === null || sameSettings(lastSaved, lastDraft)) return;
-      if (submitted.current !== null && sameSettings(submitted.current, lastDraft)) return;
-      if (agentSettingsProblem(lastDraft) === null) void run((api) => api.setAgentSettings(lastDraft));
+      const latest = pending.current;
+      if (latest.prompt === sending.current) return;
+      if (latest.savedPrompt !== undefined && hasChanged(latest.prompt, latest.savedPrompt)) {
+        void run((api) => api.setAgentSystemPrompt(latest.prompt));
+      }
     },
-    [run, profileId, isActive],
+    [run],
   );
 
-  async function save(next: AgentSettings, field: Field): Promise<void> {
+  async function keepPrompt(): Promise<void> {
+    if (savedPrompt === undefined || !hasChanged(prompt, savedPrompt)) return;
+    sending.current = prompt;
+    const result = await run((api) => api.setAgentSystemPrompt(prompt));
+    sending.current = null;
+    if (!result.ok) {
+      setPrompt(savedPrompt ?? '');
+      return;
+    }
+    setSavedPrompt(result.value);
+    setPrompt((current) => (current === prompt ? (result.value ?? '') : current));
+  }
+
+  async function toggleColumn(column: Status, isIncluded: boolean): Promise<void> {
+    if (settings === null) return;
+    const next = {
+      columns: COLUMNS.filter((each) => (each === column ? isIncluded : settings.columns.includes(each))),
+    };
     const found = agentSettingsProblem(next);
-    setProblem(found === null ? null : { field, message: found });
-    if (found !== null || saved === null || sameSettings(next, saved)) return;
-    submitted.current = next;
+    setProblem(found);
+    if (found !== null) return;
+    setSettings(next);
     const result = await run((api) => api.setAgentSettings(next));
-    if (!result.ok) return;
-    setSaved(result.value);
-    setDraft((current) => (current !== null && sameSettings(current, next) ? result.value : current));
+    if (result.ok) setSettings(result.value);
   }
 
-  function change(patch: Partial<AgentSettings>): AgentSettings | null {
-    if (draft === null) return null;
-    const next = { ...draft, ...patch };
-    setDraft(next);
-    return next;
-  }
-
-  function pickTerminal(terminal: AgentTerminal): void {
-    const next = change({ terminal });
-    if (next !== null) void save(next, 'terminal');
-  }
-
-  useShortcut(
-    'nextTerminal',
-    () => {
-      if (draft !== null) pickTerminal(terminalAfter(draft.terminal));
-    },
-    draft !== null,
-  );
-
-  function toggleColumn(column: Status, isIncluded: boolean): void {
-    if (draft === null) return;
-    const columns = COLUMNS.filter((candidate) =>
-      candidate === column ? isIncluded : draft.columns.includes(candidate),
-    );
-    const next = change({ columns });
-    if (next !== null) void save(next, 'columns');
-  }
-
-  const alertFor = (section: 'launch' | 'tasks') =>
-    problem !== null && SECTION_OF_FIELD[problem.field] === section ? (
-      <p role="alert" className={fields.error}>
-        {problem.message}
-      </p>
-    ) : undefined;
-
-  if (draft === null) {
+  if (settings === null) {
     return (
       <SettingsSection title="Agent">
         <SettingsRow label="Loading…" />
@@ -141,74 +86,53 @@ export function AgentSection() {
     <>
       <SettingsSection
         title="Agent"
-        note={
-          alertFor('launch') ??
-          'Open agent starts your AI agent in a terminal, in the board folder, with a saved prompt and the tasks below.'
-        }
+        note="Every agent mboard starts runs through Herdr: from New agent, from a task, and from Open agent, which starts in the board folder under the default workspace below."
       >
-        <SettingsRow label="Terminal" labelFor={ids.terminal} description="Opens a new window for each agent.">
-          <select
-            id={ids.terminal}
-            className={styles.select}
-            value={draft.terminal}
-            {...shortcutAttributes('nextTerminal')}
-            onChange={(event) => pickTerminal(event.target.value as AgentTerminal)}
-          >
-            {AGENT_TERMINALS.map((terminal) => (
-              <option key={terminal} value={terminal}>
-                {terminal}
-              </option>
-            ))}
-          </select>
-          <ShortcutHint id="nextTerminal" />
-        </SettingsRow>
         <SettingsRow
-          label="Agent command"
-          labelFor={ids.command}
+          label="System prompt"
+          labelFor={promptId}
           description={
-            <span id={ids.commandHint}>
-              Runs in your login shell, so aliases work. The prompt goes at the end, or wherever you write{' '}
-              <code>{AGENT_PROMPT_PLACEHOLDER}</code>.
+            <span id={promptHintId}>
+              Added to Claude&apos;s system prompt for every agent mboard starts, in every profile. Kept when you leave
+              the box. Agents already running keep the one they started with.
             </span>
           }
           layout="stacked"
         >
-          <input
-            id={ids.command}
-            type="text"
-            className={styles.textInput}
-            value={draft.command}
-            placeholder="claude"
-            spellCheck={false}
-            autoCapitalize="off"
-            autoCorrect="off"
-            aria-describedby={ids.commandHint}
-            onChange={(event) => change({ command: event.target.value })}
-            onBlur={() => void save(draft, 'command')}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter') return;
-              event.preventDefault();
-              void save(draft, 'command');
-            }}
+          <textarea
+            id={promptId}
+            className={styles.systemPrompt}
+            value={prompt}
+            maxLength={MAX_SYSTEM_PROMPT_LENGTH}
+            rows={5}
+            placeholder="None: agents start with Claude Code's own system prompt."
+            aria-describedby={promptHintId}
+            onChange={(event) => setPrompt(event.target.value)}
+            onBlur={() => void keepPrompt()}
           />
         </SettingsRow>
       </SettingsSection>
       <SettingsSection
         title="Tasks"
         note={
-          alertFor('tasks') ??
-          'Your prompts are saved in the Open agent dialog, which keeps a version of each prompt for every save.'
+          problem !== null ? (
+            <p role="alert" className={fields.error}>
+              {problem}
+            </p>
+          ) : (
+            'Your prompts are saved in the Open agent dialog, which keeps a version of each prompt for every save.'
+          )
         }
       >
         <SettingsRow
           label="Tasks from"
-          description="The agent gets the prompt, then the tasks in these columns, grouped by project."
+          description="Open agent's first message is the prompt, then the tasks in these columns, grouped by project."
           layout="stacked"
         >
           <div role="group" aria-label="Agent column options" className={styles.choices}>
             {COLUMNS.map((column) => {
-              const isIncluded = draft.columns.includes(column);
-              const isLast = isIncluded && draft.columns.length === 1;
+              const isIncluded = settings.columns.includes(column);
+              const isLast = isIncluded && settings.columns.length === 1;
               return (
                 <label
                   key={column}
@@ -220,7 +144,7 @@ export function AgentSection() {
                     className={styles.checkbox}
                     checked={isIncluded}
                     disabled={isLast}
-                    onChange={(event) => toggleColumn(column, event.target.checked)}
+                    onChange={(event) => void toggleColumn(column, event.target.checked)}
                   />
                   {column}
                 </label>
@@ -231,4 +155,9 @@ export function AgentSection() {
       </SettingsSection>
     </>
   );
+}
+
+/** Whether `text` as typed would keep something other than `saved`; blank text keeps none. */
+function hasChanged(text: string, saved: string | null): boolean {
+  return (text.trim() === '' ? null : text) !== saved;
 }

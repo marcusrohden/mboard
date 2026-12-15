@@ -49,6 +49,15 @@ describe('FileAppSettingsStore', () => {
     });
   });
 
+  it('keeps the agents’ system prompt shared by every profile, and drops it when blank or set to none', async () => {
+    const store = new FileAppSettingsStore(userData);
+    await store.update({ agentSystemPrompt: 'Use pnpm.\nNever push.' });
+    expect((await store.read()).agentSystemPrompt).toBe('Use pnpm.\nNever push.');
+    await store.update({ agentSystemPrompt: null });
+    expect(await store.read()).toEqual({ openAtLogin: true });
+    expect(sanitiseAppSettings({ openAtLogin: true, agentSystemPrompt: '   ' })).toEqual({ openAtLogin: true });
+  });
+
   it('merges an update into the stored settings and writes them atomically', async () => {
     const store = new FileAppSettingsStore(userData);
     await store.update({ openAtLogin: false });
@@ -81,8 +90,8 @@ describe('FileAppSettingsStore', () => {
     expect(await new FileAppSettingsStore(userData).legacyBoardSettings()).toEqual({
       boardPath: LEGACY_SETTINGS.boardPath,
       ageThresholds: LEGACY_SETTINGS.ageThresholds,
-      agent: { terminal: 'Terminal', command: 'claude-personal', columns: ['Done'] },
-      agentStart: { folder: null, configDir: null, workspaces: null, projects: {} },
+      agent: { columns: ['Done'] },
+      agentStart: { folder: null, configDir: null, workspaces: null, projects: {}, defaultWorkspaceId: null },
     });
   });
 
@@ -91,7 +100,7 @@ describe('FileAppSettingsStore', () => {
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
-      agentStart: { folder: null, configDir: null, workspaces: null, projects: {} },
+      agentStart: { folder: null, configDir: null, workspaces: null, projects: {}, defaultWorkspaceId: null },
     });
   });
 

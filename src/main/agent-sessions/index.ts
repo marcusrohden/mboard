@@ -12,7 +12,9 @@ import { AgentSessionService } from './agent-session-service';
 import { AgentSessionStopper } from './agent-session-stopper';
 import { findClaudeConfigDirs } from './claude-config-dirs';
 import { createHerdrRunner } from './herdr';
-import { systemProcessInspector, type ProcessInspector } from './process-inspector';
+import { commandLineOf, systemProcessInspector, type ProcessInspector } from './process-inspector';
+import type { HandOverFiles } from '../agent-chat/hand-over-files';
+import type { SystemPromptFiles } from '../agent-chat/system-prompt-files';
 
 /** What the Agents view's service needs from the composition root. */
 export interface AgentSessionsOptions {
@@ -29,6 +31,10 @@ export interface AgentSessionsOptions {
   agentStartSettings: AgentStartSettingsStore;
   /** The folder the question hook saves the questions Claude asks to (ADR 0040). */
   askedQuestionsFolder: string;
+  /** The files the agents' system prompt is kept in, and read back from for each agent's hint (ADR 0057). */
+  systemPrompts: Pick<SystemPromptFiles, 'fileForCurrent' | 'hintFor'>;
+  /** Where Open agent's prompt and tasks go when they are too long for a first message (ADR 0058). */
+  handOvers: Pick<HandOverFiles, 'write'>;
   inspector?: ProcessInspector;
 }
 
@@ -60,6 +66,10 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     configDirs,
     inspector,
     containers: () => docker.list(),
+    systemPromptHintOf: async (record) => {
+      const commandLine = await commandLineOf(record.pid);
+      return commandLine === null ? null : options.systemPrompts.hintFor(commandLine);
+    },
     now: () => options.clock.now().getTime(),
     elapsed: () => performance.now(),
   });
@@ -99,6 +109,8 @@ export function createAgentSessions(options: AgentSessionsOptions): {
       return null;
     },
     onNotice: (notice) => chat.notify(notice),
+    systemPromptFile: () => options.systemPrompts.fileForCurrent(),
+    handOver: (text) => options.handOvers.write(text),
   });
   const sessions = new AgentSessionService({ monitor, stopper: new AgentSessionStopper(inspector) });
   return { sessions, chat, starter };
