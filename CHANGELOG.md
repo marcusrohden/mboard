@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.36.2](https://github.com/marcusrohden/mboard/compare/v0.36.1...v0.36.2) (2026-12-15)
+
+### Bug Fixes
+
+* an agent orchestrates while its subagents run, not idle ([#81](https://github.com/marcusrohden/mboard/pull/81)) ([6d27244](https://github.com/marcusrohden/mboard/commit/6d27244e8f9b24e8c8eecce94abe7985efb6fad8))
+
 ## [0.36.1](https://github.com/marcusrohden/mboard/compare/v0.36.0...v0.36.1) (2026-12-15)
 
 ### Bug Fixes
