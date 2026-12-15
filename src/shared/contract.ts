@@ -28,10 +28,14 @@ import type {
   TaskComment,
   TaskEdit,
   TaskId,
+  ViewPreferenceKey,
+  ViewPreferences,
 } from '../domain';
 
 export type {
   AgeThresholds,
+  ViewPreferenceKey,
+  ViewPreferences,
   AgentPrompt,
   AgentPromptDraft,
   AgentPromptId,
@@ -231,6 +235,11 @@ export interface MboardInvokeApi {
   setOpenAtLogin(enabled: boolean): Promise<Preferences>;
   getReminderBanner(): Promise<ReminderBannerItem[]>;
   dismissReminderBanner(): Promise<void>;
+
+  /** How the person last left mboard's views, kept in its app folder and shared by every profile (ADR 0050). */
+  getViewPreferences(): Promise<ViewPreferences>;
+  /** Keeps how the person left one of mboard's views. Rejects a key mboard doesn't keep or a value it can't. */
+  setViewPreference(key: ViewPreferenceKey, value: string): Promise<void>;
 
   getAgeThresholds(): Promise<AgeThresholds>;
   /** Saves new age-colour thresholds. Rejects thresholds that `ageThresholdsProblem` finds a problem with. */
@@ -444,6 +453,8 @@ export const IPC = {
     setOpenAtLogin: 'platform:setOpenAtLogin',
     getReminderBanner: 'platform:getReminderBanner',
     dismissReminderBanner: 'platform:dismissReminderBanner',
+    getViewPreferences: 'settings:getViewPreferences',
+    setViewPreference: 'settings:setViewPreference',
     getAgeThresholds: 'settings:getAgeThresholds',
     setAgeThresholds: 'settings:setAgeThresholds',
     getAgentSettings: 'settings:getAgentSettings',

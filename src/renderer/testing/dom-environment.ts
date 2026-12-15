@@ -1,5 +1,6 @@
 import { cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
+import { viewPreferences } from '../view-preferences/view-preferences';
 
 class ResizeObserverStub {
   observe(): void {}
@@ -35,6 +36,7 @@ export function useDomEnvironment(): void {
     cleanup();
     vi.restoreAllMocks();
     window.localStorage.clear();
+    viewPreferences.reset();
     delete (window as { mboard?: unknown }).mboard;
   });
 }

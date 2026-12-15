@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
+import { viewPreferences } from '../view-preferences/view-preferences';
 import { describe, expect, it, vi } from 'vitest';
 import { emptyAgentSessionActivity } from '../../domain';
 import type { AgentChatSnapshot, AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
@@ -149,7 +150,7 @@ describe('the Agents view', () => {
   });
 
   it('shows the agents in the HQ room when asked, and remembers it', async () => {
-    const { user } = await openAgentsView({
+    const { user, fake } = await openAgentsView({
       now: NOW,
       containers: [],
       sessions: [session({ name: 'Deploy the API', pid: 2001 })],
@@ -160,7 +161,8 @@ describe('the Agents view', () => {
     expect(
       within(screen.getByRole('list', { name: 'Agents in the HQ' })).getByRole('button', { name: /^Deploy the API/ }),
     ).toBeTruthy();
-    expect(window.localStorage.getItem(AGENTS_LAYOUT_STORAGE_KEY)).toBe('hq');
+    expect(viewPreferences.getItem(AGENTS_LAYOUT_STORAGE_KEY)).toBe('hq');
+    await waitFor(() => expect(fake.viewPreferences()[AGENTS_LAYOUT_STORAGE_KEY]).toBe('hq'));
 
     await chooseLayout(user, 'City');
     expect(screen.getByRole('list', { name: 'Agents in the city' })).toBeTruthy();
@@ -497,7 +499,7 @@ describe('the agents city', () => {
     await chooseLayout(user, 'Cards');
     expect(card('Deploy the API')).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Agents city' })).toBeNull();
-    expect(window.localStorage.getItem(AGENTS_LAYOUT_STORAGE_KEY)).toBe('cards');
+    expect(viewPreferences.getItem(AGENTS_LAYOUT_STORAGE_KEY)).toBe('cards');
   });
 
   it('lists every agent and what it is doing for screen readers', async () => {

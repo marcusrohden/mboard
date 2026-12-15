@@ -1,7 +1,9 @@
 import { useCallback, useState, useSyncExternalStore } from 'react';
+import type { ViewPreferenceKey } from '../../domain';
+import { viewPreferences } from '../view-preferences/view-preferences';
 
-/** Where the renderer's local storage keeps the chat drawer's width, shared by every profile. */
-export const CHAT_WIDTH_STORAGE_KEY = 'mboard.agentChatWidth';
+/** The view preference that keeps the chat drawer's width, shared by every profile (ADR 0050). */
+export const CHAT_WIDTH_STORAGE_KEY = 'mboard.agentChatWidth' satisfies ViewPreferenceKey;
 
 /** The drawer's width before the person sets one, as other drawers are, in pixels. */
 export const DEFAULT_CHAT_WIDTH = 400;
@@ -31,20 +33,11 @@ export function parseChatWidth(stored: string | null): number {
 }
 
 function readRememberedWidth(): number {
-  try {
-    return parseChatWidth(window.localStorage.getItem(CHAT_WIDTH_STORAGE_KEY));
-  } catch (error) {
-    console.error('mboard could not read the chat width it remembered:', error);
-    return DEFAULT_CHAT_WIDTH;
-  }
+  return parseChatWidth(viewPreferences.getItem(CHAT_WIDTH_STORAGE_KEY));
 }
 
 function rememberWidth(width: number): void {
-  try {
-    window.localStorage.setItem(CHAT_WIDTH_STORAGE_KEY, String(width));
-  } catch (error) {
-    console.error('mboard could not remember the chat width:', error);
-  }
+  viewPreferences.setItem(CHAT_WIDTH_STORAGE_KEY, String(width));
 }
 
 function subscribeToWindowWidth(onChange: () => void): () => void {
@@ -69,10 +62,9 @@ export interface ChatWidth {
 }
 
 /**
- * The chat drawer's width, remembered across launches in local storage, as the Agents view's layout is. A drag
- * previews each step and remembers only where it ends. The person's width is kept as they set it, and shown within
- * what the window allows, so a window made smaller and then bigger again gets it back. Storage that can't be read or
- * written costs only the memory.
+ * The chat drawer's width, remembered across launches in mboard's view preferences, as the Agents view's layout is
+ * (ADR 0050). A drag previews each step and remembers only where it ends. The person's width is kept as they set it,
+ * and shown within what the window allows, so a window made smaller and then bigger again gets it back.
  */
 export function useChatWidth(): ChatWidth {
   const [chosen, setChosen] = useState(readRememberedWidth);

@@ -35,3 +35,4 @@ export * from './agentStart';
 export * from './dockerContainers';
 export * from './slashCommands';
 export * from './questionHook';
+export * from './viewPreferences';

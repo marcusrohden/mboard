@@ -32,6 +32,7 @@ import { FileBoardSetupService } from './setup/board-setup-service';
 import { MenuFolderChange } from './setup/menu-folder-change';
 import { createTrash } from './trash/create-trash';
 import { denyPermissionRequests, hardenWebContents } from './web-contents-security';
+import { FileViewPreferencesStore } from './settings/view-preferences-store';
 import { installAppMenu } from './window/app-menu';
 import { MainWindowController } from './window/main-window-controller';
 import { createNativeDialogs } from './window/native-dialogs';
@@ -189,6 +190,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       board,
       platform,
       ageThresholds,
+      viewPreferences: new FileViewPreferencesStore(userDataPath),
       agent,
       agentPrompts,
       agentSessions,

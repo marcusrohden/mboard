@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { ViewPreferenceKey } from '../../domain';
+import { viewPreferences } from '../view-preferences/view-preferences';
 
 /** How the Agents view shows sessions: as the city street, as the top-down HQ room (ADR 0028), or as cards. */
 export type AgentsLayout = 'city' | 'hq' | 'cards';
 
-/** Where the renderer's local storage keeps the Agents view's layout, shared by every profile (ADR 0024). */
-export const AGENTS_LAYOUT_STORAGE_KEY = 'mboard.agentsLayout';
+/** The view preference that keeps the Agents view's layout, shared by every profile (ADR 0024, ADR 0050). */
+export const AGENTS_LAYOUT_STORAGE_KEY = 'mboard.agentsLayout' satisfies ViewPreferenceKey;
 
 /** The layout before anything is remembered. */
 export const DEFAULT_AGENTS_LAYOUT: AgentsLayout = 'city';
@@ -15,29 +17,16 @@ export function parseAgentsLayout(stored: string | null): AgentsLayout {
 }
 
 function readRememberedLayout(): AgentsLayout {
-  try {
-    return parseAgentsLayout(window.localStorage.getItem(AGENTS_LAYOUT_STORAGE_KEY));
-  } catch (error) {
-    console.error('mboard could not read the Agents layout it remembered:', error);
-    return DEFAULT_AGENTS_LAYOUT;
-  }
+  return parseAgentsLayout(viewPreferences.getItem(AGENTS_LAYOUT_STORAGE_KEY));
 }
 
 /**
- * The Agents view's layout, remembered across launches and profile switches in local storage, like the board's
- * (ADR 0020). Storage that can't be read or written costs only the memory: the layout still changes now.
+ * The Agents view's layout, remembered across launches and profile switches in mboard's view preferences, like the
+ * board's (ADR 0020, ADR 0050).
  */
 export function useAgentsLayout(): { layout: AgentsLayout; setLayout: (layout: AgentsLayout) => void } {
   const [layout, setLayoutState] = useState(readRememberedLayout);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, layout);
-    } catch (error) {
-      console.error('mboard could not remember the Agents layout:', error);
-    }
-  }, [layout]);
-
+  useEffect(() => viewPreferences.setItem(AGENTS_LAYOUT_STORAGE_KEY, layout), [layout]);
   const setLayout = useCallback((next: AgentsLayout) => setLayoutState(next), []);
   return { layout, setLayout };
 }

@@ -9,6 +9,10 @@ import {
   MAX_REVIEWED_ANSWERS,
   MAX_REVIEWED_ANSWER_LENGTH,
   isChatImageType,
+  isViewPreferenceKey,
+  isViewPreferenceValue,
+  MAX_VIEW_PREFERENCE_LENGTH,
+  VIEW_PREFERENCE_KEYS,
   hasControlCharacters,
   AGENT_PROMPT_NAME_MAX_LENGTH,
   AGENT_TERMINALS,
@@ -25,6 +29,7 @@ import {
   isStatus,
 } from '../../domain';
 import type {
+  ViewPreferenceKey,
   AgeThresholds,
   AgentPromptDraft,
   AgentStartRequest,
@@ -466,4 +471,22 @@ export function readChatImage(type: unknown, bytes: unknown): { type: string; by
     throw invalidRequest(`the picture must hold between 1 byte and ${MAX_CHAT_IMAGE_BYTES / 1024 / 1024} MB`);
   }
   return { type: mimeType, bytes };
+}
+
+/** One of the view preferences mboard keeps (ADR 0050). */
+export function readViewPreferenceKey(value: unknown): ViewPreferenceKey {
+  if (!isViewPreferenceKey(value)) {
+    throw invalidRequest(`the view preference must be one of ${VIEW_PREFERENCE_KEYS.join(', ')}`);
+  }
+  return value;
+}
+
+/** What to keep for a view preference: text of at most `MAX_VIEW_PREFERENCE_LENGTH` characters, on one line. */
+export function readViewPreferenceValue(value: unknown): string {
+  if (!isViewPreferenceValue(value)) {
+    throw invalidRequest(
+      `the view preference must be text of at most ${MAX_VIEW_PREFERENCE_LENGTH} characters, with no control characters`,
+    );
+  }
+  return value;
 }

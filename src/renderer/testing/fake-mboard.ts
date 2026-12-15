@@ -43,6 +43,7 @@ import type {
   BoardSnapshot,
   MboardApi,
   MenuShortcut,
+  ViewPreferences,
   Preferences,
   ProfileId,
   ProfileList,
@@ -69,6 +70,8 @@ export interface FakeMboardOptions {
   banner?: ReminderBannerItem[];
   preferences?: Preferences;
   ageThresholds?: AgeThresholds;
+  /** The view preferences main keeps, as in its JSON file. None unless set. */
+  viewPreferences?: ViewPreferences;
   agentSettings?: AgentSettings;
   /** The saved prompts. One prompt, `Default prompt` with id `default`, unless set. */
   agentPrompts?: AgentPromptLibrary;
@@ -105,6 +108,8 @@ export interface FakeMboard {
   pushAgentSessions(snapshot: AgentSessionsSnapshot): void;
   pushAgentChat(snapshot: AgentChatSnapshot): void;
   pushAgentChatNotice(notice: string): void;
+  /** The view preferences as the fake's main process keeps them now. */
+  viewPreferences(): ViewPreferences;
   /** The profiles as the fake's main process holds them now. */
   profiles(): ProfileList;
   /** Does what the app menu's Settings… does: leaves a request pending and pushes `openSettings`. */
@@ -173,6 +178,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
   let banner = [...(options.banner ?? [])];
   let preferences = options.preferences ?? { openAtLogin: true, notificationsAvailable: true };
   let ageThresholds = options.ageThresholds ?? { ...DEFAULT_AGE_THRESHOLDS };
+  const viewPreferences: ViewPreferences = { ...options.viewPreferences };
   let agentSettings = options.agentSettings ?? { ...DEFAULT_AGENT_SETTINGS };
   let agentPrompts =
     options.agentPrompts ?? startAgentPromptLibrary('default', DEFAULT_AGENT_PROMPT, new Date(options.now ?? TEST_NOW));
@@ -514,6 +520,10 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
       emitAll(preferencesListeners, preferences);
       return preferences;
     }),
+    getViewPreferences: vi.fn(async () => ({ ...viewPreferences })),
+    setViewPreference: vi.fn(async (key, value) => {
+      viewPreferences[key] = value;
+    }),
     getAgeThresholds: vi.fn(async () => ageThresholds),
     setAgeThresholds: vi.fn(async (next) => {
       const problem = ageThresholdsProblem(next);
@@ -657,6 +667,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
       agentChat = structuredClone(next);
       emitAll(agentChatListeners, structuredClone(agentChat));
     },
+    viewPreferences: () => ({ ...viewPreferences }),
     profiles: () => summariseProfiles(profileLibrary),
     requestSettings() {
       isSettingsRequested = true;

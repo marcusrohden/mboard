@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { COLUMNS, type Status } from '../../domain';
+import { COLUMNS, type Status, type ViewPreferenceKey } from '../../domain';
+import { viewPreferences } from '../view-preferences/view-preferences';
 
 /** How the board shows its columns: all five side by side, or one at a time in the single column view. */
 export type BoardLayout = 'allColumns' | 'singleColumn';
@@ -15,8 +16,8 @@ export interface BoardLayoutControls extends BoardLayoutState {
   showColumn(status: Status): void;
 }
 
-/** Where the renderer's local storage keeps the board layout, shared by every profile (ADR 0020). */
-export const BOARD_LAYOUT_STORAGE_KEY = 'mboard.boardLayout';
+/** The view preference that keeps the board layout, shared by every profile (ADR 0020, ADR 0050). */
+export const BOARD_LAYOUT_STORAGE_KEY = 'mboard.boardLayout' satisfies ViewPreferenceKey;
 
 /** The layout before anything is remembered: all columns, with In progress ready for the single column view. */
 export const DEFAULT_BOARD_LAYOUT: Readonly<BoardLayoutState> = Object.freeze({
@@ -55,31 +56,18 @@ export function parseBoardLayout(stored: string | null): BoardLayoutState {
   };
 }
 
-/**
- * The remembered board layout, or the default when local storage can't be read. Electron can refuse storage to
- * a page, and a board that opens in its default layout is better than one that doesn't open.
- */
 function readRememberedLayout(): BoardLayoutState {
-  try {
-    return parseBoardLayout(window.localStorage.getItem(BOARD_LAYOUT_STORAGE_KEY));
-  } catch (error) {
-    console.error('mboard could not read the board layout it remembered:', error);
-    return { ...DEFAULT_BOARD_LAYOUT };
-  }
+  return parseBoardLayout(viewPreferences.getItem(BOARD_LAYOUT_STORAGE_KEY));
 }
 
-/** Remembers `state` for the next launch. A failure only costs that, so the layout still changes now. */
+/** Remembers `state` for the next launch. */
 function rememberLayout(state: BoardLayoutState): void {
-  try {
-    window.localStorage.setItem(BOARD_LAYOUT_STORAGE_KEY, JSON.stringify(state));
-  } catch (error) {
-    console.error('mboard could not remember the board layout:', error);
-  }
+  viewPreferences.setItem(BOARD_LAYOUT_STORAGE_KEY, JSON.stringify(state));
 }
 
 /**
  * The board's layout and the column the single column view shows, remembered across launches and profile
- * switches in the renderer's local storage (ADR 0020).
+ * switches in mboard's view preferences (ADR 0020, ADR 0050).
  */
 export function useBoardLayout(): BoardLayoutControls {
   const [state, setState] = useState(readRememberedLayout);

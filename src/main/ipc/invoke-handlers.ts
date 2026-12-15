@@ -13,6 +13,7 @@ import type {
   Platform,
   Profiles,
 } from '../ports';
+import type { FileViewPreferencesStore } from '../settings/view-preferences-store';
 import { userFacingMessage } from '../user-facing-error';
 import {
   expectArguments,
@@ -38,6 +39,8 @@ import {
   readProfileName,
   readProjectColour,
   readProcessId,
+  readViewPreferenceKey,
+  readViewPreferenceValue,
   readProjectName,
   readRevertExpectation,
   readStatus,
@@ -55,6 +58,7 @@ export interface InvokeHandlerDependencies {
   board: BoardService;
   platform: Pick<Platform, 'preferences' | 'setOpenAtLogin' | 'reminderBanner' | 'dismissReminderBanner'>;
   ageThresholds: Pick<AgeThresholdsSetting, 'get' | 'set'>;
+  viewPreferences: Pick<FileViewPreferencesStore, 'read' | 'set'>;
   agent: AgentLauncher;
   agentPrompts: AgentPromptStore;
   agentSessions: AgentSessions;
@@ -191,8 +195,13 @@ function platformHandlers({ platform }: InvokeHandlerDependencies) {
   };
 }
 
-function settingsHandlers({ ageThresholds, agent }: InvokeHandlerDependencies) {
+function settingsHandlers({ ageThresholds, agent, viewPreferences }: InvokeHandlerDependencies) {
   return {
+    getViewPreferences: withoutArguments(() => viewPreferences.read()),
+    setViewPreference: async (...args: unknown[]) => {
+      const [key, value] = expectArguments(args, 2);
+      await viewPreferences.set(readViewPreferenceKey(key), readViewPreferenceValue(value));
+    },
     getAgeThresholds: withoutArguments(() => ageThresholds.get()),
     setAgeThresholds: async (...args: unknown[]) => ageThresholds.set(readAgeThresholds(expectArguments(args, 1)[0])),
     getAgentSettings: withoutArguments(() => agent.settings()),
