@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.41.0](https://github.com/marcusrohden/mboard/compare/v0.40.0...v0.41.0) (2026-12-15)
+
+### Features
+
+* keep each project's folder and agent workspace in Settings ([#86](https://github.com/marcusrohden/mboard/pull/86)) ([0060f64](https://github.com/marcusrohden/mboard/commit/0060f646d1f0368394e59d9b6afdefe502cdad73))
+
 ## [0.40.0](https://github.com/marcusrohden/mboard/compare/v0.39.0...v0.40.0) (2026-12-15)
 
 ### Features
