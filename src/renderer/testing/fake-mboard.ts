@@ -42,6 +42,7 @@ import type {
   AppUpdateStatus,
   BoardSnapshot,
   MboardApi,
+  MenuShortcut,
   Preferences,
   ProfileId,
   ProfileList,
@@ -108,6 +109,8 @@ export interface FakeMboard {
   profiles(): ProfileList;
   /** Does what the app menu's Settings… does: leaves a request pending and pushes `openSettings`. */
   requestSettings(): void;
+  /** Does what an app menu item for a shortcut macOS keeps does: pushes `menuShortcut`. */
+  pressMenuShortcut(shortcut: MenuShortcut): void;
 }
 
 const READY_STATE: AppState = { kind: 'ready', boardPath: '/vault/Board', boardName: 'Board' };
@@ -212,6 +215,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
   const agentChatListeners: Listeners<AgentChatSnapshot> = new Set();
   const agentChatNoticeListeners: Listeners<string> = new Set();
   const openSettingsListeners: Listeners<void> = new Set();
+  const menuShortcutListeners: Listeners<MenuShortcut> = new Set();
 
   const snapshot = (): BoardSnapshot => ({
     tasks: structuredClone(tasks),
@@ -606,6 +610,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     onAgentChat: vi.fn((listener) => subscribe(agentChatListeners, listener)),
     onAgentChatNotice: vi.fn((listener) => subscribe(agentChatNoticeListeners, listener)),
     onOpenSettings: vi.fn((listener) => subscribe(openSettingsListeners, listener)),
+    onMenuShortcut: vi.fn((listener) => subscribe(menuShortcutListeners, listener)),
   };
 
   return {
@@ -656,6 +661,9 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     requestSettings() {
       isSettingsRequested = true;
       emitAll(openSettingsListeners, undefined);
+    },
+    pressMenuShortcut(shortcut) {
+      emitAll(menuShortcutListeners, shortcut);
     },
   };
 }

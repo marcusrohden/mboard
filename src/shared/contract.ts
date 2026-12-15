@@ -353,6 +353,8 @@ export interface MboardEventApi {
   onAgentChatNotice(listener: (notice: string) => void): () => void;
   /** Signals that the menu asked to open Settings; claim the request with `takeOpenSettingsRequest`. */
   onOpenSettings(listener: () => void): () => void;
+  /** A shortcut pressed through the app menu, for the page to run as its own. */
+  onMenuShortcut(listener: (shortcut: MenuShortcut) => void): () => void;
 }
 
 /** The whole bridge, exposed to the renderer as `window.mboard`. */
@@ -375,7 +377,17 @@ export interface MboardEventPayloads {
   agentChat: AgentChatSnapshot;
   agentChatNotice: string;
   openSettings: void;
+  menuShortcut: MenuShortcut;
 }
+
+/**
+ * A shortcut macOS keeps for itself before the page sees it, such as ⌘`, which mboard takes through an item of its
+ * app menu and passes to the page as if pressed there (ADR 0048).
+ */
+export type MenuShortcut = 'nextAgent';
+
+/** Every `MenuShortcut`, for checking what main sends. */
+export const MENU_SHORTCUTS: readonly MenuShortcut[] = ['nextAgent'];
 
 export type EventName = keyof MboardEventPayloads;
 
@@ -394,6 +406,7 @@ export const EVENT_SUBSCRIBERS = {
   agentChat: 'onAgentChat',
   agentChatNotice: 'onAgentChatNotice',
   openSettings: 'onOpenSettings',
+  menuShortcut: 'onMenuShortcut',
 } as const satisfies Record<EventName, keyof MboardEventApi>;
 
 /**
@@ -480,6 +493,7 @@ export const IPC = {
     agentChat: 'chat:snapshot',
     agentChatNotice: 'chat:notice',
     openSettings: 'app:openSettings',
+    menuShortcut: 'app:menuShortcut',
   },
 } as const satisfies {
   invoke: Record<InvokeMethod, string>;

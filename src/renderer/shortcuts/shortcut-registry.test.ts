@@ -55,4 +55,20 @@ describe('ShortcutRegistry', () => {
     registry.dispatch(COMMAND_N);
     expect(page).toHaveBeenCalledOnce();
   });
+
+  it('runs a shortcut pressed through the app menu as if its chord were pressed, in the top layer only', () => {
+    const registry = new ShortcutRegistry();
+    const next = vi.fn();
+    registry.register('nextAgent', BASE_LAYER, next);
+    expect(registry.trigger('nextAgent')).toBe(true);
+    expect(next).toHaveBeenCalledOnce();
+
+    const closeDialog = registry.activateLayer(registry.allocateLayer());
+    expect(registry.trigger('nextAgent')).toBe(false);
+    expect(next).toHaveBeenCalledOnce();
+    closeDialog();
+    expect(registry.trigger('nextAgent')).toBe(true);
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(registry.trigger('newTask')).toBe(false);
+  });
 });

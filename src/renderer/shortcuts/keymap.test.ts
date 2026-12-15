@@ -48,7 +48,7 @@ const RESERVED: ReadonlyArray<[string, Chord]> = [
   ['Enter full screen', { code: 'KeyF', ctrl: true }],
   ['Lock screen', { code: 'KeyQ', ctrl: true }],
   ['Switch apps', { code: 'Tab' }],
-  ['Switch windows', { code: 'Backquote' }],
+  ['Switch windows backwards', { code: 'Backquote', shift: true }],
   ['Line start', { code: 'ArrowLeft' }],
   ['Line end', { code: 'ArrowRight' }],
   ['Text start', { code: 'ArrowUp' }],
@@ -67,6 +67,14 @@ describe('the keymap', () => {
       const clashes = [...byChord.values()].filter((ids) => ids.length > 1);
       expect(clashes, `clashes among ${scopes.join(', ')}`).toEqual([]);
     }
+  });
+
+  it('takes ⌘`, which macOS keeps to switch windows, only for the next agent, which the app menu passes on', () => {
+    const backquote = chordKey({ code: 'Backquote' });
+    expect(entries.filter(([, definition]) => chordKey(definition.chord) === backquote).map(([id]) => id)).toEqual([
+      'nextAgent',
+    ]);
+    expect(formatShortcut('nextAgent')).toBe('⌘`');
   });
 
   it('leaves the menus, macOS and text editing their own keys', () => {

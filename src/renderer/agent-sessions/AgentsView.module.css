@@ -15,7 +15,7 @@
   scrollbar-gutter: stable;
 }
 
-.newAgent {
+.headingAction {
   min-height: 22px;
   padding: 0 var(--space-2);
   font-size: 12px;

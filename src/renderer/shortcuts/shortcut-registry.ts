@@ -48,10 +48,22 @@ export class ShortcutRegistry {
   /** Runs the handler for `event`, if the top layer has one, and says whether it did. Held-down repeats run nothing. */
   dispatch(event: KeyEvent): boolean {
     if (event.repeat) return false;
+    return this.runFirst((registration) => matchesChord(SHORTCUTS[registration.id].chord, event));
+  }
+
+  /**
+   * Runs the handler for the shortcut `id`, if the top layer has one, as if its chord were pressed, and says whether it
+   * did: for a chord that reaches mboard through its app menu instead of the page (ADR 0048).
+   */
+  trigger(id: ShortcutId): boolean {
+    return this.runFirst((registration) => registration.id === id);
+  }
+
+  private runFirst(matches: (registration: Registration) => boolean): boolean {
     const topLayer = this.activeLayers.at(-1) ?? BASE_LAYER;
     let chosen: Registration | null = null;
     for (const registration of this.registrations) {
-      if (registration.layer !== topLayer || !matchesChord(SHORTCUTS[registration.id].chord, event)) continue;
+      if (registration.layer !== topLayer || !matches(registration)) continue;
       if (chosen === null || registration.order > chosen.order) chosen = registration;
     }
     chosen?.run();

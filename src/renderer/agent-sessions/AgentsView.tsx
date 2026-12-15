@@ -68,8 +68,8 @@ interface ShownChat {
 
 /**
  * The Agents view: every Claude Code session running on this Mac, with its subagents, in place of the board
- * (ADR 0022), in a Live agents box under the tasks of a column the person picks (ADR 0030, ADR 0033), whose heading holds New agent and the
- * choice of layout. It shows them as a neon street (ADR 0024) or a top-down HQ room (ADR 0028), where agents walk to
+ * (ADR 0022), in a Live agents box under the tasks of a column the person picks (ADR 0030, ADR 0033), whose heading holds New agent, Next
+ * agent (⌘`, ADR 0048) and the choice of layout. It shows them as a neon street (ADR 0024) or a top-down HQ room (ADR 0028), where agents walk to
  * what they are doing, or as cards grouped by what they are doing, waiting on the person first, under a bar and a count
  * of each stage (ADR 0047), remembered between launches. Every layout, and the agents' keys, take them in the cards'
  * order. Each session keeps one colour in the city, the HQ and its chat; its card shows its stage's. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
@@ -120,11 +120,10 @@ export function AgentsView({
     const key = sessionKeys[index];
     if (key !== undefined) openChat(key);
   };
-  const stepAgent = (step: 1 | -1): void => {
+  const showNextAgent = (): void => {
     if (sessionKeys.length === 0) return;
     const current = chat === null ? -1 : sessionKeys.indexOf(chat.key);
-    const next = current === -1 ? (step === 1 ? 0 : sessionKeys.length - 1) : current + step;
-    showAgentAt((next + sessionKeys.length) % sessionKeys.length);
+    showAgentAt((current + 1) % sessionKeys.length);
   };
   useShortcuts(
     [
@@ -132,8 +131,7 @@ export function AgentsView({
         const id = agentShortcut(index + 1);
         return id === null ? [] : [[id, () => showAgentAt(index)] as const];
       }).flat(),
-      ['nextAgent', () => stepAgent(1)],
-      ['previousAgent', () => stepAgent(-1)],
+      ['nextAgent', showNextAgent],
     ],
     !isTaskOpen,
   );
@@ -165,7 +163,7 @@ export function AgentsView({
   const liveAgentsActions = (
     <>
       <Button
-        className={styles.newAgent}
+        className={styles.headingAction}
         shortcut="newAgent"
         onClick={(event) => {
           newAgentButton.current = event.currentTarget;
@@ -173,6 +171,15 @@ export function AgentsView({
         }}
       >
         New agent
+      </Button>
+      <Button
+        className={styles.headingAction}
+        shortcutHint="nextAgent"
+        disabled={sessions.length === 0}
+        title="Opens the next agent's chat, in the cards' order, wrapping round"
+        onClick={showNextAgent}
+      >
+        Next agent
       </Button>
       <select
         className={styles.layoutPicker}

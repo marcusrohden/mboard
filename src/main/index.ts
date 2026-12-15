@@ -209,7 +209,11 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     { board, setup, profiles, platform, ageThresholds, agent, appUpdates, agentSessions, agentChat },
     windows.send,
   );
-  installAppMenu({ openSettings, changeBoardFolder });
+  installAppMenu({
+    openSettings,
+    changeBoardFolder,
+    pressShortcut: (shortcut) => windows.send('menuShortcut', shortcut),
+  });
   handleAppLifecycle(windows, showWindow, () => {
     stopRendererEvents();
     agentSessions.close();

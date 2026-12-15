@@ -1,14 +1,21 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { MENU_SHORTCUTS } from '../../shared/contract';
+import { getMboardApi } from '../mboard-api';
 import { ariaShortcut, formatShortcut, type ShortcutId } from './keymap';
 import { BASE_LAYER, ShortcutRegistry } from './shortcut-registry';
 import styles from './shortcuts.module.css';
+
+/** The least time between two shortcuts pressed through the app menu, so holding the key flicks at a readable pace. */
+const MENU_SHORTCUT_GAP_MS = 250;
 
 const ShortcutRegistryContext = createContext<ShortcutRegistry | null>(null);
 const ShortcutLayerContext = createContext(BASE_LAYER);
 
 /**
  * Listens for Command shortcuts anywhere in the window, text fields included, and runs the handler the
- * top layer registered for the chord. A handled key goes no further.
+ * top layer registered for the chord. A handled key goes no further. A shortcut pressed through the app menu, as
+ * for a chord macOS keeps, runs the same way (ADR 0048), at most once every `MENU_SHORTCUT_GAP_MS`, as macOS repeats
+ * a menu's key while it is held.
  */
 export function ShortcutProvider({ children }: { children: ReactNode }) {
   const [registry] = useState(() => new ShortcutRegistry());
@@ -20,7 +27,16 @@ export function ShortcutProvider({ children }: { children: ReactNode }) {
       event.stopPropagation();
     }
     document.addEventListener('keydown', handleKeyDown, { capture: true });
-    return () => document.removeEventListener('keydown', handleKeyDown, { capture: true });
+    let lastMenuShortcutAt = Number.NEGATIVE_INFINITY;
+    const stopMenuShortcuts = getMboardApi().onMenuShortcut((shortcut) => {
+      const now = performance.now();
+      if (!MENU_SHORTCUTS.includes(shortcut) || now - lastMenuShortcutAt < MENU_SHORTCUT_GAP_MS) return;
+      if (registry.trigger(shortcut)) lastMenuShortcutAt = now;
+    });
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, { capture: true });
+      stopMenuShortcuts();
+    };
   }, [registry]);
 
   return <ShortcutRegistryContext value={registry}>{children}</ShortcutRegistryContext>;
