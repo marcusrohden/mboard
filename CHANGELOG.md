@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.39.0](https://github.com/marcusrohden/mboard/compare/v0.38.0...v0.39.0) (2026-12-15)
+
+### Features
+
+* tick several answers to a question from the chat ([#84](https://github.com/marcusrohden/mboard/pull/84)) ([1a7eaf3](https://github.com/marcusrohden/mboard/commit/1a7eaf3824d8a59a2ff2db30a8a996d41a91c0d9))
+
 ## [0.38.0](https://github.com/marcusrohden/mboard/compare/v0.37.0...v0.38.0) (2026-12-15)
 
 ### Features
