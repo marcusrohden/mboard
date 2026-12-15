@@ -23,6 +23,8 @@ import type {
 import type {
   AgentChatSnapshot,
   AgentStartChoices,
+  ViewPreferenceKey,
+  ViewPreferences,
   AgentStartRequest,
   AgentStartResult,
   AgentSessionsSnapshot,
@@ -372,6 +374,13 @@ export interface AgentSessions {
 }
 
 /** Starts new agents in Herdr from the Agents view and from tasks (ADR 0029, ADR 0030). */
+/** How the person last left mboard's views, kept in the app folder and shared by every profile (ADR 0050). */
+export interface ViewPreferencesStore {
+  read(): Promise<ViewPreferences>;
+  /** @throws Error with a user-presentable message when the kept preferences can't be read, rather than write over them. */
+  set(key: ViewPreferenceKey, value: string): Promise<ViewPreferences>;
+}
+
 export interface AgentStarting {
   choices(): Promise<AgentStartChoices>;
   pickFolder(): Promise<string | null>;

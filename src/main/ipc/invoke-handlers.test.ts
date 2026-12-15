@@ -99,6 +99,10 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     get: vi.fn(() => THRESHOLDS),
     set: vi.fn(async (next: AgeThresholds) => next),
   };
+  const viewPreferences = {
+    read: vi.fn(async () => ({ 'mboard.agentsLayout': 'cards' })),
+    set: vi.fn(async () => ({})),
+  };
   const agent = {
     settings: vi.fn(async () => DEFAULT_AGENT_SETTINGS),
     saveSettings: vi.fn(async (next: AgentSettings) => next),
@@ -128,6 +132,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     profiles: profiles satisfies Profiles,
     platform,
     ageThresholds,
+    viewPreferences,
     agent,
     agentPrompts,
     agentSessions,
@@ -172,6 +177,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
   };
   return {
     dependencies,
+    viewPreferences,
     board,
     setup,
     profiles,
@@ -189,6 +195,19 @@ describe('createInvokeHandlers', () => {
   it('has a handler for every invoke method in the contract', () => {
     const handlers = createInvokeHandlers(fakeDependencies().dependencies);
     expect(Object.keys(handlers).sort()).toEqual(Object.keys(IPC.invoke).sort());
+  });
+
+  it('reads view preferences, and keeps only one mboard knows with a value it can keep', async () => {
+    const { dependencies, viewPreferences } = fakeDependencies();
+    const handlers = createInvokeHandlers(dependencies);
+
+    await expect(handlers.getViewPreferences()).resolves.toEqual({ 'mboard.agentsLayout': 'cards' });
+    await handlers.setViewPreference('mboard.agentChatWidth', '480');
+    expect(viewPreferences.set).toHaveBeenCalledWith('mboard.agentChatWidth', '480');
+    await expect(handlers.setViewPreference('mboard.other', 'x')).rejects.toThrow('must be one of');
+    await expect(handlers.setViewPreference('mboard.agentsLayout', 'a\nb')).rejects.toThrow('control characters');
+    await expect(handlers.setViewPreference('mboard.agentsLayout', 3)).rejects.toThrow('text');
+    await expect(handlers.setViewPreference('mboard.agentsLayout')).rejects.toThrow();
   });
 
   it('passes validated arguments through to the board', async () => {

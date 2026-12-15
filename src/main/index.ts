@@ -28,6 +28,7 @@ import { resolveRendererSource, type RendererSource } from './renderer-source';
 import { ActiveProfileSettings } from './settings/active-profile-settings';
 import { StoredAgeThresholds } from './settings/age-thresholds-setting';
 import { FileAppSettingsStore } from './settings/settings-store';
+import { FileViewPreferencesStore } from './settings/view-preferences-store';
 import { FileBoardSetupService } from './setup/board-setup-service';
 import { MenuFolderChange } from './setup/menu-folder-change';
 import { createTrash } from './trash/create-trash';
@@ -189,6 +190,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       board,
       platform,
       ageThresholds,
+      viewPreferences: new FileViewPreferencesStore(userDataPath),
       agent,
       agentPrompts,
       agentSessions,

@@ -1,5 +1,6 @@
 import { cleanup } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
+import { resetViewPreferences } from '../view-preferences/view-preferences';
 
 class ResizeObserverStub {
   observe(): void {}
@@ -10,8 +11,9 @@ class ResizeObserverStub {
 /**
  * Registers the hooks every component test file needs: jsdom gaps that the UI and dnd-kit rely on are
  * filled in, and the rendered tree is unmounted after each test because Testing Library's automatic
- * cleanup needs vitest globals, which this project doesn't enable. Local storage is cleared after each test,
- * so a layout one test remembers never reaches the next. Call it once at the top of a test file.
+ * cleanup needs vitest globals, which this project doesn't enable. Local storage and the loaded view preferences
+ * are cleared after each test, so a layout one test remembers never reaches the next. Call it once at the top of a
+ * test file.
  */
 export function useDomEnvironment(): void {
   beforeEach(() => {
@@ -35,6 +37,7 @@ export function useDomEnvironment(): void {
     cleanup();
     vi.restoreAllMocks();
     window.localStorage.clear();
+    resetViewPreferences();
     delete (window as { mboard?: unknown }).mboard;
   });
 }

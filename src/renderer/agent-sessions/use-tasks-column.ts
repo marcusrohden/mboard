@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { COLUMNS, type Status } from '../../domain';
+import { COLUMNS, type Status, type ViewPreferenceKey } from '../../domain';
+import { viewPreferences } from '../view-preferences/view-preferences';
 
-/** Where the renderer's local storage keeps the column the Agents view's tasks show, shared by every profile. */
-export const TASKS_COLUMN_STORAGE_KEY = 'mboard.agentsTasksColumn';
+/** The view preference that keeps the column the Agents view's tasks show, shared by every profile (ADR 0050). */
+export const TASKS_COLUMN_STORAGE_KEY = 'mboard.agentsTasksColumn' satisfies ViewPreferenceKey;
 
 /** The column shown before anything is remembered: what the agents are working on. */
 export const DEFAULT_TASKS_COLUMN: Status = 'In progress';
@@ -13,29 +14,13 @@ export function parseTasksColumn(stored: string | null): Status {
 }
 
 function readRememberedColumn(): Status {
-  try {
-    return parseTasksColumn(window.localStorage.getItem(TASKS_COLUMN_STORAGE_KEY));
-  } catch (error) {
-    console.error('mboard could not read the tasks column it remembered:', error);
-    return DEFAULT_TASKS_COLUMN;
-  }
+  return parseTasksColumn(viewPreferences.getItem(TASKS_COLUMN_STORAGE_KEY));
 }
 
-/**
- * The column whose tasks the Agents view shows, remembered across launches in local storage, as its layout is. Storage
- * that can't be read or written costs only the memory: the column still changes now.
- */
+/** The column whose tasks the Agents view shows, remembered across launches, as its layout is (ADR 0050). */
 export function useTasksColumn(): { column: Status; setColumn: (column: Status) => void } {
   const [column, setColumnState] = useState(readRememberedColumn);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(TASKS_COLUMN_STORAGE_KEY, column);
-    } catch (error) {
-      console.error('mboard could not remember the tasks column:', error);
-    }
-  }, [column]);
-
+  useEffect(() => viewPreferences.setItem(TASKS_COLUMN_STORAGE_KEY, column), [column]);
   const setColumn = useCallback((next: Status) => setColumnState(next), []);
   return { column, setColumn };
 }

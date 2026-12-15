@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { viewPreferences } from '../view-preferences/view-preferences';
 import { describe, expect, it, vi } from 'vitest';
 import { emptyAgentSessionActivity } from '../../domain';
 import type { AgentChatSnapshot, AgentSession } from '../../shared/contract';
@@ -490,7 +491,7 @@ describe('the chat drawer', () => {
     edge.focus();
     await user.keyboard('{ArrowLeft}{Shift>}{ArrowLeft}{/Shift}');
     expect(edge.getAttribute('aria-valuenow')).toBe(String(DEFAULT_CHAT_WIDTH + 16 + 64));
-    expect(window.localStorage.getItem(CHAT_WIDTH_STORAGE_KEY)).toBe(String(DEFAULT_CHAT_WIDTH + 80));
+    expect(viewPreferences.getItem(CHAT_WIDTH_STORAGE_KEY)).toBe(String(DEFAULT_CHAT_WIDTH + 80));
     expect(screen.getByRole('complementary', { name: 'Chat with mboard' }).style.getPropertyValue('--chat-width')).toBe(
       `${DEFAULT_CHAT_WIDTH + 80}px`,
     );
@@ -506,16 +507,16 @@ describe('the chat drawer', () => {
     fireEvent.pointerDown(edge, { pointerId: 1, button: 0, clientX: 600 });
     fireEvent.pointerMove(edge, { pointerId: 1, clientX: 500 });
     expect(edge.getAttribute('aria-valuenow')).toBe(String(DEFAULT_CHAT_WIDTH + 100));
-    expect(window.localStorage.getItem(CHAT_WIDTH_STORAGE_KEY)).toBeNull();
+    expect(viewPreferences.getItem(CHAT_WIDTH_STORAGE_KEY)).toBeNull();
     expect(document.documentElement.hasAttribute('data-chat-resizing')).toBe(true);
     fireEvent.pointerUp(edge, { pointerId: 1, clientX: 500 });
-    expect(window.localStorage.getItem(CHAT_WIDTH_STORAGE_KEY)).toBe(String(DEFAULT_CHAT_WIDTH + 100));
+    expect(viewPreferences.getItem(CHAT_WIDTH_STORAGE_KEY)).toBe(String(DEFAULT_CHAT_WIDTH + 100));
     expect(document.documentElement.hasAttribute('data-chat-resizing')).toBe(false);
 
     fireEvent.pointerDown(edge, { pointerId: 2, button: 0, clientX: 500 });
     fireEvent.pointerMove(edge, { pointerId: 2, clientX: 540 });
     fireEvent.lostPointerCapture(edge, { pointerId: 2 });
-    expect(window.localStorage.getItem(CHAT_WIDTH_STORAGE_KEY)).toBe(String(DEFAULT_CHAT_WIDTH + 60));
+    expect(viewPreferences.getItem(CHAT_WIDTH_STORAGE_KEY)).toBe(String(DEFAULT_CHAT_WIDTH + 60));
     fireEvent.doubleClick(edge);
     expect(edge.getAttribute('aria-valuenow')).toBe(String(DEFAULT_CHAT_WIDTH + 60));
   });

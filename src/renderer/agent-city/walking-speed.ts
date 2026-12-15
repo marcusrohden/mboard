@@ -1,7 +1,9 @@
 import { useCallback, useSyncExternalStore } from 'react';
+import type { ViewPreferenceKey } from '../../domain';
+import { viewPreferences } from '../view-preferences/view-preferences';
 
-/** Where the renderer's local storage keeps how fast agents walk, shared by every profile, as the layout is. */
-export const WALKING_SPEED_STORAGE_KEY = 'mboard.agentsWalkingSpeed';
+/** The view preference that keeps how fast agents walk, shared by every profile, as the layout is (ADR 0050). */
+export const WALKING_SPEED_STORAGE_KEY = 'mboard.agentsWalkingSpeed' satisfies ViewPreferenceKey;
 
 /** The walking speeds the person can choose, as multiples of the usual speed. */
 export const WALKING_SPEED_RANGE = { min: 0.25, max: 3, step: 0.25 } as const;
@@ -26,40 +28,21 @@ export function walkingSpeedText(speed: number): string {
   return `${speed}×`;
 }
 
-const listeners = new Set<() => void>();
-/** The speed last chosen while local storage couldn't take it, so it still holds until the app closes. */
-let unsaved: number | null = null;
-
 function snapshot(): number {
-  if (unsaved !== null) return unsaved;
-  try {
-    return parseWalkingSpeed(window.localStorage.getItem(WALKING_SPEED_STORAGE_KEY));
-  } catch {
-    return DEFAULT_WALKING_SPEED;
-  }
+  return parseWalkingSpeed(viewPreferences.getItem(WALKING_SPEED_STORAGE_KEY));
 }
 
 function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+  return viewPreferences.subscribe(listener);
 }
 
 function rememberWalkingSpeed(speed: number): void {
-  const next = parseWalkingSpeed(String(speed));
-  try {
-    window.localStorage.setItem(WALKING_SPEED_STORAGE_KEY, String(next));
-    unsaved = null;
-  } catch (error) {
-    unsaved = next;
-    console.error('mboard could not remember the walking speed:', error);
-  }
-  for (const listener of listeners) listener();
+  viewPreferences.setItem(WALKING_SPEED_STORAGE_KEY, String(parseWalkingSpeed(String(speed))));
 }
 
 /**
  * How fast the agents in the city and the HQ walk and fly, as a multiple of the usual speed, remembered across launches
- * and profile switches in local storage. Every component using it follows a change at once. Storage that can't be read
- * or written costs only the memory: the speed still changes now.
+ * and profile switches in mboard's view preferences (ADR 0050). Every component using it follows a change at once.
  */
 export function useWalkingSpeed(): { speed: number; setSpeed: (speed: number) => void } {
   const speed = useSyncExternalStore(subscribe, snapshot);

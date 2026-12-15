@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { viewPreferences } from '../view-preferences/view-preferences';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { App } from '../App';
@@ -582,7 +583,7 @@ describe('Settings agents view', () => {
     fireEvent.change(slider, { target: { value: '2.5' } });
     expect(slider.value).toBe('2.5');
     expect(slider.getAttribute('aria-valuetext')).toBe('2.5×');
-    expect(window.localStorage.getItem(WALKING_SPEED_STORAGE_KEY)).toBe('2.5');
+    expect(viewPreferences.getItem(WALKING_SPEED_STORAGE_KEY)).toBe('2.5');
   });
 
   it('starts from the walking speed remembered before', async () => {

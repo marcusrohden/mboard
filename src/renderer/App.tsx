@@ -13,6 +13,7 @@ import { SettingsProvider } from './settings/SettingsProvider';
 import { AgeThresholdsProvider } from './state/age-thresholds';
 import { ShortcutProvider } from './shortcuts/shortcuts';
 import { useAppState, type AppStateLoad } from './state/use-app-state';
+import { ViewPreferencesGate } from './view-preferences/ViewPreferencesGate';
 
 interface AppRoutesProps {
   load: AppStateLoad;
@@ -82,13 +83,15 @@ function AppShell() {
  * following the app state from the main process. While a switch of profile runs, none of them shows, so nothing
  * can reach the board being left once the next one starts opening. Each board folder gets a board screen of its
  * own, so a switch of profile starts from a fresh view. Settings, the profiles, the new version notice and the
- * Command shortcuts work on every screen.
+ * Command shortcuts work on every screen. Nothing shows until the views' preferences are loaded (ADR 0050).
  */
 export function App() {
   return (
     <ShortcutProvider>
       <ToastProvider>
-        <AppShell />
+        <ViewPreferencesGate>
+          <AppShell />
+        </ViewPreferencesGate>
       </ToastProvider>
     </ShortcutProvider>
   );

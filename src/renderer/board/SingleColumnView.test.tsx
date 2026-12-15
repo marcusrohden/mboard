@@ -153,13 +153,14 @@ describe('the single column view', () => {
   });
 
   it('asks to archive all done tasks with ⌥⌘A while another column is shown, and only while Done has any', async () => {
-    const { user } = await renderBoard({ tasks: TASKS() });
+    const { user, fake } = await renderBoard({ tasks: TASKS() });
     await user.click(screen.getByRole('button', { name: SHOW_ONE_COLUMN }));
     await user.keyboard('{Meta>}{Alt>}a{/Alt}{/Meta}');
     expect(screen.getByRole('alertdialog', { name: 'Archive all done tasks?' })).toBeTruthy();
+    const kept = fake.viewPreferences();
     cleanup();
 
-    const empty = await renderBoard({ tasks: [buildTask({ title: 'Plan trip' })] });
+    const empty = await renderBoard({ tasks: [buildTask({ title: 'Plan trip' })], viewPreferences: kept });
     expect(shownColumns()).toEqual(['In progress']);
     await empty.user.keyboard('{Meta>}{Alt>}a{/Alt}{/Meta}');
     expect(screen.queryByRole('alertdialog', { name: 'Archive all done tasks?' })).toBeNull();
@@ -182,9 +183,11 @@ describe('the single column view', () => {
     const first = await renderBoard({ tasks: TASKS() });
     await first.user.click(screen.getByRole('button', { name: SHOW_ONE_COLUMN }));
     await first.user.click(tab('With client'));
+    const kept = first.fake.viewPreferences();
+    expect(Object.keys(kept)).toEqual([BOARD_LAYOUT_STORAGE_KEY]);
     cleanup();
 
-    await renderBoard({ tasks: TASKS() });
+    await renderBoard({ tasks: TASKS(), viewPreferences: kept });
     expect(shownColumns()).toEqual(['With client']);
     expect(screen.getByRole('button', { name: SHOW_ALL_COLUMNS })).toBeTruthy();
   });
@@ -202,6 +205,30 @@ describe('the single column view', () => {
     expect(await screen.findByRole('article', { name: 'Book dentist' })).toBeTruthy();
     expect(shownColumns()).toEqual(['To do']);
     expect(screen.getByRole('button', { name: SHOW_ALL_COLUMNS })).toBeTruthy();
+  });
+
+  it('moves the layout an earlier mboard kept in local storage to the app folder, once', async () => {
+    window.localStorage.setItem(
+      BOARD_LAYOUT_STORAGE_KEY,
+      JSON.stringify({ layout: 'singleColumn', shownColumn: 'To do' }),
+    );
+    const { fake } = await renderBoard({ tasks: TASKS() });
+    expect(shownColumns()).toEqual(['To do']);
+    expect(fake.viewPreferences()[BOARD_LAYOUT_STORAGE_KEY]).toContain('singleColumn');
+    expect(window.localStorage.getItem(BOARD_LAYOUT_STORAGE_KEY)).toBeNull();
+  });
+
+  it('keeps what the app folder holds over what local storage still holds', async () => {
+    window.localStorage.setItem(
+      BOARD_LAYOUT_STORAGE_KEY,
+      JSON.stringify({ layout: 'singleColumn', shownColumn: 'To do' }),
+    );
+    await renderBoard({
+      tasks: TASKS(),
+      viewPreferences: { [BOARD_LAYOUT_STORAGE_KEY]: JSON.stringify({ layout: 'allColumns', shownColumn: 'Done' }) },
+    });
+    expect(shownColumns()).toHaveLength(5);
+    expect(window.localStorage.getItem(BOARD_LAYOUT_STORAGE_KEY)).toBeNull();
   });
 
   it('opens in all columns when what was remembered can’t be read', async () => {

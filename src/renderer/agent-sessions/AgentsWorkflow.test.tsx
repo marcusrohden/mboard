@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from '@testing-library/react';
+import { viewPreferences } from '../view-preferences/view-preferences';
 import { describe, expect, it } from 'vitest';
 import { emptyAgentSessionActivity, firstAgentMessage } from '../../domain';
 import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
@@ -192,7 +193,7 @@ describe('the Agents view and its tasks', () => {
     expect(tasks.getByRole('button', { name: /^In progress/ }).getAttribute('aria-pressed')).toBe('false');
     expect(tasks.getByText('Fix login')).toBeTruthy();
     expect(tasks.queryByText('Ship the API')).toBeNull();
-    expect(window.localStorage.getItem(TASKS_COLUMN_STORAGE_KEY)).toBe('To do');
+    expect(viewPreferences.getItem(TASKS_COLUMN_STORAGE_KEY)).toBe('To do');
   });
 });
 
