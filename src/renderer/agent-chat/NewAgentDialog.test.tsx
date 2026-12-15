@@ -86,7 +86,13 @@ describe('the New agent dialog', () => {
   it('says so, and won’t start, when there is no Claude config folder', async () => {
     window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
     const rendered = await renderBoard({ agentSessions: { now: Date.now(), containers: [], sessions: [] } });
-    rendered.fake.api.getAgentStartChoices.mockResolvedValue({ configDirs: [], folder: null, configDir: null });
+    rendered.fake.api.getAgentStartChoices.mockResolvedValue({
+      configDirs: [],
+      folder: null,
+      configDir: null,
+      workspaces: [],
+      projects: {},
+    });
     await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
     await rendered.user.click(await screen.findByRole('button', { name: 'New agent' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));

@@ -25,7 +25,7 @@ const WORK_SETTINGS: BoardSettings = {
   boardPath: '/Users/me/Vault/Work board',
   ageThresholds: { nudgeFrom: 3, stallingFrom: 5, staleFrom: 8 },
   agent: { terminal: 'Terminal', command: 'claude-work', columns: ['In progress', 'Done'] },
-  agentStart: { folder: '/Users/me/Work', configDir: '/Users/me/.claude-work' },
+  agentStart: { folder: '/Users/me/Work', configDir: '/Users/me/.claude-work', workspaces: null, projects: {} },
 };
 
 function library(): ProfileLibrary {
@@ -82,7 +82,7 @@ describe('addProfile', () => {
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
-      agentStart: { folder: null, configDir: null },
+      agentStart: { folder: null, configDir: null, workspaces: null, projects: {} },
     });
   });
 
@@ -170,13 +170,13 @@ describe('sanitiseBoardSettings', () => {
       boardPath: null,
       ageThresholds: WORK_SETTINGS.ageThresholds,
       agent: DEFAULT_AGENT_SETTINGS,
-      agentStart: { folder: null, configDir: null },
+      agentStart: { folder: null, configDir: null, workspaces: null, projects: {} },
     });
     expect(sanitiseBoardSettings('nonsense')).toEqual({
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
-      agentStart: { folder: null, configDir: null },
+      agentStart: { folder: null, configDir: null, workspaces: null, projects: {} },
     });
   });
 });

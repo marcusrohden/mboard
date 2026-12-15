@@ -10,6 +10,10 @@ import {
   MAX_REVIEWED_ANSWER_LENGTH,
   isChatImageType,
   isViewPreferenceKey,
+  isProjectHomeName,
+  isWorkspaceId,
+  MAX_WORKSPACES,
+  MAX_WORKSPACE_NAME_LENGTH,
   isViewPreferenceValue,
   MAX_VIEW_PREFERENCE_LENGTH,
   VIEW_PREFERENCE_KEYS,
@@ -29,6 +33,7 @@ import {
   isStatus,
 } from '../../domain';
 import type {
+  AgentWorkspaceDraft,
   ViewPreferenceKey,
   AgeThresholds,
   AgentPromptDraft,
@@ -489,4 +494,43 @@ export function readViewPreferenceValue(value: unknown): string {
     );
   }
   return value;
+}
+
+const WORKSPACE_DRAFT_KEYS = ['configDir', 'id', 'name'] as const;
+const PROJECT_NAME_MAX_LENGTH = 200;
+
+/** A project's name, to keep where its agents start under: one line, at most 200 characters, not blank. */
+export function readProjectHomeName(value: unknown): string {
+  if (typeof value !== 'string' || value.length > PROJECT_NAME_MAX_LENGTH) {
+    throw invalidRequest(`the project must be a name of at most ${PROJECT_NAME_MAX_LENGTH} characters`);
+  }
+  const name = value.trim().replace(/ +/g, ' ');
+  if (hasControlCharacters(name) || !isProjectHomeName(name)) {
+    throw invalidRequest('the project must be a name on one line');
+  }
+  return name;
+}
+
+/** A workspace's id, or `null` for none. */
+export function readOptionalWorkspaceId(value: unknown): string | null {
+  if (value === null) return null;
+  if (!isWorkspaceId(value)) throw invalidRequest('the workspace must be named by its id');
+  return value;
+}
+
+/** The workspaces as the person edited them: each with exactly an id or `null`, a name and a config folder. */
+export function readAgentWorkspaceDrafts(value: unknown): AgentWorkspaceDraft[] {
+  if (!Array.isArray(value) || value.length > MAX_WORKSPACES + 1) {
+    throw invalidRequest(`the workspaces must be a list of at most ${MAX_WORKSPACES + 1}`);
+  }
+  return Array.from(value, (draft: unknown) => {
+    if (!isPlainObject(draft) || !hasExactKeys(draft, WORKSPACE_DRAFT_KEYS)) {
+      throw invalidRequest(`a workspace needs exactly ${WORKSPACE_DRAFT_KEYS.join(', ')}`);
+    }
+    return {
+      id: readOptionalWorkspaceId(draft['id']),
+      name: readBoundedString(draft['name'], "the workspace's name", MAX_WORKSPACE_NAME_LENGTH * 2),
+      configDir: readBoundedString(draft['configDir'], "the workspace's Claude config folder", 1_000),
+    };
+  });
 }

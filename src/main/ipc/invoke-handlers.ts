@@ -40,6 +40,9 @@ import {
   readProjectColour,
   readProcessId,
   readViewPreferenceKey,
+  readAgentWorkspaceDrafts,
+  readOptionalWorkspaceId,
+  readProjectHomeName,
   readViewPreferenceValue,
   readProjectName,
   readRevertExpectation,
@@ -243,6 +246,16 @@ function agentStartHandlers({ agentStarter }: InvokeHandlerDependencies) {
     pickAgentFolder: withoutArguments(() => agentStarter.pickFolder()),
     chooseAgentStartFolder: withoutArguments(() => agentStarter.chooseDefaultFolder()),
     clearAgentStartFolder: withoutArguments(() => agentStarter.clearDefaultFolder()),
+    saveAgentWorkspaces: async (...args: unknown[]) =>
+      agentStarter.saveWorkspaces(readAgentWorkspaceDrafts(expectArguments(args, 1)[0])),
+    chooseProjectFolder: async (...args: unknown[]) =>
+      agentStarter.chooseProjectFolder(readProjectHomeName(expectArguments(args, 1)[0])),
+    setProjectWorkspace: async (...args: unknown[]) => {
+      const [project, workspaceId] = expectArguments(args, 2);
+      return agentStarter.setProjectWorkspace(readProjectHomeName(project), readOptionalWorkspaceId(workspaceId));
+    },
+    forgetProjectHome: async (...args: unknown[]) =>
+      agentStarter.forgetProject(readProjectHomeName(expectArguments(args, 1)[0])),
     startAgent: async (...args: unknown[]) => agentStarter.start(readAgentStartRequest(expectArguments(args, 1)[0])),
   };
 }

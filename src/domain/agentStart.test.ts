@@ -7,7 +7,9 @@ import {
   configDirLabel,
   firstAgentMessage,
   herdrAgentName,
+  projectHomeOf,
   sanitiseAgentStartSettings,
+  suggestedWorkspaces,
   taskAgentMessage,
 } from './agentStart';
 import { makeTask } from './testHelpers';
@@ -50,6 +52,8 @@ describe('sanitiseAgentStartSettings', () => {
     expect(sanitiseAgentStartSettings({ folder: '/Users/me/Projects', configDir: '/Users/me/.claude-work' })).toEqual({
       folder: '/Users/me/Projects',
       configDir: '/Users/me/.claude-work',
+      workspaces: null,
+      projects: {},
     });
   });
 
@@ -109,5 +113,58 @@ describe('canStartAgentFor', () => {
     ['To do', true, false],
   ] as const)('a task in %s, archived %s, can get an agent: %s', (status, isArchived, expected) => {
     expect(canStartAgentFor(makeTask({ status, isArchived }))).toBe(expected);
+  });
+});
+
+describe('sanitiseAgentStartSettings, with workspaces and project homes', () => {
+  it('keeps valid workspaces and homes, and drops what isn’t valid', () => {
+    expect(
+      sanitiseAgentStartSettings({
+        folder: '/Users/me/Projects',
+        workspaces: [
+          { id: 'workspace-1', name: ' Personal ', configDir: '/Users/me/.claude-personal' },
+          { id: 'workspace-1', name: 'Again', configDir: '/Users/me/.claude' },
+          { id: 'Bad Id', name: 'X', configDir: '/Users/me/.claude' },
+          { id: 'workspace-3', name: '', configDir: '/Users/me/.claude' },
+          { id: 'workspace-4', name: 'Relative', configDir: 'claude' },
+        ],
+        projects: {
+          mboard: { folder: '/Users/me/Projects/mboard', workspaceId: 'workspace-1' },
+          MBoard: { folder: '/Users/me/Other', workspaceId: null },
+          ' padded ': { folder: '/Users/me/Padded', workspaceId: null },
+          BSA: { folder: 'relative', workspaceId: 'workspace-9' },
+          Notes: { folder: '/Users/me/Notes', workspaceId: null },
+        },
+      }),
+    ).toEqual({
+      folder: '/Users/me/Projects',
+      configDir: null,
+      workspaces: [{ id: 'workspace-1', name: 'Personal', configDir: '/Users/me/.claude-personal' }],
+      projects: {
+        mboard: { folder: '/Users/me/Projects/mboard', workspaceId: 'workspace-1' },
+        Notes: { folder: '/Users/me/Notes', workspaceId: null },
+      },
+    });
+  });
+
+  it('reads no workspaces as none set yet, so mboard suggests one for each config folder', () => {
+    expect(sanitiseAgentStartSettings({}).workspaces).toBeNull();
+    expect(
+      suggestedWorkspaces(['/Users/me/.claude', '/Users/me/.claude-personal', '/Users/me/.claude-april9']),
+    ).toEqual([
+      { id: 'workspace-default', name: 'Default', configDir: '/Users/me/.claude' },
+      { id: 'workspace-personal', name: 'Personal', configDir: '/Users/me/.claude-personal' },
+      { id: 'workspace-april9', name: 'April9', configDir: '/Users/me/.claude-april9' },
+    ]);
+    expect(suggestedWorkspaces(['/Users/me/.claude', '/Users/me/.claude-default']).map((each) => each.name)).toEqual([
+      'Default',
+      'Default 2',
+    ]);
+  });
+
+  it('finds a project’s home without regard to case', () => {
+    const projects = { mboard: { folder: '/Users/me/mboard', workspaceId: null } };
+    expect(projectHomeOf(projects, 'MBoard')).toEqual({ folder: '/Users/me/mboard', workspaceId: null });
+    expect(projectHomeOf(projects, 'BSA')).toBeNull();
   });
 });
