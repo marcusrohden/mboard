@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.38.0](https://github.com/marcusrohden/mboard/compare/v0.37.0...v0.38.0) (2026-12-15)
+
+### Features
+
+* step through every agent with ⌘`, from the menu bar or Next agent ([#83](https://github.com/marcusrohden/mboard/pull/83)) ([0f11c38](https://github.com/marcusrohden/mboard/commit/0f11c38a169e81aef652eccbb78e2635cee94c24))
+
 ## [0.37.0](https://github.com/marcusrohden/mboard/compare/v0.36.2...v0.37.0) (2026-12-15)
 
 ### Features
