@@ -4,7 +4,7 @@ import { CITY_STAGE_WORDS } from '../agent-city/city-text';
 import { ariaShortcut, formatShortcut, type ShortcutId } from '../shortcuts/keymap';
 import { Button } from '../ui/Button';
 import { formatUptime, sessionName } from './agent-session-text';
-import { chatOpenerFor, StopControl, type StopProgress } from './AgentSessionCard';
+import { chatOpenerFor, HideControl, StopControl, type StopProgress } from './AgentSessionCard';
 import { stageColourStyle } from './StageSummary';
 import styles from './AgentsView.module.css';
 
@@ -18,6 +18,9 @@ interface IdleAgentRowProps {
   /** Runs `/clear` in the session, for one in a terminal, which Herdr hosts. */
   onClearContext: () => void;
   isClearing: boolean;
+  /** Whether the person hid the agent, which then shows only when hidden agents do, faded (ADR 0053). */
+  isHidden: boolean;
+  onToggleHidden: () => void;
   /** Opens the session's conversation in the chat drawer, from its name or a click anywhere on the row. */
   onChat: () => void;
 }
@@ -35,6 +38,8 @@ export function IdleAgentRow({
   onStop,
   onClearContext,
   isClearing,
+  isHidden,
+  onToggleHidden,
   onChat,
 }: IdleAgentRowProps) {
   const nameRef = useRef<HTMLButtonElement>(null);
@@ -48,6 +53,7 @@ export function IdleAgentRow({
     <article
       className={styles.idleRow}
       data-opens-chat="true"
+      data-hidden={isHidden}
       style={stageColourStyle('idle')}
       aria-label={`${name}, ${CITY_STAGE_WORDS.idle}`}
       onClick={chatOpenerFor(onChat, nameRef)}
@@ -81,6 +87,7 @@ export function IdleAgentRow({
           {isClearing ? 'Clearing…' : 'Clear context'}
         </Button>
       )}
+      <HideControl name={name} isHidden={isHidden} onToggle={onToggleHidden} />
       <StopControl progress={stopProgress} name={name} onStop={onStop} />
     </article>
   );

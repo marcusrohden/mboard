@@ -76,6 +76,7 @@ const NAMED = {
   previousColumn: { chord: { code: 'BracketLeft', shift: true }, scopes: ['board'] },
   nextColumn: { chord: { code: 'BracketRight', shift: true }, scopes: ['board'] },
   nextAgent: { chord: { code: 'Backquote' }, scopes: ['agents'] },
+  toggleHiddenAgents: { chord: letter('H', { shift: true }), scopes: ['agents'] },
 
   saveTask: { chord: letter('S'), scopes: ['task'] },
   closeTask: { chord: { code: 'Period' }, scopes: ['task'] },

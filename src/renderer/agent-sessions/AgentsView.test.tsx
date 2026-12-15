@@ -6,6 +6,7 @@ import type { AgentChatSnapshot, AgentSession, AgentSessionsSnapshot } from '../
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
 import { FORCE_STOP_AFTER_MS } from './use-agent-session-actions';
+import { HIDDEN_AGENTS_KEY } from './hidden-agents';
 import { AGENTS_LAYOUT_STORAGE_KEY } from './use-agents-layout';
 
 useDomEnvironment();
@@ -398,6 +399,30 @@ describe('the Agents view', () => {
     expect(document.activeElement).toBe(
       within(card('Deploy the API')).getByRole('button', { name: 'Chat with Deploy the API' }),
     );
+  });
+
+  it('hides an agent everywhere with its eye, until Show hidden shows it faded, and forgets it once it ends', async () => {
+    const { fake, user } = await openAgentsView();
+    expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull();
+    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Hide Deploy the API' }));
+
+    expect(screen.queryByRole('article', { name: /^Deploy the API,/ })).toBeNull();
+    expect(screen.getByRole('heading', { name: /Live agents/ }).textContent).toContain('1');
+    expect(within(card('Plan the release')).getByText('⌘1')).toBeTruthy();
+    await waitFor(() => expect(fake.viewPreferences()[HIDDEN_AGENTS_KEY]).toBe('["/Users/me/.claude:Deploy the API"]'));
+
+    const showHidden = screen.getByRole('button', { name: /^Show hidden \(1\)/ });
+    expect(showHidden.getAttribute('aria-pressed')).toBe('false');
+    await user.click(showHidden);
+    expect(card('Deploy the API').getAttribute('data-hidden')).toBe('true');
+    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Show Deploy the API again' }));
+    expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull();
+
+    await user.click(within(card('Plan the release')).getByRole('button', { name: 'Hide Plan the release' }));
+    const [deploy] = SESSIONS.sessions;
+    if (deploy === undefined) throw new Error('missing fixture');
+    act(() => fake.pushAgentSessions({ ...SESSIONS, sessions: [deploy] }));
+    await waitFor(() => expect(fake.viewPreferences()[HIDDEN_AGENTS_KEY]).toBe('[]'));
   });
 
   it('opens the chat of an agent waiting on the person from Reply', async () => {

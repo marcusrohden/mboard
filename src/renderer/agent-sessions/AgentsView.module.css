@@ -437,3 +437,8 @@
   background: var(--color-hover);
   color: var(--color-danger);
 }
+
+.card[data-hidden='true'],
+.idleRow[data-hidden='true'] {
+  opacity: 0.55;
+}

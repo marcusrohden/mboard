@@ -11,6 +11,7 @@ import { AGENT_SHORTCUT_COUNT, agentShortcut } from '../shortcuts/keymap';
 import { useShortcuts } from '../shortcuts/shortcuts';
 import { AgentSessionCard } from './AgentSessionCard';
 import { ColumnTasks } from './ColumnTasks';
+import { useHiddenAgents } from './hidden-agents';
 import { IdleAgentRow } from './IdleAgentRow';
 import { LiveAgents } from './LiveAgents';
 import { findSelectedAgent } from './selected-agent';
@@ -88,7 +89,14 @@ export function AgentsView({
   const actions = useAgentSessionActions(snapshot?.sessions);
   const { colours, hueOf } = useAgentColours(snapshot?.sessions, ACTIVE_CITY_THEME);
   const stageOf = useSettledStages(snapshot?.sessions);
-  const groups = useMemo(() => groupByStage(snapshot?.sessions ?? [], stageOf), [snapshot?.sessions, stageOf]);
+  const hiddenAgents = useHiddenAgents();
+  const { hidden, showHidden, forgetEnded } = hiddenAgents;
+  const shownSessions = useMemo(
+    () => (snapshot?.sessions ?? []).filter((session) => showHidden || !hidden.has(session.key)),
+    [snapshot?.sessions, hidden, showHidden],
+  );
+  const hiddenCount = (snapshot?.sessions ?? []).filter((session) => hidden.has(session.key)).length;
+  const groups = useMemo(() => groupByStage(shownSessions, stageOf), [shownSessions, stageOf]);
   const ordered = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   const [chat, setChat] = useState<ShownChat | null>(null);
   const chatRef = useRef<HTMLDivElement>(null);
@@ -99,7 +107,8 @@ export function AgentsView({
     if (snapshot === null) return;
     const running = new Set(snapshot.sessions.map((session) => session.key));
     for (const key of drafts.current.keys()) if (!running.has(key)) drafts.current.delete(key);
-  }, [snapshot]);
+    forgetEnded([...running]);
+  }, [snapshot, forgetEnded]);
   const showChatFor = useCallback((key: string, agentKey: string, opener: HTMLElement | null) => {
     if (!chatRef.current?.contains(opener)) chatOpener.current = opener;
     focusRequests.current += 1;
@@ -132,6 +141,7 @@ export function AgentsView({
         return id === null ? [] : [[id, () => showAgentAt(index)] as const];
       }).flat(),
       ['nextAgent', showNextAgent],
+      ['toggleHiddenAgents', () => hiddenCount > 0 && hiddenAgents.setShowHidden(!showHidden)],
     ],
     !isTaskOpen,
   );
@@ -151,6 +161,7 @@ export function AgentsView({
   }
 
   const sessions = ordered;
+  const allSessions = snapshot.sessions;
   const shortcutOf = (session: AgentSession) => agentShortcut(sessionKeys.indexOf(session.key) + 1);
   const selectAgent = (agentKey: string): void => {
     const picked = findSelectedAgent(sessions, agentKey);
@@ -181,6 +192,17 @@ export function AgentsView({
       >
         Next agent
       </Button>
+      {hiddenCount > 0 && (
+        <Button
+          className={styles.headingAction}
+          shortcutHint="toggleHiddenAgents"
+          aria-pressed={showHidden}
+          title={showHidden ? 'Hides the agents you hid again' : 'Shows the agents you hid, faded'}
+          onClick={() => hiddenAgents.setShowHidden(!showHidden)}
+        >
+          {`Show hidden (${hiddenCount})`}
+        </Button>
+      )}
       <select
         className={styles.layoutPicker}
         aria-label="Show agents as"
@@ -195,8 +217,8 @@ export function AgentsView({
       </select>
     </>
   );
-  const shownSession = chat === null ? undefined : sessions.find((session) => session.key === chat.key);
-  const shownAgent = chat === null ? null : findSelectedAgent(sessions, chat.agentKey);
+  const shownSession = chat === null ? undefined : allSessions.find((session) => session.key === chat.key);
+  const shownAgent = chat === null ? null : findSelectedAgent(allSessions, chat.agentKey);
   const chatDetails = shownSession !== undefined && (
     <>
       {shownAgent?.kind === 'subagent' && <SubagentDetails subagent={shownAgent.subagent} parent={shownSession} />}
@@ -248,6 +270,8 @@ export function AgentsView({
                             shortcut={shortcutOf(session)}
                             stopProgress={actions.stopProgressOf(session)}
                             onStop={(force) => actions.requestStop(session, force)}
+                            isHidden={hidden.has(session.key)}
+                            onToggleHidden={() => hiddenAgents.toggle(session.key)}
                             onClearContext={() => actions.clearContext(session)}
                             isClearing={actions.isClearing(session.key)}
                             onChat={() => openChat(session.key)}
@@ -265,6 +289,8 @@ export function AgentsView({
                             stopProgress={actions.stopProgressOf(session)}
                             stage={stage}
                             onStop={(force) => actions.requestStop(session, force)}
+                            isHidden={hidden.has(session.key)}
+                            onToggleHidden={() => hiddenAgents.toggle(session.key)}
                             onClearContext={() => actions.clearContext(session)}
                             isClearing={actions.isClearing(session.key)}
                             onChat={() => openChat(session.key)}

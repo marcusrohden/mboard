@@ -12,6 +12,7 @@ import type { AgentSession, AgentSessionActivity, Subagent } from '../../shared/
 import { CITY_STAGE_WORDS } from '../agent-city/city-text';
 import { ariaShortcut, formatShortcut, type ShortcutId } from '../shortcuts/keymap';
 import { Button } from '../ui/Button';
+import { EyeIcon } from '../ui/EyeIcon';
 import { TrashIcon } from '../ui/TrashIcon';
 import {
   SUBAGENT_STATE_LABELS,
@@ -39,6 +40,10 @@ interface AgentSessionCardProps {
   onStop: (force: boolean) => void;
   /** Runs `/clear` in the session, for one in a terminal, which Herdr hosts. */
   onClearContext?: () => void;
+  /** Whether the person hid the agent, which then shows only when hidden agents do, faded (ADR 0053). */
+  isHidden?: boolean;
+  /** Hides the agent, or shows it again; left out where the card sits above its chat. */
+  onToggleHidden?: () => void;
   isClearing?: boolean;
   /**
    * Opens the session's conversation in the chat drawer: from its name, or a click anywhere on the card that isn't on
@@ -94,6 +99,8 @@ export function AgentSessionCard({
   onStop,
   onClearContext,
   isClearing = false,
+  isHidden = false,
+  onToggleHidden,
   onChat,
 }: AgentSessionCardProps) {
   const { record, activity, state } = session;
@@ -109,6 +116,7 @@ export function AgentSessionCard({
       className={styles.card}
       data-stage={stage}
       data-opens-chat={onChat !== undefined}
+      data-hidden={isHidden}
       style={stageColourStyle(stage)}
       aria-label={`${name}, ${doing}`}
       onClick={chatOpenerFor(onChat, titleRef)}
@@ -183,6 +191,7 @@ export function AgentSessionCard({
             Reply
           </button>
         )}
+        {onToggleHidden !== undefined && <HideControl name={name} isHidden={isHidden} onToggle={onToggleHidden} />}
         <StopControl progress={stopProgress} name={name} onStop={onStop} />
       </div>
     </article>
@@ -202,6 +211,22 @@ function ContextUse({ activity }: { activity: AgentSessionActivity }) {
     >
       {`${contextPercent(share)}% context`}
     </span>
+  );
+}
+
+/** The eye that hides an agent from the Agents view, or shows a hidden one again (ADR 0053). */
+export function HideControl({ name, isHidden, onToggle }: { name: string; isHidden: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      className={styles.stopIcon}
+      aria-label={isHidden ? `Show ${name} again` : `Hide ${name}`}
+      aria-pressed={isHidden}
+      title={isHidden ? 'Show this agent again' : 'Hide this agent from the Agents view'}
+      onClick={onToggle}
+    >
+      <EyeIcon isStruck={isHidden} />
+    </button>
   );
 }
 

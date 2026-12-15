@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { MAX_VIEW_PREFERENCE_LENGTH } from '../../domain';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { loadViewPreferences, viewPreferences } from './view-preferences';
 
@@ -49,7 +50,7 @@ describe('loadViewPreferences', () => {
   });
 
   it('clears a value from local storage that main could never keep', async () => {
-    window.localStorage.setItem(LAYOUT, 'x'.repeat(501));
+    window.localStorage.setItem(LAYOUT, 'x'.repeat(MAX_VIEW_PREFERENCE_LENGTH + 1));
     const api = bridge();
     await loadViewPreferences(api);
     expect(window.localStorage.getItem(LAYOUT)).toBeNull();
