@@ -306,17 +306,74 @@ describe('the Agents view', () => {
     );
   });
 
-  it('says what an agent is doing in its district’s words and colour, with a dot in the agent’s colour', async () => {
+  it('says what an agent is doing in its district’s words and colour, edged and dotted in that colour', async () => {
     await openAgentsView();
     const deploy = card('Deploy the API');
     expect(deploy.getAttribute('aria-label')).toBe('Deploy the API, executing');
     expect(within(deploy).getByText('executing')).toBeTruthy();
     expect(deploy.style.getPropertyValue('--stage-colour')).not.toBe('');
-    expect(deploy.style.getPropertyValue('--agent-hue')).not.toBe('');
+    expect(deploy.style.getPropertyValue('--agent-hue')).toBe('');
     expect(deploy.querySelector('[data-working="true"]')).not.toBeNull();
+    expect(within(deploy).getByText('~/Projects/api')).toBeTruthy();
+    expect(card('Plan the release').getAttribute('aria-label')).toBe('Plan the release, idle');
+  });
+
+  it('groups the cards by stage, waiting on the person first, with a bar and a count of each stage', async () => {
+    const waiting = session({
+      name: 'Tidy the list',
+      pid: 6161,
+      state: 'idle',
+      activity: {
+        ...emptyAgentSessionActivity(),
+        lastTool: 'Bash',
+        lastPrompt: 'tidy the list',
+        latestReplyLine: 'Shall I add those three points to the client list?',
+        toolCalls: 23,
+      },
+    });
+    const asking = { ...waiting, record: { ...waiting.record, status: 'waiting' } };
+    await openAgentsView({ ...SESSIONS, sessions: [...SESSIONS.sessions, asking] });
+
+    const groups = screen
+      .getAllByRole('region')
+      .filter((region) => /, \d+$/.test(region.getAttribute('aria-label') ?? ''));
+    expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual([
+      'Waiting on you, 1',
+      'Executing, 1',
+      'Idle, 1',
+    ]);
+    const legend = screen.getByRole('list', { name: 'Agents by stage' });
+    expect(
+      within(legend)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual(['Waiting on you1', 'Executing1', 'Researching0', 'Planning0', 'Orchestrating0', 'Idle1']);
+    const tidy = card('Tidy the list');
+    expect(within(tidy).getByText('Shall I add those three points to the client list?')).toBeTruthy();
+    expect(within(tidy).queryByText('tidy the list')).toBeNull();
+    expect(within(tidy).getByText('⌘1')).toBeTruthy();
+    expect(within(card('Deploy the API')).getByText('fix the build')).toBeTruthy();
+  });
+
+  it('opens the chat of an agent waiting on the person from Reply', async () => {
+    const [deploy] = SESSIONS.sessions;
+    if (deploy === undefined) throw new Error('missing fixture');
+    const asking = { ...deploy, record: { ...deploy.record, status: 'waiting' } };
+    const { user } = await openAgentsView({ ...SESSIONS, sessions: [asking] });
+    expect(within(card('Deploy the API')).queryByRole('button', { name: 'Stop Deploy the API' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Reply to Deploy the API' }));
+    expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Reply to Plan the release' })).toBeNull();
+  });
+
+  it('shows an idle agent on one line, with its uptime, tool calls and bin, opening its chat on a click', async () => {
+    const { user } = await openAgentsView();
     const release = card('Plan the release');
-    expect(within(release).getByText('idle')).toBeTruthy();
-    expect(release.querySelector('[data-working="false"]')).not.toBeNull();
+    expect(release.textContent).toContain('up 1h 5m · 3 tool calls');
+    expect(within(release).getByRole('button', { name: 'Stop Plan the release' })).toBeTruthy();
+    expect(within(release).queryByText('fix the build')).toBeNull();
+    await user.click(within(release).getByText('up 1h 5m · 3 tool calls'));
+    expect(await screen.findByRole('complementary', { name: 'Chat with Plan the release' })).toBeTruthy();
   });
 
   it('shows the project Claude moved into on the card and when stopping, not the folder it started in', async () => {

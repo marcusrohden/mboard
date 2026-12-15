@@ -76,6 +76,49 @@ describe('foldAgentSessionActivity', () => {
     ).toBe(true);
   });
 
+  it("keeps the last line Claude wrote since the person's latest prompt, without markdown marks", () => {
+    const said = (text: string, offsetMs = 0) => ({
+      type: 'assistant',
+      timestamp: at(offsetMs),
+      message: { model: 'claude-opus-5-5', content: [{ type: 'text', text }] },
+    });
+    const replied = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      typed('tidy the list'),
+      said('I found three points.\n\n- **Shall I add them to the client list?**\n\n', 1000),
+      toolUse('Bash', { command: 'ls' }, 2000),
+    ]);
+    expect(replied.latestReplyLine).toBe('Shall I add them to the client list?');
+    const prompted = foldAgentSessionActivity(replied, [typed('yes', 3000)]);
+    expect(prompted.latestReplyLine).toBeNull();
+    const fromSubagent = foldAgentSessionActivity(prompted, [
+      { ...said('a subagent talking', 4000), isSidechain: true },
+    ]);
+    expect(fromSubagent.latestReplyLine).toBeNull();
+  });
+
+  it('puts the question Claude asks in place of its text, as what it said last', () => {
+    const activity = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      typed('go'),
+      {
+        type: 'assistant',
+        timestamp: at(1000),
+        message: {
+          model: 'claude-opus-5-5',
+          content: [
+            { type: 'text', text: 'Before I start:' },
+            {
+              type: 'tool_use',
+              id: 'toolu_q',
+              name: 'AskUserQuestion',
+              input: { questions: [{ question: 'Which folder?', options: [] }, { question: 'Second?' }] },
+            },
+          ],
+        },
+      },
+    ]);
+    expect(activity.latestReplyLine).toBe('Which folder?');
+  });
+
   it('never changes the activity it folds into', () => {
     const before = emptyAgentSessionActivity();
     foldAgentSessionActivity(before, [toolUse('Bash', {})]);
