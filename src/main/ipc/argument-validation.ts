@@ -5,6 +5,8 @@ import {
   MAX_CHAT_IMAGE_BYTES,
   MAX_CHAT_MESSAGE_LENGTH,
   MAX_QUESTION_ANSWER_LENGTH,
+  MAX_REVIEWED_ANSWERS,
+  MAX_REVIEWED_ANSWER_LENGTH,
   isChatImageType,
   hasControlCharacters,
   AGENT_PROMPT_NAME_MAX_LENGTH,
@@ -388,8 +390,19 @@ export function readChatCommand(value: unknown): ChatCommand {
 const QUESTION_ANSWER_KEYS = ['choice', 'questionIndex', 'toolUseId'] as const;
 const OPTION_CHOICE_KEYS = ['index', 'kind'] as const;
 const OWN_CHOICE_KEYS = ['kind', 'text'] as const;
-const DECLINE_CHOICE_KEYS = ['kind'] as const;
+const KIND_ONLY_CHOICE_KEYS = ['kind'] as const;
+const SUBMIT_CHOICE_KEYS = ['answers', 'kind'] as const;
 const TOOL_USE_ID_MAX_LENGTH = 200;
+
+/** The answers a review card showed, as the terminal listed them: text, or `null` for one not answered. */
+function readReviewedAnswers(value: unknown): (string | null)[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_REVIEWED_ANSWERS) {
+    throw invalidRequest(`the answers to submit must be a list of 1 to ${MAX_REVIEWED_ANSWERS}`);
+  }
+  return Array.from(value, (answer: unknown) =>
+    answer === null ? null : readBoundedString(answer, 'an answer to submit', MAX_REVIEWED_ANSWER_LENGTH),
+  );
+}
 
 function readQuestionChoice(value: unknown): QuestionChoice {
   if (isPlainObject(value) && value['kind'] === 'option' && hasExactKeys(value, OPTION_CHOICE_KEYS)) {
@@ -404,10 +417,13 @@ function readQuestionChoice(value: unknown): QuestionChoice {
     }
     return { kind: 'own', text: text.trim() };
   }
-  if (isPlainObject(value) && value['kind'] === 'decline' && hasExactKeys(value, DECLINE_CHOICE_KEYS)) {
+  if (isPlainObject(value) && value['kind'] === 'decline' && hasExactKeys(value, KIND_ONLY_CHOICE_KEYS)) {
     return { kind: 'decline' };
   }
-  throw invalidRequest("the choice must pick an answer by its index, give the person's own text, or decline");
+  if (isPlainObject(value) && value['kind'] === 'submit' && hasExactKeys(value, SUBMIT_CHOICE_KEYS)) {
+    return { kind: 'submit', answers: readReviewedAnswers(value['answers']) };
+  }
+  throw invalidRequest("the choice must pick an answer by its index, give the person's own text, decline or submit");
 }
 
 /** An answer to one of Claude's questions: which call and question it answers, and the answer picked or written. */

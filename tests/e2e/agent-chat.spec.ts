@@ -46,6 +46,29 @@ else if (args[0] === 'agent' && args[1] === 'prompt') {
 `;
 }
 
+/**
+ * A stand-in for Herdr whose pane waits at the step where Claude Code lists a call's answers to submit, as Claude Code
+ * 2.1 shows it. `agent send-keys` writes the keys it was given to a log.
+ */
+function reviewingHerdrScript(screenText: string): string {
+  const agent = {
+    agent: 'claude',
+    agent_session: { value: SESSION_ID },
+    agent_status: 'blocked',
+    pane_id: 'w9:p1',
+  };
+  return `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const agent = ${JSON.stringify(agent)};
+if (args[0] === 'agent' && args[1] === 'list') console.log(JSON.stringify({ result: { agents: [agent] } }));
+else if (args[0] === 'agent' && args[1] === 'get') console.log(JSON.stringify({ result: { agent } }));
+else if (args[0] === 'agent' && args[1] === 'read') process.stdout.write(${JSON.stringify(screenText)});
+else if (args[0] === 'agent' && args[1] === 'send-keys') fs.appendFileSync(${JSON.stringify(typedLog)}, JSON.stringify(args) + '\\n');
+else console.log('{}');
+`;
+}
+
 test.beforeEach(async () => {
   folder = await realpath(await mkdtemp(path.join(tmpdir(), 'mboard-e2e-chat-')));
   child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
@@ -192,6 +215,79 @@ test('the reply box grows with what is typed, up to 30% of the drawer, then scro
     await box.fill('');
     expect((await measure()).height).toBe(empty.height);
     await expect(lastReply).toBeInViewport({ timeout: 500 });
+  } finally {
+    await app.close();
+  }
+});
+
+test('submits the answers to several questions from a card, not the terminal', async ({ userDataDir }) => {
+  const ask = {
+    type: 'assistant',
+    uuid: 'a-ask',
+    timestamp: new Date().toISOString(),
+    message: {
+      model: 'claude-opus-5-5',
+      stop_reason: 'tool_use',
+      content: [
+        {
+          type: 'tool_use',
+          id: 'toolu_two',
+          name: 'AskUserQuestion',
+          input: {
+            questions: [
+              {
+                header: 'Colour',
+                question: 'Which colour do you prefer?',
+                multiSelect: false,
+                options: [{ label: 'Red' }, { label: 'Blue' }],
+              },
+              {
+                header: 'Size',
+                question: 'Which size do you prefer?',
+                multiSelect: false,
+                options: [{ label: 'Small' }, { label: 'Large' }],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  };
+  await appendFile(transcript, JSON.stringify(ask) + '\n');
+  const review = [
+    '  Ask  Colour ✔   Size ✔   Submit',
+    '',
+    '  Colour:  Red',
+    '  Size:    Large',
+    '',
+    '  ❯ 1. Submit answers',
+    '    2. Cancel',
+    '',
+    '  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel',
+  ].join('\n');
+  await writeFile(herdr, reviewingHerdrScript(review));
+  const app = await launchMboard(userDataDir, { MBOARD_CLAUDE_CONFIG_DIRS: folder, MBOARD_HERDR_BIN: herdr });
+  try {
+    const page = await app.firstWindow();
+    await page.getByRole('button', { name: /^Agents/ }).click();
+    await page.getByRole('combobox', { name: 'Show agents as' }).selectOption('Cards');
+    await page.getByRole('button', { name: 'Chat with mboard' }).click();
+
+    const drawer = page.getByRole('complementary', { name: 'Chat with mboard' });
+    const card = drawer.getByRole('region', { name: 'Submit your answers?' });
+    await expect(card).toBeVisible();
+    await expect(card.getByText('Which colour do you prefer?')).toBeVisible();
+    await expect(card.getByText('Large')).toBeVisible();
+    await card.getByRole('button', { name: 'Submit answers' }).click();
+    await expect
+      .poll(async () =>
+        (await readFile(typedLog, 'utf8').catch(() => ''))
+          .trim()
+          .split('\n')
+          .filter((entry) => entry !== '')
+          .map((entry) => JSON.parse(entry) as string[]),
+      )
+      .toEqual([['agent', 'send-keys', 'w9:p1', '1']]);
   } finally {
     await app.close();
   }

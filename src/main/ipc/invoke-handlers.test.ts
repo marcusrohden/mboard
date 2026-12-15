@@ -402,6 +402,22 @@ describe('createInvokeHandlers', () => {
     await expect(
       handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'decline', text: 'no' } }),
     ).rejects.toThrow(/decline/);
+    const submit = { kind: 'submit', answers: ['Red', null] };
+    await handlers.answerAgentQuestion(SESSION_KEY, { ...pick, questionIndex: 2, choice: submit });
+    expect(dependencies.agentChat.answerQuestion).toHaveBeenLastCalledWith(SESSION_KEY, {
+      ...pick,
+      questionIndex: 2,
+      choice: submit,
+    });
+    await expect(
+      handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'submit', answers: [], index: 0 } }),
+    ).rejects.toThrow(/submit/);
+    await expect(
+      handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'submit', answers: [] } }),
+    ).rejects.toThrow(/answers to submit/);
+    await expect(
+      handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'submit', answers: [3] } }),
+    ).rejects.toThrow(/answer to submit/);
     await expect(
       handlers.answerAgentQuestion(SESSION_KEY, { ...pick, choice: { kind: 'option', index: -1 } }),
     ).rejects.toThrow(/whole number/);

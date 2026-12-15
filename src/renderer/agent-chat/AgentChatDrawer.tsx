@@ -22,9 +22,11 @@ import {
   openQuestionOf,
   promptDigitKeys,
   questionShownOn,
+  reviewShownOn,
   type ChatQuestion,
   type ChatQuestionEntry,
   type QuestionChoice,
+  type QuestionReview,
   type QuestionHookStatus,
 } from '../../domain';
 import type {
@@ -42,7 +44,7 @@ import { useToasts } from '../notices/ToastProvider';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { ChatResizeHandle } from './ChatResizeHandle';
-import { QuestionCard } from './QuestionCard';
+import { QuestionCard, QuestionReviewCard } from './QuestionCard';
 import { SlashCommandPicker } from './SlashCommandPicker';
 import { useChatWidth } from './use-chat-width';
 import { useSlashPicker } from './use-slash-picker';
@@ -205,6 +207,11 @@ export function AgentChatDrawer({
   const [settledQuestion, setSettledQuestion] = useState<string | null>(null);
   const isQuestionSettled =
     shownQuestion !== null && settledQuestion === questionKey(shownQuestion.toolUseId, shownQuestion.activeIndex);
+  const isReviewAfterSettledAnswer =
+    shownQuestion?.step.kind === 'review' &&
+    settledQuestion === questionKey(shownQuestion.toolUseId, shownQuestion.activeIndex - 1);
+  const shownQuestionKey =
+    shownQuestion === null ? null : questionKey(shownQuestion.toolUseId, shownQuestion.activeIndex);
   const cardRef = useRef<HTMLElement>(null);
   const answerFocusRef = useRef<{ origin: Element | null; isAnswered: boolean } | null>(null);
 
@@ -257,6 +264,15 @@ export function AgentChatDrawer({
     await run(action);
     setInFlight(null);
   }
+
+  const shownCallRef = useRef<string | null>(null);
+  useEffect(() => {
+    const shownCall = shownQuestion?.toolUseId ?? null;
+    if (shownCall === null) return;
+    const isSameCallMovedOn = shownCall === shownCallRef.current;
+    shownCallRef.current = shownCall;
+    if (isSameCallMovedOn && isFocusLost()) cardRef.current?.focus();
+  }, [shownQuestionKey]);
 
   useEffect(() => {
     if (settledQuestion === null) return undefined;
@@ -315,7 +331,7 @@ export function AgentChatDrawer({
     if (target === inputRef.current && attachments.length > 0) return;
     event.preventDefault();
     if (shownQuestion !== null && event.repeat) return;
-    if (shownQuestion === null || isQuestionSettled) onClose();
+    if (shownQuestion === null || isQuestionSettled || isReviewAfterSettledAnswer) onClose();
     else if (inFlight === null) void cancelQuestion(shownQuestion);
   }
 
@@ -630,9 +646,10 @@ function QuestionLine({ entry }: { entry: ChatQuestionEntry }) {
 interface ShownQuestion {
   entry: ChatQuestionEntry;
   toolUseId: string;
-  /** Which of the entry's questions the terminal shows now. */
+  /** Which of the entry's questions the terminal shows now, or the entry's question count at its review step. */
   activeIndex: number;
-  active: ChatQuestion;
+  /** What the terminal shows: one of the questions, or the review step listing their answers (ADR 0044). */
+  step: { kind: 'question'; question: ChatQuestion } | { kind: 'review'; review: QuestionReview };
 }
 
 /** Which question of which question call, as a key: to tell whether the drawer has just answered it, or for React. */
@@ -642,21 +659,27 @@ function questionKey(toolUseId: string, questionIndex: number): string {
 
 /**
  * The question to show as a card while Claude waits at the prompt on `screen`: the open question of `entries`, while
- * the terminal shows it, or `null` when the drawer shows the terminal instead.
+ * the terminal shows one of its questions or its review step, or `null` when the drawer shows the terminal instead.
  */
 function shownQuestionOf(entries: readonly ChatEntry[], screen: string): ShownQuestion | null {
   const entry = openQuestionOf(entries);
   if (entry === null || entry.toolUseId === null) return null;
-  const activeIndex = questionShownOn(entry.questions, screen);
-  const active = activeIndex === null ? undefined : entry.questions[activeIndex];
-  if (activeIndex === null || active === undefined) return null;
-  return { entry, toolUseId: entry.toolUseId, activeIndex, active };
+  const { questions, toolUseId } = entry;
+  const activeIndex = questionShownOn(questions, screen);
+  const question = activeIndex === null ? undefined : questions[activeIndex];
+  if (activeIndex !== null && question !== undefined) {
+    return { entry, toolUseId, activeIndex, step: { kind: 'question', question } };
+  }
+  const review = reviewShownOn(questions, screen);
+  if (review === null) return null;
+  return { entry, toolUseId, activeIndex: questions.length, step: { kind: 'review', review } };
 }
 
 /**
  * What Claude waits on at the terminal. While it is a question Claude asked and the terminal shows it, the question
  * as a card, which can be cancelled, with the terminal and its keys folded away under it, open when the question
- * needs them; otherwise, as at a permission prompt, the terminal and its keys.
+ * needs them; at the review step of several questions, their answers as a card to submit or cancel (ADR 0044);
+ * otherwise, as at a permission prompt, the terminal and its keys.
  */
 function WaitingPrompt({
   shown,
@@ -689,7 +712,34 @@ function WaitingPrompt({
       </>
     );
   }
-  const { entry, toolUseId, activeIndex, active } = shown;
+  const { entry, toolUseId, activeIndex, step } = shown;
+  const terminal = (
+    <details
+      key={questionKey(toolUseId, activeIndex)}
+      className={styles.terminal}
+      open={step.kind === 'question' && !isQuestionPickable(step.question)}
+    >
+      <summary className={styles.terminalSummary}>Answer in the terminal</summary>
+      <BlockedPrompt screen={screen} isEnabled={isEnabled} onAnswer={onAnswerKeys} />
+    </details>
+  );
+  if (step.kind === 'review') {
+    return (
+      <>
+        <QuestionReviewCard
+          questions={entry.questions}
+          review={step.review}
+          isEnabled={isEnabled}
+          onSubmit={() =>
+            void onAnswerQuestion(toolUseId, activeIndex, { kind: 'submit', answers: step.review.answers })
+          }
+          onCancel={onCancelQuestion}
+          cardRef={cardRef}
+        />
+        {terminal}
+      </>
+    );
+  }
   return (
     <>
       <QuestionCard
@@ -703,10 +753,7 @@ function WaitingPrompt({
         onCancel={onCancelQuestion}
         cardRef={cardRef}
       />
-      <details key={questionKey(toolUseId, activeIndex)} className={styles.terminal} open={!isQuestionPickable(active)}>
-        <summary className={styles.terminalSummary}>Answer in the terminal</summary>
-        <BlockedPrompt screen={screen} isEnabled={isEnabled} onAnswer={onAnswerKeys} />
-      </details>
+      {terminal}
     </>
   );
 }

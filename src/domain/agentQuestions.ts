@@ -31,6 +31,12 @@ export const MAX_PICKABLE_OPTIONS = 8;
 /** The longest answer the person can write to a question, in characters. */
 export const MAX_QUESTION_ANSWER_LENGTH = 2_000;
 
+/** The most questions a call can ask for the chat to show its review step, and so the most answers that step lists. */
+export const MAX_REVIEWED_ANSWERS = 20;
+
+/** The longest answer a review step can list, as the terminal shows it, in characters. */
+export const MAX_REVIEWED_ANSWER_LENGTH = 10_000;
+
 type Entry = Readonly<Record<string, unknown>>;
 
 function isRecord(value: unknown): value is Entry {
@@ -161,6 +167,100 @@ export function questionShownOn(questions: readonly ChatQuestion[], screen: stri
   return candidates.size === 1 ? ([...candidates][0] ?? null) : null;
 }
 
+/** The person's answers to a call's questions as the terminal lists them before they submit them. */
+export interface QuestionReview {
+  /** Each question's answer in the call's order, as the terminal lists it, or `null` where it isn't answered yet. */
+  answers: (string | null)[];
+  /** The number of the row that submits the answers. */
+  submitNumber: number;
+}
+
+const SUBMIT_ROW = /^\s*(?:❯\s*)?(\d)\.\s+Submit answers\s*$/u;
+const CANCEL_ROW = /^\s*(?:❯\s*)?\d\.\s+Cancel\s*$/u;
+const KEYS_HINT_START = '↑/↓';
+const TAB_BAR_END = 'Submit';
+const NOT_ANSWERED = 'Not answered';
+
+function isBlank(line: string | undefined): boolean {
+  return line === undefined || line.trim() === '';
+}
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+/** Whether the tab bar above a review lists `headers` in order, then Submit, as the tabs Claude Code shows. */
+function isTabBarOf(line: string, headers: readonly string[]): boolean {
+  const tabs = line.trim();
+  if (!tabs.endsWith(TAB_BAR_END)) return false;
+  let cursor = 0;
+  return headers.every((header) => {
+    const found = tabs.indexOf(header, cursor);
+    cursor = found + header.length;
+    return found >= 0;
+  });
+}
+
+/**
+ * Reads the answer rows `block` lists for `headers`, in order: each tag's row at the tab bar's indent, `tagIndent`,
+ * and the lines a long answer wraps onto indented to where its answer starts. Any other line, or a tag out of order,
+ * means the rows aren't these questions' answers.
+ */
+function answersOf(block: readonly string[], headers: readonly string[], tagIndent: number): (string | null)[] | null {
+  const answers: string[][] = [];
+  let answerColumn = -1;
+  for (const line of block) {
+    const indent = indentOf(line);
+    const label = `${headers[answers.length] ?? ''}:`;
+    if (indent === tagIndent && answers.length < headers.length && line.trimStart().startsWith(label)) {
+      const afterLabel = line.slice(indent + label.length);
+      answerColumn = indent + label.length + indentOf(afterLabel);
+      answers.push([afterLabel.trim()]);
+    } else if (indent === answerColumn && answers.length > 0) {
+      answers.at(-1)?.push(line.trim());
+    } else {
+      return null;
+    }
+  }
+  if (answers.length !== headers.length) return null;
+  return answers.map((parts) => {
+    const answer = parts.join(' ').trim();
+    return answer === NOT_ANSWERED ? null : answer;
+  });
+}
+
+/**
+ * The step after a call's last question, where the terminal lists the person's answers by each question's tag and
+ * offers to submit or cancel them, as Claude Code 2.1 shows it for a call of two or more questions; or `null` when
+ * the screen doesn't show it for these questions. From the bottom up it must be: the keys hint and nothing else below
+ * the Submit and Cancel rows, so a prompt below, or a step quoted in Claude's text, can't pass for it; one row for each of the call's tags in order, and the
+ * lines their answers wrap onto; and above them the tab bar naming the same tags, so another call's review, or one
+ * quoted in Claude's text, doesn't count. A call with a question that has no tag can't be told apart, so none counts.
+ */
+export function reviewShownOn(questions: readonly ChatQuestion[], screen: string): QuestionReview | null {
+  const headers = questions.flatMap((question) => (question.header === null ? [] : [question.header]));
+  const isReviewable = questions.length >= 2 && questions.length <= MAX_REVIEWED_ANSWERS;
+  if (!isReviewable || headers.length !== questions.length) return null;
+  const lines = screen.split('\n');
+  const submitAt = lines.findLastIndex((line) => SUBMIT_ROW.test(line));
+  if (submitAt < 0) return null;
+  const submitNumber = Number(SUBMIT_ROW.exec(lines[submitAt] ?? '')?.[1]);
+  const [cancelRow, ...below] = lines.slice(submitAt + 1).filter((line) => !isBlank(line));
+  const [hint, ...rest] = below;
+  const isOnlyHintBelow = hint !== undefined && hint.trim().startsWith(KEYS_HINT_START) && rest.length === 0;
+  if (cancelRow === undefined || !CANCEL_ROW.test(cancelRow) || !isOnlyHintBelow) return null;
+  let blockEnd = submitAt;
+  while (blockEnd > 0 && isBlank(lines[blockEnd - 1])) blockEnd -= 1;
+  let blockStart = blockEnd;
+  while (blockStart > 0 && !isBlank(lines[blockStart - 1])) blockStart -= 1;
+  let tabBarAt = blockStart - 1;
+  while (tabBarAt >= 0 && isBlank(lines[tabBarAt])) tabBarAt -= 1;
+  const tabBar = lines[tabBarAt];
+  if (tabBar === undefined || !isTabBarOf(tabBar, headers)) return null;
+  const answers = answersOf(lines.slice(blockStart, blockEnd), headers, indentOf(tabBar));
+  return answers === null ? null : { answers, submitNumber };
+}
+
 /** Whether a question's answers can be picked from the chat: one answer each, few enough to pick by number. */
 export function isQuestionPickable(question: ChatQuestion): boolean {
   return !question.isMultiSelect && question.options.length <= MAX_PICKABLE_OPTIONS;
@@ -168,15 +268,20 @@ export function isQuestionPickable(question: ChatQuestion): boolean {
 
 /**
  * How the person answers a question: by picking one of Claude's answers, in their own words, or by declining it, as
- * Esc does in the terminal (ADR 0042).
+ * Esc does in the terminal (ADR 0042). At the review step of a call of several questions, they submit the answers
+ * the card showed them, as the terminal listed them, or decline the call (ADR 0044).
  */
-export type QuestionChoice = { kind: 'option'; index: number } | { kind: 'own'; text: string } | { kind: 'decline' };
+export type QuestionChoice =
+  | { kind: 'option'; index: number }
+  | { kind: 'own'; text: string }
+  | { kind: 'decline' }
+  | { kind: 'submit'; answers: (string | null)[] };
 
 /** An answer to one of the questions in a question tool call, as the chat sends it to main. */
 export interface QuestionAnswerRequest {
   /** The question tool call's id, so an answer can't land on a later question the person never saw. */
   toolUseId: string;
-  /** Which of the call's questions it answers. */
+  /** Which of the call's questions it answers, or the call's question count for its review step (ADR 0044). */
   questionIndex: number;
   choice: QuestionChoice;
 }
