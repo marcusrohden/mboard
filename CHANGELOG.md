@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.36.1](https://github.com/marcusrohden/mboard/compare/v0.36.0...v0.36.1) (2026-12-15)
+
+### Bug Fixes
+
+* keep the chat drawer open on Esc, which acts only within the chat ([#80](https://github.com/marcusrohden/mboard/pull/80)) ([1ba98fc](https://github.com/marcusrohden/mboard/commit/1ba98fc45d688b9e6bb04c07e856b18092d61d5d))
+
 ## [0.36.0](https://github.com/marcusrohden/mboard/compare/v0.35.0...v0.36.0) (2026-12-15)
 
 ### Features
