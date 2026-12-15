@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.43.0](https://github.com/marcusrohden/mboard/compare/v0.42.0...v0.43.0) (2026-12-15)
+
+### Features
+
+* hide agents from the Agents view with an eye, and show them again ([#88](https://github.com/marcusrohden/mboard/pull/88)) ([b535c9b](https://github.com/marcusrohden/mboard/commit/b535c9bf3323c83338523ab6f8dae721fa26f4cb))
+
 ## [0.42.0](https://github.com/marcusrohden/mboard/compare/v0.41.0...v0.42.0) (2026-12-15)
 
 ### Features
