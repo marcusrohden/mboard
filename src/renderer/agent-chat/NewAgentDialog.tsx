@@ -38,7 +38,7 @@ interface NewAgentDialogProps {
 
 /** The first message offered for an agent on `task` or on its own, in `project`'s folder or the default one. */
 function offeredMessage(task: Task | null, project: string | null, defaultFolder: string | null): string {
-  if (task !== null) return taskAgentMessage(task, defaultFolder, project !== null);
+  if (task !== null) return taskAgentMessage(task, defaultFolder, project);
   return project === null ? firstAgentMessage(defaultFolder) : projectAgentMessage(project);
 }
 
@@ -71,6 +71,7 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
   const [isMessageEdited, setIsMessageEdited] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [isStarting, setIsStarting] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const taskWhenOpened = useRef(task);
 
   useEffect(() => {
@@ -79,7 +80,7 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
       .getAgentStartChoices()
       .then((loaded) => {
         if (!isCurrent) return;
-        setChoices(loaded);
+        setChoices((current) => current ?? loaded);
         setConfigDir((current) => current || (loaded.configDir ?? loaded.configDirs[0]?.path ?? ''));
         setPickedFolder((current) => current ?? loaded.folder);
       })
@@ -101,13 +102,28 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
   const workspace = choices?.workspaces.find((each) => each.id === home?.workspaceId) ?? null;
   const folder = project === null ? pickedFolder : (home?.folder ?? null);
   const startConfig = workspace?.configDir ?? configDir;
+  const isWorkspaceGone =
+    workspace !== null && choices !== null && !choices.configDirs.some((dir) => dir.path === workspace.configDir);
+  const workspaceGoneProblem = `mboard doesn't read the Claude config folder of ${workspace?.name ?? 'this workspace'} any more. Choose another workspace, or none.`;
 
   async function update(change: (api: MboardApi) => Promise<AgentStartChoices>): Promise<void> {
+    setIsSaving(true);
     try {
       setChoices(await change(getMboardApi()));
       setProblem(null);
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  /** Reads the choices again, as Settings may have changed a project's folder or workspace meanwhile. */
+  async function reloadChoices(): Promise<void> {
+    try {
+      setChoices(await getMboardApi().getAgentStartChoices());
+    } catch (error) {
+      console.error('mboard could not read the choices for new agents again:', error);
     }
   }
 
@@ -128,6 +144,10 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
 
   async function start(): Promise<void> {
     if (isStarting) return;
+    if (isWorkspaceGone) {
+      setProblem(workspaceGoneProblem);
+      return;
+    }
     if (folder === null || message.trim() === '') {
       setProblem(
         folder === null
@@ -155,6 +175,7 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error));
       setIsStarting(false);
+      void reloadChoices();
     }
   }
 
@@ -214,16 +235,22 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
             <select
               id={workspaceId}
               value={workspace?.id ?? ''}
-              disabled={isStarting}
+              disabled={isStarting || isSaving}
+              aria-describedby={isWorkspaceGone ? `${workspaceId}-gone` : undefined}
               onChange={(event) => void update((api) => api.setProjectWorkspace(project, event.target.value || null))}
             >
               <option value="">No workspace: choose a Claude config below</option>
               {choices.workspaces.map((each) => (
                 <option key={each.id} value={each.id}>
-                  {`${each.name} (${choices.configDirs.find((dir) => dir.path === each.configDir)?.label ?? each.configDir})`}
+                  {`${each.name} (${choices.configDirs.find((dir) => dir.path === each.configDir)?.label ?? `${each.configDir}, not found`})`}
                 </option>
               ))}
             </select>
+            {isWorkspaceGone && (
+              <p id={`${workspaceId}-gone`} className={fields.error}>
+                {workspaceGoneProblem}
+              </p>
+            )}
           </div>
         )}
         {workspace === null && (
@@ -285,7 +312,7 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
           <Button
             variant="primary"
             shortcut="confirm"
-            disabled={isStarting || hasNoConfig}
+            disabled={isStarting || hasNoConfig || isWorkspaceGone}
             onClick={() => void start()}
           >
             Start

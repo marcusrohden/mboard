@@ -82,6 +82,7 @@ export interface AgentStartChoices {
  */
 export interface AgentStartRequest {
   folder: string;
+  /** The Claude config folder to run under, unless the agent's project has a workspace, whose config wins. */
   configDir: string;
   message: string;
   taskTitle: string | null;
@@ -266,20 +267,19 @@ export function projectAgentMessage(project: string): string {
 }
 
 /**
- * The first message a new agent for `task` is offered: the project question, or, for an agent started in the task's
- * project folder (`startsInProject`), that it is there; then the task's title, project and description, without
+ * The first message a new agent for `task` is offered: the project question, or, for an agent started in a project's
+ * folder (`startProject`), that it is there; then the task's title, project and description, without
  * control characters and cut to fit the chat's length limit, so it can be sent as it is.
  */
 export function taskAgentMessage(
   task: Pick<Task, 'title' | 'project' | 'description'>,
   folder: string | null,
-  startsInProject = false,
+  startProject: string | null = null,
 ): string {
   const lines = [`Then work on this task from my board.`, '', `Task: ${task.title}`];
   if (task.project !== null) lines.push(`Project: ${task.project}`);
   if (task.description.trim() !== '') lines.push('', task.description.trim());
-  const opening =
-    startsInProject && task.project !== null ? projectAgentMessage(task.project) : firstAgentMessage(folder);
+  const opening = startProject === null ? firstAgentMessage(folder) : projectAgentMessage(startProject);
   const message = withoutControlCharacters(`${opening}\n\n${lines.join('\n')}`);
   return message.length > MAX_CHAT_MESSAGE_LENGTH ? `${message.slice(0, MAX_CHAT_MESSAGE_LENGTH - 1)}…` : message;
 }

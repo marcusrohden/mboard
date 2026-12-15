@@ -1,9 +1,10 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { viewPreferences } from '../view-preferences/view-preferences';
 import { describe, expect, it } from 'vitest';
-import { emptyAgentSessionActivity, firstAgentMessage } from '../../domain';
+import { emptyAgentSessionActivity, firstAgentMessage, projectAgentMessage } from '../../domain';
 import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { buildTask } from '../testing/builders';
+import type { AgentStartChoices } from '../../shared/contract';
 import { answerMoveComment } from '../testing/move-comment';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
@@ -50,7 +51,10 @@ const TASKS = () => [
   buildTask({ title: 'All done', status: 'Done' }),
 ];
 
-async function renderWithStartFolder(options: Parameters<typeof renderBoard>[0] = {}) {
+async function renderWithStartFolder(
+  options: Parameters<typeof renderBoard>[0] = {},
+  projects: AgentStartChoices['projects'] = {},
+) {
   const rendered = await renderBoard({ tasks: TASKS(), agentSessions: snapshot(), ...options });
   rendered.fake.api.getAgentStartChoices.mockResolvedValue({
     configDirs: [
@@ -58,9 +62,9 @@ async function renderWithStartFolder(options: Parameters<typeof renderBoard>[0] 
       { path: '/Users/me/.claude-work', label: '~/.claude-work' },
     ],
     folder: PROJECTS,
-    configDir: '/Users/me/.claude-work',
-    workspaces: [],
-    projects: {},
+    configDir: '/Users/me/.claude',
+    workspaces: [{ id: 'workspace-work', name: 'Work', configDir: '/Users/me/.claude-work' }],
+    projects,
   });
   return rendered;
 }
@@ -77,7 +81,7 @@ describe('starting an agent on a task', () => {
     expect(within(taskCard('All done')).queryByRole('button', { name: 'Start agent' })).toBeNull();
   });
 
-  it('opens New agent with the default folder, the last config and the task in the first message, then moves the task to In progress', async () => {
+  it('opens New agent on the task’s project, and with none chosen uses the default folder, the last config and the task, then moves the task to In progress', async () => {
     const { fake, user } = await renderWithStartFolder();
     await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
@@ -88,9 +92,7 @@ describe('starting an agent on a task', () => {
     expect(message.value).toContain('Task: Fix login');
     expect(message.value).toContain('Users get logged out.');
     expect(dialog.getByText(PROJECTS)).toBeTruthy();
-    expect((dialog.getByRole('combobox', { name: 'Claude config' }) as HTMLSelectElement).value).toBe(
-      '/Users/me/.claude-work',
-    );
+    await user.selectOptions(dialog.getByRole('combobox', { name: 'Claude config' }), '/Users/me/.claude-work');
 
     await user.click(dialog.getByRole('button', { name: /^Start/ }));
 
@@ -105,6 +107,51 @@ describe('starting an agent on a task', () => {
       expect(fake.api.moveTask).toHaveBeenCalledWith('tasks/Fix login.md', 'In progress', expect.anything(), null),
     );
     expect(await screen.findByRole('complementary', { name: /^Chat with/ })).toBeTruthy();
+  });
+
+  it('starts an agent on the task’s project in its kept folder under its workspace, saying so in the first message', async () => {
+    const { fake, user } = await renderWithStartFolder(
+      {},
+      {
+        Acme: { folder: '/Users/me/Projects/acme', workspaceId: 'workspace-work' },
+      },
+    );
+    await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
+    const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(message.value.startsWith(projectAgentMessage('Acme'))).toBe(true));
+    expect(document.activeElement).toBe(dialog.getByRole('combobox', { name: 'Project' }));
+    expect(dialog.getByText('/Users/me/Projects/acme')).toBeTruthy();
+    expect(dialog.queryByRole('combobox', { name: 'Claude config' })).toBeNull();
+
+    await user.click(dialog.getByRole('button', { name: /^Start/ }));
+    expect(fake.api.startAgent).toHaveBeenCalledWith({
+      folder: '/Users/me/Projects/acme',
+      configDir: '/Users/me/.claude-work',
+      message: message.value,
+      taskTitle: 'Fix login',
+      project: 'Acme',
+    });
+  });
+
+  it('asks for the folder of a project that has none before starting, and follows the project until the message is edited', async () => {
+    const { fake, user } = await renderWithStartFolder();
+    await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
+    const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(message.value.startsWith(projectAgentMessage('Acme'))).toBe(true));
+    await user.click(dialog.getByRole('button', { name: /^Start/ }));
+    expect(dialog.getByRole('alert').textContent).toBe('Choose the folder of Acme first.');
+    expect(fake.api.startAgent).not.toHaveBeenCalled();
+    expect(fake.api.moveTask).not.toHaveBeenCalled();
+
+    await user.selectOptions(dialog.getByRole('combobox', { name: 'Project' }), '');
+    await waitFor(() => expect(message.value.startsWith(firstAgentMessage(PROJECTS))).toBe(true));
+    expect(dialog.getByText(PROJECTS)).toBeTruthy();
+    await user.type(message, ' Be quick.');
+    await user.selectOptions(dialog.getByRole('combobox', { name: 'Project' }), 'Acme');
+    expect(message.value.endsWith(' Be quick.')).toBe(true);
+    expect(message.value.startsWith(firstAgentMessage(PROJECTS))).toBe(true);
   });
 
   it('asks for the move comment when the task comes back from Internal', async () => {
