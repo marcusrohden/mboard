@@ -600,6 +600,74 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
+  describe('ticking from a cursor not on Claude’s answers', () => {
+    const setUp = async (
+      cursor: number,
+      onKey: (prompt: { ticked: boolean[]; cursor: number }, key: string) => void,
+    ) => {
+      const fake = fakeHerdr('blocked');
+      await appendFile(transcript, askLine('Which layouts?', ['City', 'HQ'], true));
+      const prompt = { ticked: [false, false], cursor };
+      const draw = (): void => {
+        const row = (number: number, text: string) => `${prompt.cursor === number ? '❯' : ' '} ${number}. ${text}`;
+        fake.terminal.screen = [
+          'Which layouts?',
+          ...['City', 'HQ'].map((label, index) => row(index + 1, `[${prompt.ticked[index] ? '✔' : ' '}] ${label}`)),
+          row(3, '[ ] Type something else'),
+          `${prompt.cursor === 4 ? '❯' : ' '}    Next`,
+          '',
+          '↑/↓ to navigate · enter to confirm · esc to cancel',
+        ].join('\n');
+      };
+      fake.terminal.onKeys = ([key]) => {
+        if (key !== undefined) onKey(prompt, key);
+        draw();
+      };
+      draw();
+      const chat = createService(fake);
+      await chat.watch(KEY());
+      const tick = (indexes: number[]) =>
+        chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'options', indexes } });
+      return { fake, prompt, chat, tick };
+    };
+    const digitsTick = (prompt: { ticked: boolean[]; cursor: number }, key: string): void => {
+      if (key === '1' || key === '2') prompt.ticked[Number(key) - 1] = !prompt.ticked[Number(key) - 1];
+    };
+
+    it('ticks and moves on with the cursor already on Next, as after an Enter the terminal let go', async () => {
+      const { fake, prompt, chat, tick } = await setUp(4, digitsTick);
+      await tick([0, 1]);
+      expect(fake.pressed).toEqual([['1'], ['2'], ['enter']]);
+      expect(prompt.ticked).toEqual([true, true]);
+      chat.close();
+    });
+
+    it('stops without a digit when Up didn’t take the cursor off the own row', async () => {
+      const { fake, chat, tick } = await setUp(3, digitsTick);
+      await expect(tick([0])).rejects.toThrow(ChatMessage.screenChanged);
+      expect(fake.pressed).toEqual([['up']]);
+      chat.close();
+    });
+
+    it('stops ticking when the cursor moves between digits, so no digit lands on the own row', async () => {
+      const { fake, chat, tick } = await setUp(2, (prompt, key) => {
+        digitsTick(prompt, key);
+        if (key === '1') prompt.cursor = 3;
+      });
+      await expect(tick([0, 1])).rejects.toThrow(ChatMessage.screenChanged);
+      expect(fake.pressed).toEqual([['1']]);
+      chat.close();
+    });
+
+    it('gives up without Enter when Down never moves the cursor', async () => {
+      const { fake, chat, tick } = await setUp(1, digitsTick);
+      await expect(tick([0])).rejects.toThrow(ChatMessage.screenChanged);
+      expect(fake.pressed.at(-1)).toEqual(['down']);
+      expect(fake.pressed).not.toContainEqual(['enter']);
+      chat.close();
+    });
+  });
+
   it('stops ticking, without moving on, when the terminal doesn’t show the ticks it expects', async () => {
     const fake = fakeHerdr('blocked');
     await appendFile(transcript, askLine('Which layouts?', ['City', 'HQ'], true));

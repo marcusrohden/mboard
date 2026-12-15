@@ -1,4 +1,5 @@
 import type { FolderChoice, InvokeMethod, MboardInvokeApi } from '../../shared/contract';
+import { normaliseProject } from '../../domain';
 import { isFileSystemError } from '../fs/fs-errors';
 import type {
   AgeThresholdsSetting,
@@ -153,7 +154,8 @@ function boardHandlers(dependencies: InvokeHandlerDependencies) {
       const [from, to] = expectArguments(args, 2);
       const project = readProjectName(from);
       const rename = await board.renameProject(project, readProjectName(to));
-      await dependencies.agentStarter.renameProject(project, rename.project).catch((error: unknown) => {
+      const renamedFrom = normaliseProject(project) ?? project;
+      await dependencies.agentStarter.renameProject(renamedFrom, rename.project).catch((error: unknown) => {
         console.error('mboard could not move the renamed project’s folder and workspace:', error);
       });
       return rename;

@@ -373,11 +373,11 @@ export class AgentChatService {
    * person would at the terminal (ADR 0049): each answer's digit ticks or unticks it, from the ticks the terminal shows;
    * then, once the terminal shows exactly those ticked, the cursor goes down to Next or Submit and Enter presses it.
    * A cursor resting on the row for one's own answer with nothing written there, as after a key the terminal let go, is
-   * moved up off it first, since a digit there would be typed as text. It presses nothing while that row is ticked, as
-   * when the person wrote their own answer at the terminal, or when no row shows the cursor. It reads the screen after
-   * every key, presses down again when the terminal let one go, and stops rather than press on a screen it doesn't
-   * expect, so the terminal may be left with some answers ticked but never moves on with answers the person didn't
-   * choose.
+   * moved up off it first, since a digit there would be typed as text; one already on Next or Submit stays there. It
+   * presses nothing while that row is ticked, as when the person wrote their own answer at the terminal, or when no row
+   * shows the cursor. It reads the screen after every key, stops when a digit moved the cursor, presses down again only
+   * when two reads agree the terminal let one go, and stops rather than press on a screen it doesn't expect, so the
+   * terminal may be left with some answers ticked but never moves on with answers the person didn't choose.
    */
   async #tickAnswers(
     agent: HerdrAgent,
@@ -407,17 +407,26 @@ export class AgentChatService {
     const isWanted = (ticks: TicksShown): boolean =>
       !ticks.isOwnTicked && digitsToTick(ticks.ticked, wanted).length === 0;
 
+    const pressDown = async (from: TicksShown): Promise<TicksShown> => {
+      const moved = await press('down');
+      if (moved.cursorRow !== from.cursorRow) return moved;
+      await this.#pause();
+      return readTicks();
+    };
+
     let shown = await readTicks();
     if (shown.isOwnTicked) throw new Error(ChatMessage.ownAnswerAtTerminal);
     if (shown.cursorRow === ownRow) shown = await press('up');
-    if (shown.isOwnTicked || shown.cursorRow === null || shown.cursorRow >= ownRow) {
-      throw new Error(ChatMessage.screenChanged);
+    const cursor = shown.cursorRow;
+    if (shown.isOwnTicked || cursor === null || cursor === ownRow) throw new Error(ChatMessage.screenChanged);
+    for (const digit of digitsToTick(shown.ticked, wanted)) {
+      shown = await press(numberKey(digit));
+      if (shown.cursorRow !== cursor) throw new Error(ChatMessage.screenChanged);
     }
-    for (const digit of digitsToTick(shown.ticked, wanted)) shown = await press(numberKey(digit));
     for (let steps = 0; shown.cursorRow !== confirmRow; steps += 1) {
       const isOnTheWay = shown.cursorRow !== null && shown.cursorRow < confirmRow;
-      if (!isWanted(shown) || !isOnTheWay || steps > confirmRow) throw new Error(ChatMessage.screenChanged);
-      shown = await press('down');
+      if (!isWanted(shown) || !isOnTheWay || steps >= confirmRow) throw new Error(ChatMessage.screenChanged);
+      shown = await pressDown(shown);
     }
     if (!isWanted(shown)) throw new Error(ChatMessage.screenChanged);
     await this.#sendKeys(agent, ['enter']);

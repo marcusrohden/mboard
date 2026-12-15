@@ -335,6 +335,12 @@ describe('createInvokeHandlers', () => {
     expect(dependencies.agentStarter.renameProject).toHaveBeenCalledWith('Acme', 'Globex');
   });
 
+  it('moves the project’s folder and workspace from the name the board matched, spaces run together', async () => {
+    const { dependencies } = fakeDependencies();
+    await createInvokeHandlers(dependencies).renameProject('  Acme   Corp ', 'Globex');
+    expect(dependencies.agentStarter.renameProject).toHaveBeenCalledWith('Acme Corp', 'Globex');
+  });
+
   it('keeps the board’s rename when moving the project’s folder and workspace fails', async () => {
     const { dependencies } = fakeDependencies();
     vi.mocked(dependencies.agentStarter.renameProject).mockRejectedValueOnce(new Error('disk full'));

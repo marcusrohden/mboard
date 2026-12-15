@@ -324,10 +324,10 @@ export class AgentStarter {
    * without regard to case. A project `to` that already has a home keeps it, taking from `from`'s only what it lacks.
    */
   async renameProject(from: string, to: string): Promise<AgentStartChoices> {
-    await this.#edits.run(async () => {
+    const isMoved = await this.#edits.run(async () => {
       const { projects } = await this.#options.settings.read();
       const moving = projectHomeOf(projects, from);
-      if (moving === null || from.toLowerCase() === to.toLowerCase()) return;
+      if (moving === null || from.toLowerCase() === to.toLowerCase()) return false;
       const fromKey = Object.keys(projects).find((known) => known.toLowerCase() === from.toLowerCase()) ?? from;
       const { [fromKey]: _moved, ...rest } = projects;
       const merged = withHome(rest, to, (kept) => ({
@@ -335,8 +335,9 @@ export class AgentStarter {
         workspaceId: kept.workspaceId ?? moving.workspaceId,
       }));
       await this.#options.settings.update({ projects: merged });
+      return true;
     });
-    this.#announce();
+    if (isMoved) this.#announce();
     return this.choices();
   }
 

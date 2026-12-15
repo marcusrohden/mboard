@@ -12,8 +12,11 @@ Claude Code 2.1.347, checked in a real session: a digit with the cursor on that 
 ## Decision
 
 - **Only a ticked own-answer row means an own answer is under way.** Main still presses nothing then, and says so.
-- **A cursor resting on that row with nothing written is moved up off it first**, then main ticks as before. If the cursor is still on that row, or below it, main stops without ticking.
-- **Main reads the screen after every key**, digit or Down. It presses Down again while the cursor is short of Next or Submit, at most once per row. It presses Enter only with the cursor on Next or Submit and just the chosen answers ticked. Otherwise it stops, saying the screen changed, as before.
+- **A cursor resting on that row with nothing written is moved up off it first**, then main ticks as before. If the cursor is still on that row, main stops without ticking. A cursor already on Next or Submit, as after an Enter the terminal let go, stays there: digits tick without moving it.
+- **Main reads the screen after every key**, digit or Down.
+  - It stops if a digit moved the cursor, so no digit can land on the own-answer row.
+  - It presses Down again while the cursor is short of Next or Submit, but only once a second read, after another pause, agrees the cursor didn't move. That way a slow redraw isn't taken for a dropped key. It presses Down at most as many times as there are rows to Next.
+  - It presses Enter only with the cursor on Next or Submit and just the chosen answers ticked. Otherwise it stops, saying the screen changed, as before.
 
 ## Consequences
 

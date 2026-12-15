@@ -244,6 +244,17 @@ describe('AgentStarter', () => {
     expect(Object.keys(settings.saved.projects)).toEqual(['Notes']);
   });
 
+  it('keeps a home where it is, telling no one, for a rename that only changes case or a project without a home', async () => {
+    const { starter, settings } = createStarter(fakeHerdr());
+    await starter.chooseProjectFolder('mboard');
+    const heard: string[] = [];
+    starter.onChoicesChange(() => heard.push('changed'));
+    await starter.renameProject('mboard', 'MBoard');
+    await starter.renameProject('Unknown', 'Other');
+    expect(Object.keys(settings.saved.projects)).toEqual(['mboard']);
+    expect(heard).toEqual([]);
+  });
+
   it('keeps nothing for a project when the person cancels the folder picker', async () => {
     const { starter, settings } = createStarter(fakeHerdr(), { pickFolder: async () => null });
     await starter.chooseProjectFolder('mboard');
