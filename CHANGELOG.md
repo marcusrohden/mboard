@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.36.0](https://github.com/marcusrohden/mboard/compare/v0.35.0...v0.36.0) (2026-12-15)
+
+### Features
+
+* submit the answers to several questions from a card ([#79](https://github.com/marcusrohden/mboard/pull/79)) ([ce4de33](https://github.com/marcusrohden/mboard/commit/ce4de3352d7d94afd663739d7fb9690376e7fe6e))
+
 ## [0.35.0](https://github.com/marcusrohden/mboard/compare/v0.34.0...v0.35.0) (2026-12-15)
 
 ### Features
