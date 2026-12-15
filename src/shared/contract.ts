@@ -4,6 +4,9 @@ import type {
   AgentStartChoices,
   AgentStartRequest,
   AgentWorkspaceDraft,
+  OrchestratedStart,
+  OrchestratorPlan,
+  PlacedAgent,
   AgentStartResult,
   AgentPromptDraft,
   AgentPromptId,
@@ -35,6 +38,9 @@ import type {
 
 export type {
   AgeThresholds,
+  OrchestratedStart,
+  OrchestratorPlan,
+  PlacedAgent,
   ViewPreferenceKey,
   ViewPreferences,
   AgentPrompt,
@@ -342,6 +348,16 @@ export interface MboardInvokeApi {
    * config folders, and sends it the first message. Rejects with what to fix when it can't.
    */
   startAgent(request: AgentStartRequest): Promise<AgentStartResult>;
+  /**
+   * Asks Claude which agents `request` calls for, from the board's projects, with where each would start, starting
+   * nothing (ADR 0054). Rejects with what to fix when it can't plan.
+   */
+  planAgents(request: string): Promise<OrchestratorPlan>;
+  /**
+   * Starts each planned agent on its project, one after another, as the plan showed it, and says how each went: one
+   * whose folder or config changed since planning isn't started.
+   */
+  startPlannedAgents(agents: PlacedAgent[]): Promise<OrchestratedStart[]>;
 
   getAppUpdateStatus(): Promise<AppUpdateStatus>;
   checkForAppUpdate(): Promise<AppUpdateStatus>;
@@ -500,6 +516,8 @@ export const IPC = {
     setProjectWorkspace: 'agents:setProjectWorkspace',
     forgetProjectHome: 'agents:forgetProjectHome',
     startAgent: 'agents:startAgent',
+    planAgents: 'agents:planAgents',
+    startPlannedAgents: 'agents:startPlannedAgents',
     getAppUpdateStatus: 'app:getAppUpdateStatus',
     checkForAppUpdate: 'app:checkForAppUpdate',
     installAppUpdate: 'app:installAppUpdate',

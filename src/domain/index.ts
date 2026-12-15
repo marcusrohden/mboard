@@ -36,3 +36,4 @@ export * from './dockerContainers';
 export * from './slashCommands';
 export * from './questionHook';
 export * from './viewPreferences';
+export * from './orchestrator';

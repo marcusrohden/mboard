@@ -10,6 +10,7 @@ import { useAgentColours } from '../agent-city/use-agent-colours';
 import { AGENT_SHORTCUT_COUNT, agentShortcut } from '../shortcuts/keymap';
 import { useShortcuts } from '../shortcuts/shortcuts';
 import { AgentSessionCard } from './AgentSessionCard';
+import { OrchestratorBox } from '../orchestrator/OrchestratorBox';
 import { ColumnTasks } from './ColumnTasks';
 import { useHiddenAgents } from './hidden-agents';
 import { IdleAgentRow } from './IdleAgentRow';
@@ -181,7 +182,10 @@ export function AgentsView({
     openChat(picked.session.key, agentKey);
   };
   const columnTasksBox = (
-    <ColumnTasks tasks={tasks} today={today} onOpen={onOpenTask} onStartAgent={(id) => onNewAgent(id)} />
+    <>
+      <ColumnTasks tasks={tasks} today={today} onOpen={onOpenTask} onStartAgent={(id) => onNewAgent(id)} />
+      <OrchestratorBox onStarted={(key) => openChat(key)} />
+    </>
   );
   const liveAgentsActions = (
     <>
