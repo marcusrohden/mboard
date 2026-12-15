@@ -7,6 +7,7 @@ import {
   configDirLabel,
   hasControlCharacters,
   herdrAgentName,
+  isEmptyProjectHome,
   type AgentStartChoices,
   type AgentStartRequest,
   type AgentStartResult,
@@ -14,6 +15,7 @@ import {
   type AgentWorkspaceDraft,
   type ProjectHome,
   MAX_WORKSPACES,
+  projectFirstMessage,
   projectHomeOf,
   suggestedWorkspaces,
   workspaceName,
@@ -55,7 +57,7 @@ export interface AgentStarterOptions {
 
 /**
  * `projects` with `project`'s home changed by `change`, matched without regard to case and kept under the name it
- * was first kept by. A home left with neither a folder nor a workspace is dropped.
+ * was first kept by. A home left with no folder, workspace or first message is dropped.
  */
 function withHome(
   projects: Readonly<Record<string, ProjectHome>>,
@@ -64,9 +66,9 @@ function withHome(
 ): Record<string, ProjectHome> {
   const key = Object.keys(projects).find((known) => known.toLowerCase() === project.toLowerCase()) ?? project;
   const current = Object.hasOwn(projects, key) ? projects[key] : undefined;
-  const next = change(current ?? { folder: null, workspaceId: null });
+  const next = change(current ?? { folder: null, workspaceId: null, firstMessage: null });
   const { [key]: _previous, ...rest } = projects;
-  return next.folder === null && next.workspaceId === null ? rest : { ...rest, [key]: next };
+  return isEmptyProjectHome(next) ? rest : { ...rest, [key]: next };
 }
 
 const DEFAULTS = { startTimeoutMs: 60_000, readyTimeoutMs: 5 * 60_000, sessionTimeoutMs: 20_000 };
@@ -248,7 +250,14 @@ export class AgentStarter {
     return this.choices();
   }
 
-  /** Forgets where `project`'s agents start, so the next one asks again. */
+  /** Keeps `message` as the first message New agent offers for `project` (ADR 0055), or none when it is blank. */
+  async setProjectFirstMessage(project: string, message: string | null): Promise<AgentStartChoices> {
+    const firstMessage = projectFirstMessage(message);
+    await this.#editProject(project, (home) => ({ ...home, firstMessage }));
+    return this.choices();
+  }
+
+  /** Forgets where `project`'s agents start and its first message, so the next one asks again. */
   async forgetProject(project: string): Promise<AgentStartChoices> {
     await this.#edits.run(async () => {
       const { projects } = await this.#options.settings.read();

@@ -18,8 +18,8 @@ const CHOICES: AgentStartChoices = {
     { id: 'workspace-april9', name: 'April9', configDir: APRIL9 },
   ],
   projects: {
-    mboard: { folder: '/Users/me/Projects/mboard', workspaceId: 'workspace-personal' },
-    BSA: { folder: '/Users/me/Projects/bsa', workspaceId: 'workspace-april9' },
+    mboard: { folder: '/Users/me/Projects/mboard', workspaceId: 'workspace-personal', firstMessage: null },
+    BSA: { folder: '/Users/me/Projects/bsa', workspaceId: 'workspace-april9', firstMessage: null },
   },
 };
 
@@ -117,8 +117,8 @@ describe('AgentOrchestrator', () => {
   it('starts each agent as the plan showed it, under the config shown even after another agent changed the last one', async () => {
     const { orchestrator, start } = createOrchestrator();
     const homes = structuredClone(CHOICES);
-    homes.projects['3D_models'] = { folder: '/Users/me/Projects/3d', workspaceId: null };
-    CHOICES.projects['3D_models'] = homes.projects['3D_models'];
+    homes.projects['3D_models'] = { folder: '/Users/me/Projects/3d', workspaceId: null, firstMessage: null };
+    CHOICES.projects['3D_models'] = { folder: '/Users/me/Projects/3d', workspaceId: null, firstMessage: null };
     const results = await orchestrator.start([
       placed('BSA', '/Users/me/Projects/bsa', APRIL9),
       placed('3D_models', '/Users/me/Projects/3d', PERSONAL),

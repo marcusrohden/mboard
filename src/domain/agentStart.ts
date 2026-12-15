@@ -103,10 +103,29 @@ export interface AgentWorkspace {
   configDir: string;
 }
 
-/** Where a project's agents start (ADR 0051): its folder, and the workspace whose Claude config they run under. */
+/**
+ * Where a project's agents start (ADR 0051): its folder, and the workspace whose Claude config they run under; and the
+ * first message New agent offers for it, set in Settings (ADR 0055).
+ */
 export interface ProjectHome {
   folder: string | null;
   workspaceId: string | null;
+  firstMessage: string | null;
+}
+
+/** Whether `home` keeps nothing, so it needn't be kept at all. */
+export function isEmptyProjectHome(home: ProjectHome): boolean {
+  return home.folder === null && home.workspaceId === null && home.firstMessage === null;
+}
+
+/**
+ * A project's first message as kept: without control characters but newlines and tabs, cut to the chat's length
+ * limit; `null` for anything else, or one that is blank.
+ */
+export function projectFirstMessage(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const message = withoutControlCharacters(raw).slice(0, MAX_CHAT_MESSAGE_LENGTH);
+  return message.trim() === '' ? null : message;
 }
 
 /**
@@ -200,17 +219,18 @@ function readProjects(raw: unknown, workspaces: readonly AgentWorkspace[] | null
     const folder = readAbsolutePath(home['folder']);
     const workspaceId =
       typeof home['workspaceId'] === 'string' && ids.has(home['workspaceId']) ? home['workspaceId'] : null;
-    if (folder === null && workspaceId === null) return [];
+    const kept = { folder, workspaceId, firstMessage: projectFirstMessage(home['firstMessage']) };
+    if (isEmptyProjectHome(kept)) return [];
     seen.add(project.toLowerCase());
-    return [[project, { folder, workspaceId }]];
+    return [[project, kept]];
   });
   return Object.fromEntries(entries);
 }
 
 /**
  * Reads saved agent start settings. Each one that is missing or isn't valid reads as none: a path that isn't
- * absolute, a workspace without an id, name or absolute config folder, or a project home naming a workspace there
- * isn't.
+ * absolute, a workspace without an id, name or absolute config folder, a project home naming a workspace there
+ * isn't, or a blank first message.
  */
 export function sanitiseAgentStartSettings(raw: unknown): AgentStartSettings {
   const source = isRecord(raw) ? raw : {};
@@ -252,35 +272,59 @@ export function suggestedWorkspaces(configDirs: readonly string[]): AgentWorkspa
   });
 }
 
-/**
- * The first message a new agent is offered, which the person can change: to ask which project to work on, find it
- * (in `folder`, the default folder, when there is one) and work from that project's root folder.
- */
-export function firstAgentMessage(folder: string | null): string {
-  const where = folder === null ? '' : ` in ${folder}`;
-  return `Ask me which project folder to work on. Then find that folder${where} and cd into the project's root folder before doing anything else.`;
-}
-
-/** The first message a new agent for `project` is offered, which the person can change: to work in that project. */
-export function projectAgentMessage(project: string): string {
-  return `You're in the root folder of the project ${project}. Work from here.`;
+/** Projects whose agents start in one workspace, or in none for `workspace: null`. */
+export interface ProjectGroup {
+  workspace: AgentWorkspace | null;
+  projects: string[];
 }
 
 /**
- * The first message a new agent for `task` is offered: the project question, or, for an agent started in a project's
- * folder (`startProject`), that it is there; then the task's title, project and description, without
- * control characters and cut to fit the chat's length limit, so it can be sent as it is.
+ * `projects` grouped by the workspace their agents start in, for choosing one (ADR 0055): a group for each workspace
+ * with projects, in the workspaces' order, then one for the projects without a workspace, or with one there isn't.
+ * Each group's projects are sorted by name; empty groups are left out.
  */
-export function taskAgentMessage(
-  task: Pick<Task, 'title' | 'project' | 'description'>,
-  folder: string | null,
-  startProject: string | null = null,
+export function projectsByWorkspace(
+  projects: readonly string[],
+  homes: Readonly<Record<string, ProjectHome>>,
+  workspaces: readonly AgentWorkspace[],
+): ProjectGroup[] {
+  const sorted = [...projects].sort((a, b) => a.localeCompare(b));
+  const workspaceByProject = new Map(
+    Object.entries(homes).map(([project, home]) => [project.toLowerCase(), home.workspaceId]),
+  );
+  const workspaceOf = (project: string): string | null => workspaceByProject.get(project.toLowerCase()) ?? null;
+  const known = new Set(workspaces.map((workspace) => workspace.id));
+  const grouped: ProjectGroup[] = workspaces.map((workspace) => ({
+    workspace,
+    projects: sorted.filter((project) => workspaceOf(project) === workspace.id),
+  }));
+  grouped.push({
+    workspace: null,
+    projects: sorted.filter((project) => {
+      const id = workspaceOf(project);
+      return id === null || !known.has(id);
+    }),
+  });
+  return grouped.filter((group) => group.projects.length > 0);
+}
+
+/**
+ * The first message a new agent is offered, which the person can change (ADR 0055): its project's first message, set
+ * in Settings, or nothing; then, for an agent on `task`, the task's title, project and description. Without control
+ * characters and cut to fit the chat's length limit, so it can be sent as it is.
+ */
+export function offeredAgentMessage(
+  task: Pick<Task, 'title' | 'project' | 'description'> | null,
+  projectMessage: string | null,
 ): string {
-  const lines = [`Then work on this task from my board.`, '', `Task: ${task.title}`];
+  const opening = projectMessage?.trim() ? projectMessage.trimEnd() : null;
+  if (task === null) return opening ?? '';
+  const lines = [opening === null ? 'Work on this task from my board.' : 'Then work on this task from my board.'];
+  lines.push('', `Task: ${task.title}`);
   if (task.project !== null) lines.push(`Project: ${task.project}`);
   if (task.description.trim() !== '') lines.push('', task.description.trim());
-  const opening = startProject === null ? firstAgentMessage(folder) : projectAgentMessage(startProject);
-  const message = withoutControlCharacters(`${opening}\n\n${lines.join('\n')}`);
+  const body = lines.join('\n');
+  const message = withoutControlCharacters(opening === null ? body : `${opening}\n\n${body}`);
   return message.length > MAX_CHAT_MESSAGE_LENGTH ? `${message.slice(0, MAX_CHAT_MESSAGE_LENGTH - 1)}…` : message;
 }
 

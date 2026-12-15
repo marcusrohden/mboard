@@ -5,13 +5,13 @@ import {
   agentWorkspaceLabel,
   canStartAgentFor,
   configDirLabel,
-  firstAgentMessage,
   herdrAgentName,
-  projectAgentMessage,
+  offeredAgentMessage,
   projectHomeOf,
+  projectsByWorkspace,
   sanitiseAgentStartSettings,
   suggestedWorkspaces,
-  taskAgentMessage,
+  type ProjectHome,
 } from './agentStart';
 import { makeTask } from './testHelpers';
 
@@ -66,41 +66,67 @@ describe('sanitiseAgentStartSettings', () => {
   );
 });
 
-describe('firstAgentMessage', () => {
-  it('asks the agent to find the project in the default folder and work from its root', () => {
-    const message = firstAgentMessage('/Users/me/Projects');
-    expect(message).toContain('Ask me which project folder');
-    expect(message).toContain('/Users/me/Projects');
-    expect(message).toContain("cd into the project's root folder");
+describe('offeredAgentMessage', () => {
+  it('offers nothing for an agent with no project, or a project with no first message', () => {
+    expect(offeredAgentMessage(null, null)).toBe('');
+    expect(offeredAgentMessage(null, '  \n ')).toBe('');
   });
 
-  it('asks without naming a folder when there is no default one', () => {
-    expect(firstAgentMessage(null)).not.toContain(' in /');
+  it('offers the project’s first message as it was written', () => {
+    expect(offeredAgentMessage(null, 'Read the README first.\nThen wait.')).toBe('Read the README first.\nThen wait.');
   });
-});
 
-describe('taskAgentMessage', () => {
-  it('adds the task’s title, project and description after the project question', () => {
+  it('adds the task’s title, project and description after the project’s first message', () => {
     const task = makeTask({ title: 'Fix login', project: 'Acme', description: 'Users get logged out.' });
-    const message = taskAgentMessage(task, '/Users/me/Projects');
-    expect(message.startsWith(firstAgentMessage('/Users/me/Projects'))).toBe(true);
+    const message = offeredAgentMessage(task, 'Use pnpm.');
+    expect(message.startsWith('Use pnpm.\n\nThen work on this task from my board.')).toBe(true);
     expect(message).toContain('Task: Fix login');
     expect(message).toContain('Project: Acme');
     expect(message).toContain('Users get logged out.');
   });
 
-  it('leaves out a project and description the task has none of', () => {
-    const message = taskAgentMessage(makeTask({ title: 'Tidy up', project: null, description: '  ' }), null);
-    expect(message).not.toContain('Project:');
-    expect(message.trimEnd().endsWith('Task: Tidy up')).toBe(true);
+  it('starts with the task for a project without a first message', () => {
+    const message = offeredAgentMessage(makeTask({ title: 'Tidy up', project: null, description: '  ' }), null);
+    expect(message).toBe('Work on this task from my board.\n\nTask: Tidy up');
   });
 
   it('drops control characters and fits the chat’s length limit, so the message can be sent as it is', () => {
     const task = makeTask({ title: 'Big\u0007 one', description: `${'x'.repeat(MAX_CHAT_MESSAGE_LENGTH)}` });
-    const message = taskAgentMessage(task, null);
+    const message = offeredAgentMessage(task, null);
     expect(hasControlCharacters(message)).toBe(false);
     expect(message.length).toBeLessThanOrEqual(MAX_CHAT_MESSAGE_LENGTH);
     expect(message).toContain('Task: Big one');
+  });
+});
+
+describe('projectsByWorkspace', () => {
+  const workspaces = [
+    { id: 'workspace-april9', name: 'April9', configDir: '/Users/me/.claude-april9' },
+    { id: 'workspace-personal', name: 'Personal', configDir: '/Users/me/.claude-personal' },
+    { id: 'workspace-empty', name: 'Empty', configDir: '/Users/me/.claude' },
+  ];
+  const home = (workspaceId: string | null): ProjectHome => ({ folder: null, workspaceId, firstMessage: null });
+
+  it('groups projects by workspace in the workspaces’ order, sorted, then those without one, leaving out empty groups', () => {
+    const groups = projectsByWorkspace(
+      ['mboard', 'BSA', 'Notes', 'Acme', 'Old'],
+      {
+        MBOARD: home('workspace-personal'),
+        BSA: home('workspace-april9'),
+        Acme: home('workspace-april9'),
+        Old: home('workspace-gone'),
+      },
+      workspaces,
+    );
+    expect(groups.map((group) => [group.workspace?.name ?? null, group.projects])).toEqual([
+      ['April9', ['Acme', 'BSA']],
+      ['Personal', ['mboard']],
+      [null, ['Notes', 'Old']],
+    ]);
+  });
+
+  it('gives no groups for no projects', () => {
+    expect(projectsByWorkspace([], {}, workspaces)).toEqual([]);
   });
 });
 
@@ -130,11 +156,14 @@ describe('sanitiseAgentStartSettings, with workspaces and project homes', () => 
           { id: 'workspace-4', name: 'Relative', configDir: 'claude' },
         ],
         projects: {
-          mboard: { folder: '/Users/me/Projects/mboard', workspaceId: 'workspace-1' },
+          mboard: { folder: '/Users/me/Projects/mboard', workspaceId: 'workspace-1', firstMessage: 'Hi\u0007 there' },
           MBoard: { folder: '/Users/me/Other', workspaceId: null },
           ' padded ': { folder: '/Users/me/Padded', workspaceId: null },
           BSA: { folder: 'relative', workspaceId: 'workspace-9' },
-          Notes: { folder: '/Users/me/Notes', workspaceId: null },
+          Notes: { folder: '/Users/me/Notes', workspaceId: null, firstMessage: '   ' },
+          Drafts: { folder: null, workspaceId: null, firstMessage: 'Only a message' },
+          Long: { folder: null, workspaceId: null, firstMessage: 'x'.repeat(MAX_CHAT_MESSAGE_LENGTH + 5) },
+          Odd: { folder: null, workspaceId: null, firstMessage: 42 },
         },
       }),
     ).toEqual({
@@ -142,8 +171,10 @@ describe('sanitiseAgentStartSettings, with workspaces and project homes', () => 
       configDir: null,
       workspaces: [{ id: 'workspace-1', name: 'Personal', configDir: '/Users/me/.claude-personal' }],
       projects: {
-        mboard: { folder: '/Users/me/Projects/mboard', workspaceId: 'workspace-1' },
-        Notes: { folder: '/Users/me/Notes', workspaceId: null },
+        mboard: { folder: '/Users/me/Projects/mboard', workspaceId: 'workspace-1', firstMessage: 'Hi there' },
+        Notes: { folder: '/Users/me/Notes', workspaceId: null, firstMessage: null },
+        Drafts: { folder: null, workspaceId: null, firstMessage: 'Only a message' },
+        Long: { folder: null, workspaceId: null, firstMessage: 'x'.repeat(MAX_CHAT_MESSAGE_LENGTH) },
       },
     });
   });
@@ -164,21 +195,8 @@ describe('sanitiseAgentStartSettings, with workspaces and project homes', () => 
   });
 
   it('finds a project’s home without regard to case', () => {
-    const projects = { mboard: { folder: '/Users/me/mboard', workspaceId: null } };
-    expect(projectHomeOf(projects, 'MBoard')).toEqual({ folder: '/Users/me/mboard', workspaceId: null });
-    expect(projectHomeOf(projects, 'BSA')).toBeNull();
-  });
-});
-
-describe('the first message for an agent on a project', () => {
-  it('says it is in the project’s root folder, with the task’s details for a task, naming the project chosen', () => {
-    expect(projectAgentMessage('mboard')).toBe("You're in the root folder of the project mboard. Work from here.");
-    const task = makeTask({ title: 'Fix login', project: 'Acme', description: '' });
-    const message = taskAgentMessage(task, '/Users/me/Projects', 'mboard');
-    expect(message.startsWith(projectAgentMessage('mboard'))).toBe(true);
-    expect(message).toContain('Task: Fix login');
-    expect(taskAgentMessage(task, '/Users/me/Projects', null).startsWith(firstAgentMessage('/Users/me/Projects'))).toBe(
-      true,
-    );
+    const mboard: ProjectHome = { folder: '/Users/me/mboard', workspaceId: null, firstMessage: null };
+    expect(projectHomeOf({ mboard }, 'MBoard')).toEqual(mboard);
+    expect(projectHomeOf({ mboard }, 'BSA')).toBeNull();
   });
 });

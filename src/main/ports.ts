@@ -397,7 +397,9 @@ export interface AgentStarting {
   chooseProjectFolder(project: string): Promise<AgentStartChoices>;
   /** @throws Error with a user-presentable message when there is no such workspace. */
   setProjectWorkspace(project: string, workspaceId: string | null): Promise<AgentStartChoices>;
-  /** Forgets where `project`'s agents start, so the next one asks again. */
+  /** Keeps the first message New agent offers for `project`, or none for `null` or a blank one. */
+  setProjectFirstMessage(project: string, message: string | null): Promise<AgentStartChoices>;
+  /** Forgets where `project`'s agents start and its first message, so the next one asks again. */
   forgetProject(project: string): Promise<AgentStartChoices>;
   /** @throws Error with a user-presentable message when the agent can't be started. */
   start(request: AgentStartRequest): Promise<AgentStartResult>;

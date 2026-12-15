@@ -341,7 +341,9 @@ export interface MboardInvokeApi {
   chooseProjectFolder(project: string): Promise<AgentStartChoices>;
   /** Keeps the workspace `project`'s agents start in, or none. */
   setProjectWorkspace(project: string, workspaceId: string | null): Promise<AgentStartChoices>;
-  /** Forgets where `project`'s agents start. */
+  /** Keeps the first message New agent offers for `project`, or none for `null` or a blank one (ADR 0055). */
+  setProjectFirstMessage(project: string, message: string | null): Promise<AgentStartChoices>;
+  /** Forgets where `project`'s agents start, and its first message. */
   forgetProjectHome(project: string): Promise<AgentStartChoices>;
   /**
    * Starts Claude in a new Herdr workspace in the default folder or one `pickAgentFolder` returned, under one of the
@@ -514,6 +516,7 @@ export const IPC = {
     saveAgentWorkspaces: 'agents:saveAgentWorkspaces',
     chooseProjectFolder: 'agents:chooseProjectFolder',
     setProjectWorkspace: 'agents:setProjectWorkspace',
+    setProjectFirstMessage: 'agents:setProjectFirstMessage',
     forgetProjectHome: 'agents:forgetProjectHome',
     startAgent: 'agents:startAgent',
     planAgents: 'agents:planAgents',

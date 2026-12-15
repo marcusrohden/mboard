@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { viewPreferences } from '../view-preferences/view-preferences';
 import { describe, expect, it } from 'vitest';
-import { emptyAgentSessionActivity, firstAgentMessage, projectAgentMessage } from '../../domain';
+import { emptyAgentSessionActivity } from '../../domain';
 import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { buildTask } from '../testing/builders';
 import type { AgentStartChoices } from '../../shared/contract';
@@ -88,7 +88,7 @@ describe('starting an agent on a task', () => {
     const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
     expect((dialog.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement).value).toBe('Acme');
     await user.selectOptions(dialog.getByRole('combobox', { name: 'Project' }), '');
-    await waitFor(() => expect(message.value.startsWith(firstAgentMessage(PROJECTS))).toBe(true));
+    await waitFor(() => expect(message.value.startsWith('Work on this task from my board.')).toBe(true));
     expect(message.value).toContain('Task: Fix login');
     expect(message.value).toContain('Users get logged out.');
     expect(dialog.getByText(PROJECTS)).toBeTruthy();
@@ -109,17 +109,18 @@ describe('starting an agent on a task', () => {
     expect(await screen.findByRole('complementary', { name: /^Chat with/ })).toBeTruthy();
   });
 
-  it('starts an agent on the task’s project in its kept folder under its workspace, saying so in the first message', async () => {
+  it('starts an agent on the task’s project in its kept folder under its workspace, with the project’s first message', async () => {
     const { fake, user } = await renderWithStartFolder(
       {},
       {
-        Acme: { folder: '/Users/me/Projects/acme', workspaceId: 'workspace-work' },
+        Acme: { folder: '/Users/me/Projects/acme', workspaceId: 'workspace-work', firstMessage: 'Use pnpm.' },
       },
     );
     await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
     const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
-    await waitFor(() => expect(message.value.startsWith(projectAgentMessage('Acme'))).toBe(true));
+    await waitFor(() => expect(message.value.startsWith('Use pnpm.\n\nThen work on this task')).toBe(true));
+    expect(message.value).toContain('Task: Fix login');
     expect(document.activeElement).toBe(dialog.getByRole('combobox', { name: 'Project' }));
     expect(dialog.getByText('/Users/me/Projects/acme')).toBeTruthy();
     expect(dialog.queryByRole('combobox', { name: 'Claude config' })).toBeNull();
@@ -135,23 +136,26 @@ describe('starting an agent on a task', () => {
   });
 
   it('asks for the folder of a project that has none before starting, and follows the project until the message is edited', async () => {
-    const { fake, user } = await renderWithStartFolder();
+    const { fake, user } = await renderWithStartFolder(
+      {},
+      { Acme: { folder: null, workspaceId: null, firstMessage: 'Use pnpm.' } },
+    );
     await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
     const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
-    await waitFor(() => expect(message.value.startsWith(projectAgentMessage('Acme'))).toBe(true));
+    await waitFor(() => expect(message.value.startsWith('Use pnpm.')).toBe(true));
     await user.click(dialog.getByRole('button', { name: /^Start/ }));
     expect(dialog.getByRole('alert').textContent).toBe('Choose the folder of Acme first.');
     expect(fake.api.startAgent).not.toHaveBeenCalled();
     expect(fake.api.moveTask).not.toHaveBeenCalled();
 
     await user.selectOptions(dialog.getByRole('combobox', { name: 'Project' }), '');
-    await waitFor(() => expect(message.value.startsWith(firstAgentMessage(PROJECTS))).toBe(true));
+    await waitFor(() => expect(message.value.startsWith('Work on this task from my board.')).toBe(true));
     expect(dialog.getByText(PROJECTS)).toBeTruthy();
     await user.type(message, ' Be quick.');
     await user.selectOptions(dialog.getByRole('combobox', { name: 'Project' }), 'Acme');
     expect(message.value.endsWith(' Be quick.')).toBe(true);
-    expect(message.value.startsWith(firstAgentMessage(PROJECTS))).toBe(true);
+    expect(message.value.startsWith('Work on this task from my board.')).toBe(true);
   });
 
   it('asks for the move comment when the task comes back from Internal', async () => {
@@ -178,14 +182,15 @@ describe('starting an agent on a task', () => {
     expect(fake.api.moveTask).not.toHaveBeenCalled();
   });
 
-  it('starts a plain new agent with the project question as its first message', async () => {
+  it('starts a plain new agent with an empty first message', async () => {
     window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
     const { user } = await renderWithStartFolder();
     await user.click(screen.getByRole('button', { name: /^Agents/ }));
     await user.click(await screen.findByRole('button', { name: 'New agent' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
     const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
-    await waitFor(() => expect(message.value).toBe(firstAgentMessage(PROJECTS)));
+    await waitFor(() => expect(dialog.getByRole('option', { name: '~/.claude-work' })).toBeTruthy());
+    expect(message.value).toBe('');
   });
 });
 
@@ -367,5 +372,60 @@ describe('projects and workspaces in Settings', () => {
     await user.click(projects.getByRole('button', { name: "Forget where mboard's agents start" }));
     expect(fake.api.forgetProjectHome).toHaveBeenCalledWith('mboard');
     expect(await projects.findByText('No folder yet')).toBeTruthy();
+  });
+
+  it('keeps a project’s first message when its box loses focus, clears it when blank, and puts it back when it can’t be kept', async () => {
+    const { fake, user, section } = await openSection();
+    const projects = within(section.getByRole('list', { name: 'Project folders' }));
+    const box = projects.getByRole('textbox', { name: 'First message for mboard' }) as HTMLTextAreaElement;
+    expect(box.value).toBe('');
+    await user.type(box, 'Read the README.{Enter}Then wait.');
+    expect(fake.api.setProjectFirstMessage).not.toHaveBeenCalled();
+    await user.tab();
+    expect(fake.api.setProjectFirstMessage).toHaveBeenCalledWith('mboard', 'Read the README.\nThen wait.');
+
+    fake.api.setProjectFirstMessage.mockRejectedValueOnce(new Error('the message is too long'));
+    await user.type(box, ' More.');
+    await user.tab();
+    expect(await screen.findByText('the message is too long')).toBeTruthy();
+    await waitFor(() => expect(box.value).toBe('Read the README.\nThen wait.'));
+
+    await user.clear(box);
+    await user.tab();
+    expect(fake.api.setProjectFirstMessage).toHaveBeenLastCalledWith('mboard', '');
+    await waitFor(() => expect(box.value).toBe(''));
+  });
+
+  it('keeps a changed first message when Settings closes before its box loses focus', async () => {
+    const { fake, user, section } = await openSection();
+    const box = section.getByRole('textbox', { name: 'First message for mboard' });
+    await user.type(box, 'Use pnpm.');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(fake.api.setProjectFirstMessage).toHaveBeenCalledWith('mboard', 'Use pnpm.'));
+  });
+
+  it('saves a first message once when Settings closes while its save is on the way, and never for blank text', async () => {
+    const { fake, user, section } = await openSection();
+    const box = section.getByRole('textbox', { name: 'First message for mboard' });
+    await user.type(box, '   ');
+    await user.tab();
+    expect(fake.api.setProjectFirstMessage).not.toHaveBeenCalled();
+
+    const choices = await fake.api.getAgentStartChoices();
+    let finish: () => void = () => undefined;
+    fake.api.setProjectFirstMessage.mockImplementationOnce(
+      (project: string, message: string | null) =>
+        new Promise((resolve) => {
+          const home = { folder: null, workspaceId: null, firstMessage: message };
+          finish = () => resolve({ ...choices, projects: { [project]: home } });
+        }),
+    );
+    await user.clear(box);
+    await user.type(box, 'Use pnpm.');
+    await user.tab();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Projects and workspaces' })).toBeNull());
+    finish();
+    expect(fake.api.setProjectFirstMessage).toHaveBeenCalledTimes(1);
   });
 });

@@ -349,6 +349,17 @@
   margin-top: 0;
 }
 
+.homeMessage {
+  flex-basis: 100%;
+  min-height: 3em;
+  padding: 4px var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-small);
+  background: var(--color-surface);
+  font: inherit;
+  resize: vertical;
+}
+
 .homeActions {
   display: flex;
   flex-wrap: wrap;

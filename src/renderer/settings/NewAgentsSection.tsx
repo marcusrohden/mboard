@@ -6,8 +6,8 @@ import { SettingsRow, SettingsSection } from './SettingsSection';
 
 /**
  * The active profile's default folder for new agents (ADR 0030), such as the person's projects folder: chosen with
- * the system's folder picker, which main keeps, and cleared to make new agents ask for a folder. New agents start
- * there and are first asked which project in it to work on.
+ * the system's folder picker, which main keeps, and cleared to make new agents ask for a folder. New agents without a
+ * project start there.
  */
 export function NewAgentsSection() {
   const run = useRunCommand();
@@ -39,7 +39,7 @@ export function NewAgentsSection() {
         label="Default folder"
         description={
           <>
-            New agents start here and are first asked which project folder to work on.{' '}
+            New agents without a project start here.{' '}
             <code className={styles.path}>
               {folder === undefined ? 'Loading…' : (folder ?? 'None: each new agent asks for a folder')}
             </code>

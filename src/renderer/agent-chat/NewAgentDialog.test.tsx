@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { AGENTS_LAYOUT_STORAGE_KEY } from '../agent-sessions/use-agents-layout';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
-import { projectAgentMessage } from '../../domain';
 import { buildTask } from '../testing/builders';
 import { NEW_AGENT_NOTICES } from './NewAgentDialog';
 
@@ -46,7 +45,8 @@ describe('the New agent dialog', () => {
     await user.selectOptions(dialog.getByRole('combobox', { name: 'Project' }), 'mboard');
     expect(dialog.getByText('mboard has no folder yet. Choose it once, and mboard keeps it.')).toBeTruthy();
     const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
-    await waitFor(() => expect(message.value).toBe(projectAgentMessage('mboard')));
+    expect(message.value).toBe('');
+    await user.type(message, 'Ship it');
 
     await user.click(dialog.getByRole('button', { name: 'Choose folder…' }));
     expect(fake.api.chooseProjectFolder).toHaveBeenCalledWith('mboard');
@@ -59,10 +59,43 @@ describe('the New agent dialog', () => {
     expect(fake.api.startAgent).toHaveBeenCalledWith({
       folder: '/Users/me/Projects/mboard',
       configDir: '/Users/me/.claude-work',
-      message: projectAgentMessage('mboard'),
+      message: 'Ship it',
       taskTitle: null,
       project: 'mboard',
     });
+  });
+
+  it('lists the projects under a divider for each workspace, then those without one, and offers each project’s first message', async () => {
+    const { dialog, user } = await openNewAgent({
+      tasks: [
+        buildTask({ title: 'One', project: 'mboard' }),
+        buildTask({ title: 'Two', project: 'BSA' }),
+        buildTask({ title: 'Three', project: 'Notes' }),
+      ],
+      agentStart: {
+        projects: {
+          mboard: { folder: '/Users/me/Projects/mboard', workspaceId: 'workspace-1', firstMessage: 'Read the README.' },
+          BSA: { folder: '/Users/me/Projects/bsa', workspaceId: 'workspace-2', firstMessage: null },
+        },
+      },
+    });
+    const project = dialog.getByRole('combobox', { name: 'Project' });
+    await waitFor(() => expect(project.querySelectorAll('optgroup')).toHaveLength(3));
+    const groups = [...project.querySelectorAll('optgroup')].map((group) => [
+      group.label,
+      [...group.querySelectorAll('option')].map((option) => option.value),
+    ]);
+    expect(groups).toEqual([
+      ['Default', ['mboard']],
+      ['Work', ['BSA']],
+      ['No workspace', ['Notes']],
+    ]);
+
+    const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
+    await user.selectOptions(project, 'mboard');
+    await waitFor(() => expect(message.value).toBe('Read the README.'));
+    await user.selectOptions(project, 'BSA');
+    await waitFor(() => expect(message.value).toBe(''));
   });
 
   it('says what to do when Claude asks something in Herdr first', async () => {

@@ -21,9 +21,12 @@ import {
   agentSettingsProblem,
   normaliseAgentSettings,
   columnTasks,
+  isEmptyProjectHome,
   normaliseProject,
+  projectFirstMessage,
   projectFolderName,
   type ProjectColour,
+  type ProjectHome,
   formatLogTimestamp,
   isSameRevertPoint,
   revertDocument,
@@ -124,6 +127,7 @@ export interface FakeMboard {
   pressMenuShortcut(shortcut: MenuShortcut): void;
 }
 
+const EMPTY_HOME: ProjectHome = { folder: null, workspaceId: null, firstMessage: null };
 const READY_STATE: AppState = { kind: 'ready', boardPath: '/vault/Board', boardName: 'Board' };
 
 function libraryOf(list: ProfileList): ProfileLibrary {
@@ -614,13 +618,21 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
       return structuredClone(agentStart);
     }),
     chooseProjectFolder: vi.fn(async (project: string): Promise<AgentStartChoices> => {
-      const home = agentStart.projects[project] ?? { folder: null, workspaceId: null };
+      const home = agentStart.projects[project] ?? EMPTY_HOME;
       agentStart.projects[project] = { ...home, folder: `/Users/me/Projects/${project}` };
       return structuredClone(agentStart);
     }),
     setProjectWorkspace: vi.fn(async (project: string, workspaceId: string | null): Promise<AgentStartChoices> => {
-      const home = agentStart.projects[project] ?? { folder: null, workspaceId: null };
+      const home = agentStart.projects[project] ?? EMPTY_HOME;
       agentStart.projects[project] = { ...home, workspaceId };
+      return structuredClone(agentStart);
+    }),
+    setProjectFirstMessage: vi.fn(async (project: string, message: string | null): Promise<AgentStartChoices> => {
+      const key = Object.keys(agentStart.projects).find((known) => known.toLowerCase() === project.toLowerCase());
+      const name = key ?? project;
+      const home = { ...(agentStart.projects[name] ?? EMPTY_HOME), firstMessage: projectFirstMessage(message) };
+      if (isEmptyProjectHome(home)) delete agentStart.projects[name];
+      else agentStart.projects[name] = home;
       return structuredClone(agentStart);
     }),
     forgetProjectHome: vi.fn(async (project: string): Promise<AgentStartChoices> => {
