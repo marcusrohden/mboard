@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useHiddenAgents } from '../agent-sessions/hidden-agents';
 import {
   EMPTY_FILTER,
   agentsWaitingOnYou,
@@ -138,7 +139,11 @@ export function BoardScreen({ boardName }: { boardName: string }) {
   );
   const activeCriteria = isArchivedView ? archivedCriteria(criteria) : criteria;
   const doneCount = columnTasks(tasks, 'Done').length;
-  const waitingAgents = useMemo(() => agentsWaitingOnYou(agentSessions?.sessions ?? []), [agentSessions]);
+  const { hidden: hiddenAgents } = useHiddenAgents();
+  const waitingAgents = useMemo(
+    () => agentsWaitingOnYou((agentSessions?.sessions ?? []).filter((session) => !hiddenAgents.has(session.key))),
+    [agentSessions, hiddenAgents],
+  );
   const newAgentTask = newAgent?.taskId == null ? null : (tasks.find((task) => task.id === newAgent.taskId) ?? null);
 
   function startAgentFor(taskId: TaskId | null): void {
