@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.35.0](https://github.com/marcusrohden/mboard/compare/v0.34.0...v0.35.0) (2026-12-15)
+
+### Features
+
+* grow the chat's reply box with what is typed ([#78](https://github.com/marcusrohden/mboard/pull/78)) ([c2d653e](https://github.com/marcusrohden/mboard/commit/c2d653e60205c7de8f23a0b92a96e1ce4e48fc49))
+
 ## [0.34.0](https://github.com/marcusrohden/mboard/compare/v0.33.0...v0.34.0) (2026-12-14)
 
 ### Features
