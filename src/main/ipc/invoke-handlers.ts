@@ -5,7 +5,6 @@ import type {
   AgentLauncher,
   AgentPromptStore,
   AgentChat,
-  AgentOrchestrating,
   AgentStarting,
   AgentSessions,
   AppUpdates,
@@ -42,8 +41,6 @@ import {
   readProcessId,
   readViewPreferenceKey,
   readAgentWorkspaceDrafts,
-  readOrchestratedAgents,
-  readOrchestratorRequest,
   readOptionalWorkspaceId,
   readProjectFirstMessageText,
   readProjectHomeName,
@@ -73,7 +70,6 @@ export interface InvokeHandlerDependencies {
   /** Saves pictures pasted into the chat that have no file of their own (ADR 0032). */
   chatImages: { save(type: string, bytes: Uint8Array): Promise<string> };
   agentStarter: AgentStarting;
-  agentOrchestrator: AgentOrchestrating;
   appUpdates: AppUpdates;
   /** Claims a pending request from the menu to open Settings. */
   settingsRequests: { take(): boolean };
@@ -245,7 +241,7 @@ function agentSessionHandlers({ agentSessions }: InvokeHandlerDependencies) {
   };
 }
 
-function agentStartHandlers({ agentStarter, agentOrchestrator }: InvokeHandlerDependencies) {
+function agentStartHandlers({ agentStarter }: InvokeHandlerDependencies) {
   return {
     getAgentStartChoices: withoutArguments(() => agentStarter.choices()),
     pickAgentFolder: withoutArguments(() => agentStarter.pickFolder()),
@@ -266,10 +262,6 @@ function agentStartHandlers({ agentStarter, agentOrchestrator }: InvokeHandlerDe
     forgetProjectHome: async (...args: unknown[]) =>
       agentStarter.forgetProject(readProjectHomeName(expectArguments(args, 1)[0])),
     startAgent: async (...args: unknown[]) => agentStarter.start(readAgentStartRequest(expectArguments(args, 1)[0])),
-    planAgents: async (...args: unknown[]) =>
-      agentOrchestrator.plan(readOrchestratorRequest(expectArguments(args, 1)[0])),
-    startPlannedAgents: async (...args: unknown[]) =>
-      agentOrchestrator.start(readOrchestratedAgents(expectArguments(args, 1)[0])),
   };
 }
 

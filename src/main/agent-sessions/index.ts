@@ -2,8 +2,6 @@ import type { LaunchConfig } from '../launch-config';
 import { SlashCommandFinder } from '../agent-chat/slash-command-finder';
 import { AgentChatService } from '../agent-chat/agent-chat-service';
 import { AgentStarter, type AgentStartSettingsStore } from '../agent-chat/agent-starter';
-import { AgentOrchestrator } from '../agent-chat/agent-orchestrator';
-import { createClaudeRunner } from '../agent-chat/claude-runner';
 import { AskedQuestionInbox } from '../agent-chat/asked-question-inbox';
 import { QuestionHookSettings } from '../agent-chat/question-hook-settings';
 import { DockerContainers, dockerCandidates } from './docker-containers';
@@ -31,8 +29,6 @@ export interface AgentSessionsOptions {
   agentStartSettings: AgentStartSettingsStore;
   /** The folder the question hook saves the questions Claude asks to (ADR 0040). */
   askedQuestionsFolder: string;
-  /** The projects on the active profile's board, for the orchestrator to plan agents in (ADR 0054). */
-  boardProjects(): readonly string[];
   inspector?: ProcessInspector;
 }
 
@@ -48,7 +44,6 @@ export function createAgentSessions(options: AgentSessionsOptions): {
   sessions: AgentSessions;
   chat: AgentChat;
   starter: AgentStarting;
-  orchestrator: AgentOrchestrator;
 } {
   const inspector = options.inspector ?? systemProcessInspector;
   const configDirs = (): Promise<string[]> =>
@@ -106,11 +101,5 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     onNotice: (notice) => chat.notify(notice),
   });
   const sessions = new AgentSessionService({ monitor, stopper: new AgentSessionStopper(inspector) });
-  const orchestrator = new AgentOrchestrator({
-    runClaude: createClaudeRunner({ home: options.home, shell: options.shell }),
-    boardProjects: options.boardProjects,
-    starter,
-    home: options.home,
-  });
-  return { sessions, chat, starter, orchestrator };
+  return { sessions, chat, starter };
 }
