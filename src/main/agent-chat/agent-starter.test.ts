@@ -88,12 +88,19 @@ function createStarter(
 }
 
 const request = (
-  overrides: Partial<{ folder: string; configDir: string; message: string; taskTitle: string | null }> = {},
+  overrides: Partial<{
+    folder: string;
+    configDir: string;
+    message: string;
+    taskTitle: string | null;
+    project: string | null;
+  }> = {},
 ) => ({
   folder: FOLDER,
   configDir: PERSONAL,
   message: '  Fix the build  ',
   taskTitle: null,
+  project: null,
   ...overrides,
 });
 
@@ -266,6 +273,71 @@ describe('AgentStarter', () => {
       ['agent', 'start', 'my-app-ab12', '--kind', 'claude', '--pane', 'w9:p1', '--timeout', '60000'],
       ['agent', 'prompt', 'w9:p1', 'Fix the build'],
     ]);
+  });
+
+  describe('for an agent on a project', () => {
+    const withHome = (home: { folder: string | null; workspaceId: string | null }) =>
+      memorySettings({
+        workspaces: [
+          { id: 'workspace-personal', name: 'Personal', configDir: PERSONAL },
+          { id: 'workspace-gone', name: 'Gone', configDir: '/Users/me/.claude-gone' },
+        ],
+        projects: { mboard: home },
+      });
+
+    it('starts in the project’s kept folder under its workspace’s config, whatever config is asked for', async () => {
+      const herdr = fakeHerdr();
+      const { starter, settings } = createStarter(
+        herdr,
+        {},
+        withHome({ folder: FOLDER, workspaceId: 'workspace-personal' }),
+      );
+      const result = await starter.start(request({ project: 'MBoard', configDir: DEFAULT }));
+      expect(result).toEqual({ kind: 'started', key: `${PERSONAL}:${SESSION}` });
+      expect(herdr.commands[0]).toEqual([
+        'workspace',
+        'create',
+        '--cwd',
+        FOLDER,
+        '--label',
+        'MBoard',
+        '--no-focus',
+        '--env',
+        `CLAUDE_CONFIG_DIR=${PERSONAL}`,
+      ]);
+      expect(settings.saved.configDir).toBe(PERSONAL);
+    });
+
+    it('starts under the config asked for when the project has no workspace, or its workspace has gone', async () => {
+      const herdr = fakeHerdr();
+      const { starter } = createStarter(herdr, {}, withHome({ folder: FOLDER, workspaceId: null }));
+      await starter.start(request({ project: 'mboard', configDir: DEFAULT }));
+      expect(herdr.commands[0]).not.toContain(`CLAUDE_CONFIG_DIR=${PERSONAL}`);
+      await expect(
+        starter.start(request({ project: 'mboard', configDir: '/Users/me/.claude-unknown' })),
+      ).rejects.toThrow(AgentStartMessage.unknownConfig);
+    });
+
+    it('refuses, starting nothing, without a kept folder, with another folder, or under a config it no longer reads', async () => {
+      const herdr = fakeHerdr();
+      const none = createStarter(herdr, {}, withHome({ folder: null, workspaceId: 'workspace-personal' }));
+      await expect(none.starter.start(request({ project: 'mboard' }))).rejects.toThrow(
+        AgentStartMessage.projectWithoutFolder,
+      );
+      const other = createStarter(herdr, {}, withHome({ folder: PROJECTS, workspaceId: null }));
+      await expect(other.starter.start(request({ project: 'mboard' }))).rejects.toThrow(
+        AgentStartMessage.projectFolderChanged,
+      );
+      const gone = createStarter(herdr, {}, withHome({ folder: FOLDER, workspaceId: 'workspace-gone' }));
+      await expect(gone.starter.start(request({ project: 'mboard' }))).rejects.toThrow(
+        AgentStartMessage.workspaceConfigUnknown('Gone'),
+      );
+      const unknown = createStarter(herdr);
+      await expect(unknown.starter.start(request({ project: 'mboard' }))).rejects.toThrow(
+        AgentStartMessage.projectWithoutFolder,
+      );
+      expect(herdr.commands).toEqual([]);
+    });
   });
 
   it('names no config folder for ~/.claude, which Claude Code uses when none is named', async () => {

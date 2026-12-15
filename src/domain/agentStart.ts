@@ -82,9 +82,15 @@ export interface AgentStartChoices {
  */
 export interface AgentStartRequest {
   folder: string;
+  /** The Claude config folder to run under, unless the agent's project has a workspace, whose config wins. */
   configDir: string;
   message: string;
   taskTitle: string | null;
+  /**
+   * The project the agent works on, whose kept folder it starts in, or `null` for one in the default folder or one
+   * picked (ADR 0052).
+   */
+  project: string | null;
 }
 
 /**
@@ -255,15 +261,26 @@ export function firstAgentMessage(folder: string | null): string {
   return `Ask me which project folder to work on. Then find that folder${where} and cd into the project's root folder before doing anything else.`;
 }
 
+/** The first message a new agent for `project` is offered, which the person can change: to work in that project. */
+export function projectAgentMessage(project: string): string {
+  return `You're in the root folder of the project ${project}. Work from here.`;
+}
+
 /**
- * The first message a new agent for `task` is offered: the project question, then the task's title, project and
- * description, without control characters and cut to fit the chat's length limit, so it can be sent as it is.
+ * The first message a new agent for `task` is offered: the project question, or, for an agent started in a project's
+ * folder (`startProject`), that it is there; then the task's title, project and description, without
+ * control characters and cut to fit the chat's length limit, so it can be sent as it is.
  */
-export function taskAgentMessage(task: Pick<Task, 'title' | 'project' | 'description'>, folder: string | null): string {
+export function taskAgentMessage(
+  task: Pick<Task, 'title' | 'project' | 'description'>,
+  folder: string | null,
+  startProject: string | null = null,
+): string {
   const lines = [`Then work on this task from my board.`, '', `Task: ${task.title}`];
   if (task.project !== null) lines.push(`Project: ${task.project}`);
   if (task.description.trim() !== '') lines.push('', task.description.trim());
-  const message = withoutControlCharacters(`${firstAgentMessage(folder)}\n\n${lines.join('\n')}`);
+  const opening = startProject === null ? firstAgentMessage(folder) : projectAgentMessage(startProject);
+  const message = withoutControlCharacters(`${opening}\n\n${lines.join('\n')}`);
   return message.length > MAX_CHAT_MESSAGE_LENGTH ? `${message.slice(0, MAX_CHAT_MESSAGE_LENGTH - 1)}…` : message;
 }
 

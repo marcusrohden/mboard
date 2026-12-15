@@ -436,15 +436,24 @@ describe('createInvokeHandlers', () => {
     }
   });
 
-  it('starts an agent only from a start request with exactly a folder, a config folder, a message and a task title', async () => {
+  it('starts an agent only from a start request with exactly a folder, a config folder, a message, a task title and a project', async () => {
     const { dependencies } = fakeDependencies();
     const handlers = createInvokeHandlers(dependencies);
-    const request = { folder: '/Users/me/proj', configDir: '/Users/me/.claude', message: 'Fix it', taskTitle: null };
+    const request = {
+      folder: '/Users/me/proj',
+      configDir: '/Users/me/.claude',
+      message: 'Fix it',
+      taskTitle: null,
+      project: null,
+    };
     await handlers.startAgent(request);
     expect(dependencies.agentStarter.start).toHaveBeenCalledWith(request);
     await expect(handlers.startAgent({ ...request, extra: 1 })).rejects.toThrow(
-      'exactly configDir, folder, message, taskTitle',
+      'exactly configDir, folder, message, project, taskTitle',
     );
+    await handlers.startAgent({ ...request, project: ' mboard ' });
+    expect(dependencies.agentStarter.start).toHaveBeenLastCalledWith({ ...request, project: 'mboard' });
+    await expect(handlers.startAgent({ ...request, project: 'a\nb' })).rejects.toThrow(/one line/);
     await expect(handlers.startAgent({ ...request, message: 'hi \u0000' })).rejects.toThrow('control characters');
     await handlers.startAgent({ ...request, taskTitle: 'Fix login' });
     expect(dependencies.agentStarter.start).toHaveBeenLastCalledWith({ ...request, taskTitle: 'Fix login' });

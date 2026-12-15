@@ -7,6 +7,7 @@ import {
   configDirLabel,
   firstAgentMessage,
   herdrAgentName,
+  projectAgentMessage,
   projectHomeOf,
   sanitiseAgentStartSettings,
   suggestedWorkspaces,
@@ -166,5 +167,18 @@ describe('sanitiseAgentStartSettings, with workspaces and project homes', () => 
     const projects = { mboard: { folder: '/Users/me/mboard', workspaceId: null } };
     expect(projectHomeOf(projects, 'MBoard')).toEqual({ folder: '/Users/me/mboard', workspaceId: null });
     expect(projectHomeOf(projects, 'BSA')).toBeNull();
+  });
+});
+
+describe('the first message for an agent on a project', () => {
+  it('says it is in the project’s root folder, with the task’s details for a task, naming the project chosen', () => {
+    expect(projectAgentMessage('mboard')).toBe("You're in the root folder of the project mboard. Work from here.");
+    const task = makeTask({ title: 'Fix login', project: 'Acme', description: '' });
+    const message = taskAgentMessage(task, '/Users/me/Projects', 'mboard');
+    expect(message.startsWith(projectAgentMessage('mboard'))).toBe(true);
+    expect(message).toContain('Task: Fix login');
+    expect(taskAgentMessage(task, '/Users/me/Projects', null).startsWith(firstAgentMessage('/Users/me/Projects'))).toBe(
+      true,
+    );
   });
 });
