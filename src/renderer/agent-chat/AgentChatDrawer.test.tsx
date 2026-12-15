@@ -367,7 +367,11 @@ describe('the chat drawer', () => {
         expect(within(card).getByText('mboard')).toBeTruthy();
         expect(within(card).getByText('Not answered')).toBeTruthy();
         await user.click(within(card).getByRole('button', { name: 'Submit answers' }));
-        expect(fake.api.answerAgentQuestion).toHaveBeenCalledWith(KEY, { ...reviewStep, choice: { kind: 'submit' } });
+        expect(within(card).getByText('1 of 2 answered')).toBeTruthy();
+        expect(fake.api.answerAgentQuestion).toHaveBeenCalledWith(KEY, {
+          ...reviewStep,
+          choice: { kind: 'submit', answers: ['mboard', null] },
+        });
         expect(fake.api.answerAgentChat).not.toHaveBeenCalled();
         await waitFor(() =>
           expect((within(card).getByRole('button', { name: 'Submit answers' }) as HTMLButtonElement).disabled).toBe(
@@ -383,6 +387,39 @@ describe('the chat drawer', () => {
         expect(fake.api.answerAgentQuestion).toHaveBeenCalledWith(KEY, { ...reviewStep, choice: { kind: 'decline' } });
         expect(isOpen()).toBe(true);
         await waitFor(() => expect(document.activeElement).toBe(drawer.getByRole('textbox', { name: 'Message' })));
+      });
+
+      it('moves focus to the review card once the last answer is taken, where Esc closes while it settles', async () => {
+        const lastQuestion = { ...reviewing, screen: 'Ship it now?\n❯ 1. Yes\n  2. No\n  3. Type something else' };
+        const { drawer, fake, user } = await openChat(lastQuestion);
+        await user.click(drawer.getByRole('button', { name: 'Yes' }));
+        act(() => fake.pushAgentChat(reviewing));
+        const card = await drawer.findByRole('region', { name: 'Submit your answers?' });
+        await waitFor(() => expect(document.activeElement).toBe(card));
+        await user.keyboard('{Escape}');
+        expect(fake.api.answerAgentQuestion).toHaveBeenCalledOnce();
+        expect(isOpen()).toBe(false);
+      });
+
+      it('declines from the review card on Esc once the last answer has settled', async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+          const lastQuestion = { ...reviewing, screen: 'Ship it now?\n❯ 1. Yes\n  2. No\n  3. Type something else' };
+          const { drawer, fake, user } = await openChat(lastQuestion);
+          await user.click(drawer.getByRole('button', { name: 'Yes' }));
+          act(() => fake.pushAgentChat(reviewing));
+          const card = await drawer.findByRole('region', { name: 'Submit your answers?' });
+          act(() => vi.advanceTimersByTime(SETTLED_QUESTION_MS));
+          await waitFor(() => expect(document.activeElement).toBe(card));
+          await user.keyboard('{Escape}');
+          expect(fake.api.answerAgentQuestion).toHaveBeenLastCalledWith(KEY, {
+            ...reviewStep,
+            choice: { kind: 'decline' },
+          });
+          expect(isOpen()).toBe(true);
+        } finally {
+          vi.useRealTimers();
+        }
       });
 
       it('shows the terminal instead when its rows aren’t this call’s answers', async () => {

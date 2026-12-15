@@ -205,6 +205,9 @@ const TWO_QUESTIONS = [
 const TWO_QUESTIONS_REVIEW =
   '  Ask  Colour ✔   Size ✔   Submit\n\n  Colour:  Red\n  Size:    Large\n\n  ❯ 1. Submit answers\n    2. Cancel';
 
+/** Submitting the answers `TWO_QUESTIONS_REVIEW` lists. */
+const SUBMIT_SEEN: QuestionChoice = { kind: 'submit', answers: ['Red', 'Large'] };
+
 function askTwoLine(): string {
   return line({
     type: 'assistant',
@@ -413,18 +416,22 @@ describe('AgentChatService', () => {
     const review = (choice: QuestionChoice, toolUseId = 'toolu_q') =>
       chat.answerQuestion(KEY(), { toolUseId, questionIndex: 2, choice });
 
-    await review({ kind: 'submit' });
+    await review({ kind: 'submit', answers: ['Red', 'Large'] });
+    await expect(review({ kind: 'submit', answers: ['Blue', 'Large'] })).rejects.toThrow(ChatMessage.screenChanged);
+    await expect(review({ kind: 'submit', answers: ['Red'] })).rejects.toThrow(ChatMessage.screenChanged);
     await review({ kind: 'decline' });
     await expect(review({ kind: 'option', index: 0 })).rejects.toThrow(ChatMessage.noSuchAnswer);
-    await expect(review({ kind: 'submit' }, 'toolu_other')).rejects.toThrow(ChatMessage.questionGone);
+    await expect(review(SUBMIT_SEEN, 'toolu_other')).rejects.toThrow(ChatMessage.questionGone);
     await expect(
-      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 1, choice: { kind: 'submit' } }),
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 1, choice: SUBMIT_SEEN }),
     ).rejects.toThrow(ChatMessage.noSuchAnswer);
     await expect(
-      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 3, choice: { kind: 'submit' } }),
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 3, choice: SUBMIT_SEEN }),
     ).rejects.toThrow(ChatMessage.questionGone);
+    fake.terminal.screen = `${TWO_QUESTIONS_REVIEW}\n\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No`;
+    await expect(review(SUBMIT_SEEN)).rejects.toThrow(ChatMessage.reviewNotShown);
     fake.terminal.screen = 'Which size do you prefer?\n❯ 1. Small\n  2. Large\n  3. Type something else';
-    await expect(review({ kind: 'submit' })).rejects.toThrow(ChatMessage.reviewNotShown);
+    await expect(review(SUBMIT_SEEN)).rejects.toThrow(ChatMessage.reviewNotShown);
     await expect(review({ kind: 'decline' })).rejects.toThrow(ChatMessage.reviewNotShown);
     expect(fake.pressed).toEqual([['1'], ['esc']]);
     chat.close();
@@ -590,7 +597,7 @@ describe('AgentChatService', () => {
     const snapshot = await chat.watch(KEY());
 
     expect(openQuestionOf(snapshot.entries)).toMatchObject({ toolUseId: 'toolu_q', questions: TWO_QUESTIONS });
-    await chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 2, choice: { kind: 'submit' } });
+    await chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 2, choice: SUBMIT_SEEN });
     expect(fake.pressed).toEqual([['1']]);
     chat.close();
   });

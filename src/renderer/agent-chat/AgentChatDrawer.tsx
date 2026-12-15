@@ -207,6 +207,11 @@ export function AgentChatDrawer({
   const [settledQuestion, setSettledQuestion] = useState<string | null>(null);
   const isQuestionSettled =
     shownQuestion !== null && settledQuestion === questionKey(shownQuestion.toolUseId, shownQuestion.activeIndex);
+  const isReviewAfterSettledAnswer =
+    shownQuestion?.step.kind === 'review' &&
+    settledQuestion === questionKey(shownQuestion.toolUseId, shownQuestion.activeIndex - 1);
+  const shownQuestionKey =
+    shownQuestion === null ? null : questionKey(shownQuestion.toolUseId, shownQuestion.activeIndex);
   const cardRef = useRef<HTMLElement>(null);
   const answerFocusRef = useRef<{ origin: Element | null; isAnswered: boolean } | null>(null);
 
@@ -259,6 +264,10 @@ export function AgentChatDrawer({
     await run(action);
     setInFlight(null);
   }
+
+  useEffect(() => {
+    if (shownQuestionKey !== null && isFocusLost()) cardRef.current?.focus();
+  }, [shownQuestionKey]);
 
   useEffect(() => {
     if (settledQuestion === null) return undefined;
@@ -317,7 +326,7 @@ export function AgentChatDrawer({
     if (target === inputRef.current && attachments.length > 0) return;
     event.preventDefault();
     if (shownQuestion !== null && event.repeat) return;
-    if (shownQuestion === null || isQuestionSettled) onClose();
+    if (shownQuestion === null || isQuestionSettled || isReviewAfterSettledAnswer) onClose();
     else if (inFlight === null) void cancelQuestion(shownQuestion);
   }
 
@@ -716,7 +725,9 @@ function WaitingPrompt({
           questions={entry.questions}
           review={step.review}
           isEnabled={isEnabled}
-          onSubmit={() => void onAnswerQuestion(toolUseId, activeIndex, { kind: 'submit' })}
+          onSubmit={() =>
+            void onAnswerQuestion(toolUseId, activeIndex, { kind: 'submit', answers: step.review.answers })
+          }
           onCancel={onCancelQuestion}
           cardRef={cardRef}
         />

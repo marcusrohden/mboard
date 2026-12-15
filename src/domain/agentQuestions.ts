@@ -31,6 +31,12 @@ export const MAX_PICKABLE_OPTIONS = 8;
 /** The longest answer the person can write to a question, in characters. */
 export const MAX_QUESTION_ANSWER_LENGTH = 2_000;
 
+/** The most questions one call can ask that the chat answers, and so the most answers a review step lists. */
+export const MAX_REVIEWED_ANSWERS = 20;
+
+/** The longest answer a review step can list, as the terminal shows it, in characters. */
+export const MAX_REVIEWED_ANSWER_LENGTH = 10_000;
+
 type Entry = Readonly<Record<string, unknown>>;
 
 function isRecord(value: unknown): value is Entry {
@@ -171,54 +177,86 @@ export interface QuestionReview {
 
 const SUBMIT_ROW = /^\s*(?:❯\s*)?(\d)\.\s+Submit answers\s*$/u;
 const CANCEL_ROW = /^\s*(?:❯\s*)?\d\.\s+Cancel\s*$/u;
+const KEYS_HINT_START = '↑/↓';
+const TAB_BAR_END = 'Submit';
 const NOT_ANSWERED = 'Not answered';
 
+function isBlank(line: string | undefined): boolean {
+  return line === undefined || line.trim() === '';
+}
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+/** Whether the tab bar above a review lists `headers` in order, then Submit, as the tabs Claude Code shows. */
+function isTabBarOf(line: string, headers: readonly string[]): boolean {
+  const tabs = line.trim();
+  if (!tabs.endsWith(TAB_BAR_END)) return false;
+  let cursor = 0;
+  return headers.every((header) => {
+    const found = tabs.indexOf(header, cursor);
+    cursor = found + header.length;
+    return found >= 0;
+  });
+}
+
 /**
- * Reads the answer row, wrapped lines and all, that ends right above line `end` of `lines` and starts with `label`.
- * The rows sit with no blank line between them, so a blank line, or the top of the screen, ends the search.
+ * Reads the answer rows `block` lists for `headers`, in order: each tag's row at the tab bar's indent, `tagIndent`,
+ * and the lines a long answer wraps onto indented to where its answer starts. Any other line, or a tag out of order,
+ * means the rows aren't these questions' answers.
  */
-function answerRowAbove(
-  lines: readonly string[],
-  end: number,
-  label: string,
-): { answer: string; start: number } | null {
-  const wrapped: string[] = [];
-  for (let at = end - 1; at >= 0; at -= 1) {
-    const line = (lines[at] ?? '').trim();
-    if (line === '') return null;
-    if (line.startsWith(label)) {
-      const answer = [line.slice(label.length).trim(), ...wrapped].join(' ').trim();
-      return { answer, start: at };
+function answersOf(block: readonly string[], headers: readonly string[], tagIndent: number): (string | null)[] | null {
+  const answers: string[][] = [];
+  let answerColumn = -1;
+  for (const line of block) {
+    const indent = indentOf(line);
+    const label = `${headers[answers.length] ?? ''}:`;
+    if (indent === tagIndent && answers.length < headers.length && line.trimStart().startsWith(label)) {
+      const afterLabel = line.slice(indent + label.length);
+      answerColumn = indent + label.length + indentOf(afterLabel);
+      answers.push([afterLabel.trim()]);
+    } else if (indent === answerColumn && answers.length > 0) {
+      answers.at(-1)?.push(line.trim());
+    } else {
+      return null;
     }
-    wrapped.unshift(line);
   }
-  return null;
+  if (answers.length !== headers.length) return null;
+  return answers.map((parts) => {
+    const answer = parts.join(' ').trim();
+    return answer === NOT_ANSWERED ? null : answer;
+  });
 }
 
 /**
  * The step after a call's last question, where the terminal lists the person's answers by each question's tag and
  * offers to submit or cancel them, as Claude Code 2.1 shows it for a call of two or more questions; or `null` when
- * the screen doesn't show it for these questions. Its rows must be the call's tags in order, right above the Submit
- * and Cancel rows, so another call's review or a prompt that only looks alike doesn't count. A call with a question
- * that has no tag can't be told apart, so none counts.
+ * the screen doesn't show it for these questions. From the bottom up it must be: nothing but the keys hint below the
+ * Submit and Cancel rows, so a prompt below can't pass for it; one row for each of the call's tags in order, and the
+ * lines their answers wrap onto; and above them the tab bar naming the same tags, so another call's review, or one
+ * quoted in Claude's text, doesn't count. A call with a question that has no tag can't be told apart, so none counts.
  */
 export function reviewShownOn(questions: readonly ChatQuestion[], screen: string): QuestionReview | null {
-  if (questions.length < 2 || questions.some((question) => question.header === null)) return null;
+  const headers = questions.flatMap((question) => (question.header === null ? [] : [question.header]));
+  if (questions.length < 2 || headers.length !== questions.length) return null;
   const lines = screen.split('\n');
   const submitAt = lines.findLastIndex((line) => SUBMIT_ROW.test(line));
+  if (submitAt < 0) return null;
   const submitNumber = Number(SUBMIT_ROW.exec(lines[submitAt] ?? '')?.[1]);
-  const nextRow = lines.slice(submitAt + 1).find((line) => line.trim() !== '');
-  if (submitAt < 0 || nextRow === undefined || !CANCEL_ROW.test(nextRow)) return null;
-  let end = submitAt;
-  while (end > 0 && (lines[end - 1] ?? '').trim() === '') end -= 1;
-  const answers: (string | null)[] = [];
-  for (let index = questions.length - 1; index >= 0; index -= 1) {
-    const row = answerRowAbove(lines, end, `${questions[index]?.header ?? ''}:`);
-    if (row === null) return null;
-    answers.unshift(row.answer === NOT_ANSWERED ? null : row.answer);
-    end = row.start;
-  }
-  return { answers, submitNumber };
+  const [cancelRow, ...below] = lines.slice(submitAt + 1).filter((line) => !isBlank(line));
+  const isOnlyHintBelow = below.every((line) => line.trim().startsWith(KEYS_HINT_START));
+  if (cancelRow === undefined || !CANCEL_ROW.test(cancelRow) || !isOnlyHintBelow) return null;
+  let blockEnd = submitAt;
+  while (blockEnd > 0 && isBlank(lines[blockEnd - 1])) blockEnd -= 1;
+  let blockStart = blockEnd;
+  while (blockStart > 0 && !isBlank(lines[blockStart - 1])) blockStart -= 1;
+  let tabBarAt = blockStart - 1;
+  while (tabBarAt >= 0 && isBlank(lines[tabBarAt])) tabBarAt -= 1;
+  const tabBar = lines[tabBarAt];
+  if (tabBar === undefined || !isTabBarOf(tabBar, headers)) return null;
+  const answers = answersOf(lines.slice(blockStart, blockEnd), headers, indentOf(tabBar));
+  return answers === null ? null : { answers, submitNumber };
 }
 
 /** Whether a question's answers can be picked from the chat: one answer each, few enough to pick by number. */
@@ -228,14 +266,14 @@ export function isQuestionPickable(question: ChatQuestion): boolean {
 
 /**
  * How the person answers a question: by picking one of Claude's answers, in their own words, or by declining it, as
- * Esc does in the terminal (ADR 0042). At the review step of a call of several questions, they submit their answers
- * or decline the call (ADR 0044).
+ * Esc does in the terminal (ADR 0042). At the review step of a call of several questions, they submit the answers
+ * the card showed them, as the terminal listed them, or decline the call (ADR 0044).
  */
 export type QuestionChoice =
   | { kind: 'option'; index: number }
   | { kind: 'own'; text: string }
   | { kind: 'decline' }
-  | { kind: 'submit' };
+  | { kind: 'submit'; answers: (string | null)[] };
 
 /** An answer to one of the questions in a question tool call, as the chat sends it to main. */
 export interface QuestionAnswerRequest {

@@ -222,6 +222,41 @@ describe('reviewShownOn, on the step where the person submits a call’s answers
     expect(reviewShownOn(untagged, screen)).toBeNull();
   });
 
+  it('finds none when another prompt sits below the Submit and Cancel rows, such as a permission', () => {
+    const quoted =
+      '⏺ Here is the format:\n  Ask  Colour ✔   Size ✔   Submit\n\n  Colour:  Red\n  Size:    Large\n\n  1. Submit answers\n  2. Cancel';
+    const permission = '\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No';
+    expect(reviewShownOn(questions, quoted + permission)).toBeNull();
+    expect(reviewShownOn(questions, quoted)).not.toBeNull();
+  });
+
+  it('finds none for the review of a call whose tags only include these, in or out of order', () => {
+    const three = (tabs: string, rows: string): string =>
+      `  Ask  ${tabs}   Submit\n\n${rows}\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n${keysHint}`;
+    expect(
+      reviewShownOn(
+        questions,
+        three('Project ✔   Colour ✔   Size ✔', '  Project: mboard\n  Colour:  Red\n  Size:    Large'),
+      ),
+    ).toBeNull();
+    expect(
+      reviewShownOn(
+        questions,
+        three('Colour ✔   Project ✔   Size ✔', '  Colour:  Red\n  Project: mboard\n  Size:    Large'),
+      ),
+    ).toBeNull();
+  });
+
+  it('keeps a wrapped line that starts like a tag in the answer it wraps', () => {
+    const screen = reviewOf(
+      '  Colour:  A shade of red that is close to\n           Size: of a fire engine\n  Size:    Large',
+    );
+    expect(reviewShownOn(questions, screen)?.answers).toEqual([
+      'A shade of red that is close to Size: of a fire engine',
+      'Large',
+    ]);
+  });
+
   it('finds none while a question shows, nor at a prompt whose rows only look alike', () => {
     const asking =
       '  Ask  Colour ✔   Size   Submit\n  Which size do you prefer?\n  ❯ 1. Small\n    2. Large\n    3. Type something else';

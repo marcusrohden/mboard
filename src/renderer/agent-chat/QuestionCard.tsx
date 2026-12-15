@@ -138,10 +138,11 @@ export function QuestionReviewCard({
   cardRef,
 }: QuestionReviewCardProps) {
   const headingId = useId();
+  const answered = review.answers.filter((answer) => answer !== null).length;
   return (
     <section ref={cardRef} className={styles.card} aria-labelledby={headingId} tabIndex={-1}>
       <div className={styles.head}>
-        <span className={styles.progress}>{`${questions.length} questions answered`}</span>
+        <span className={styles.progress}>{`${answered} of ${questions.length} answered`}</span>
         <Button
           variant="quiet"
           className={styles.cancel}

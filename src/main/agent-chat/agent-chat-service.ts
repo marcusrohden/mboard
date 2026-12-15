@@ -357,7 +357,7 @@ export class AgentChatService {
 
   /**
    * Submits a call's answers, or declines the call, at its review step, only while the terminal shows that step for
-   * these questions (ADR 0044).
+   * these questions, and, to submit, lists the very answers the person saw (ADR 0044).
    */
   async #answerReview(
     agent: HerdrAgent,
@@ -373,6 +373,10 @@ export class AgentChatService {
       await this.#sendKeys(agent, ['esc']);
       return;
     }
+    const isSeen =
+      choice.answers.length === review.answers.length &&
+      choice.answers.every((answer, index) => answer === review.answers[index]);
+    if (!isSeen) throw new Error(ChatMessage.screenChanged);
     await this.#sendKeys(agent, [numberKey(review.submitNumber)]);
   }
 
