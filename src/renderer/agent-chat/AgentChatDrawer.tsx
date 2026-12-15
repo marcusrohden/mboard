@@ -919,7 +919,6 @@ function Composer({
               ? 'Reply to Claude… / for skills, paste or drop files to attach them'
               : 'Claude can’t take a message right now'
           }
-          rows={3}
           value={draft}
           readOnly={!isEnabled}
           aria-disabled={!isEnabled}

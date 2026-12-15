@@ -129,3 +129,47 @@ test('chats with a session in Herdr from the Agents view', async ({ userDataDir 
     await app.close();
   }
 });
+
+test('the reply box grows with what is typed, up to 40% of the window, then scrolls', async ({ userDataDir }) => {
+  const app = await launchMboard(userDataDir, { MBOARD_CLAUDE_CONFIG_DIRS: folder, MBOARD_HERDR_BIN: herdr });
+  try {
+    const page = await app.firstWindow();
+    await page.getByRole('button', { name: /^Agents/ }).click();
+    await page.getByRole('combobox', { name: 'Show agents as' }).selectOption('Cards');
+    await page.getByRole('button', { name: 'Chat with mboard' }).click();
+
+    const drawer = page.getByRole('complementary', { name: 'Chat with mboard' });
+    const box = drawer.getByRole('textbox', { name: 'Message' });
+    await expect(box).toBeEditable();
+    const windowHeight = await page.evaluate(() => (globalThis as unknown as { innerHeight: number }).innerHeight);
+    const cap = windowHeight * 0.4;
+    const measure = async () => ({
+      height: (await box.boundingBox())?.height ?? 0,
+      scrolls: await box.evaluate(
+        (element: { scrollHeight: number; clientHeight: number }) => element.scrollHeight > element.clientHeight,
+      ),
+    });
+    const empty = await measure();
+    expect(empty.scrolls).toBe(false);
+
+    await box.fill('one line');
+    expect((await measure()).height).toBe(empty.height);
+
+    await box.fill(Array.from({ length: 6 }, (_, line) => `line ${line + 1}`).join('\n'));
+    const six = await measure();
+    expect(six.height).toBeGreaterThan(empty.height);
+    expect(six.scrolls).toBe(false);
+
+    await box.fill(Array.from({ length: 80 }, (_, line) => `line ${line + 1}`).join('\n'));
+    const long = await measure();
+    expect(long.height).toBeGreaterThan(six.height);
+    expect(long.height).toBeLessThanOrEqual(Math.ceil(cap));
+    expect(long.scrolls).toBe(true);
+    await expect(drawer.getByRole('log', { name: 'Conversation' })).toBeVisible();
+
+    await box.fill('');
+    expect((await measure()).height).toBe(empty.height);
+  } finally {
+    await app.close();
+  }
+});
