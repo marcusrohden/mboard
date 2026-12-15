@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.37.0](https://github.com/marcusrohden/mboard/compare/v0.36.2...v0.37.0) (2026-12-15)
+
+### Features
+
+* group the agents' cards by stage, in their stage's colour ([#82](https://github.com/marcusrohden/mboard/pull/82)) ([624aa98](https://github.com/marcusrohden/mboard/commit/624aa984d807bbfe6f04d93191bac568f52a1582))
+
 ## [0.36.2](https://github.com/marcusrohden/mboard/compare/v0.36.1...v0.36.2) (2026-12-15)
 
 ### Bug Fixes
