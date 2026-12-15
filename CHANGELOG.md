@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.45.0](https://github.com/marcusrohden/mboard/compare/v0.44.0...v0.45.0) (2026-12-15)
+
+### Features
+
+* give each project its own first message, and list projects by workspace in New agent ([#90](https://github.com/marcusrohden/mboard/pull/90)) ([7e5b763](https://github.com/marcusrohden/mboard/commit/7e5b763470b0cbf2d8f3ca4bb72642d918d939a1))
+
 ## [0.44.0](https://github.com/marcusrohden/mboard/compare/v0.43.0...v0.44.0) (2026-12-15)
 
 ### Features
