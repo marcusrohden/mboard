@@ -124,6 +124,7 @@ export function AgentSessionCard({
             className={styles.titleButton}
             aria-label={`Chat with ${name}`}
             aria-keyshortcuts={shortcut === null ? undefined : ariaShortcut(shortcut)}
+            data-chat-opener={session.key}
             onClick={onChat}
           >
             {name}
@@ -170,7 +171,15 @@ export function AgentSessionCard({
       {session.subagents.length > 0 && <SubagentList subagents={session.subagents} now={now} />}
       <div className={styles.cardFoot}>
         {isWaiting && onChat !== undefined && (
-          <button type="button" className={styles.reply} aria-label={`Reply to ${name}`} onClick={onChat}>
+          <button
+            type="button"
+            className={styles.reply}
+            aria-label={`Reply to ${name}`}
+            onClick={() => {
+              titleRef.current?.focus({ preventScroll: true });
+              onChat();
+            }}
+          >
             Reply
           </button>
         )}
@@ -258,7 +267,7 @@ function ActivityLine({
         <span className={styles.ago}>{formatAgo(activity.lastEventAt, now)}</span>
       </div>
       {ask !== null ? (
-        <div className={styles.prompt} data-from="claude" title="What the agent asked">
+        <div className={styles.prompt} data-from="claude" title="What the agent said last">
           {ask}
         </div>
       ) : (

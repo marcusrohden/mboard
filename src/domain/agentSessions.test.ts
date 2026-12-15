@@ -96,6 +96,38 @@ describe('foldAgentSessionActivity', () => {
     expect(fromSubagent.latestReplyLine).toBeNull();
   });
 
+  it('forgets what Claude said once its question is answered, and skips error replies and subagents', () => {
+    const asked = {
+      type: 'assistant',
+      timestamp: at(1000),
+      message: {
+        model: 'claude-opus-5-5',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'toolu_q',
+            name: 'AskUserQuestion',
+            input: { questions: [{ question: 'Which folder?' }] },
+          },
+        ],
+      },
+    };
+    const answered = foldAgentSessionActivity(emptyAgentSessionActivity(), [
+      typed('go'),
+      asked,
+      typed([{ type: 'tool_result', tool_use_id: 'toolu_q', content: 'src' }], 2000),
+    ]);
+    expect(answered.latestReplyLine).toBeNull();
+    const apiError = {
+      type: 'assistant',
+      isApiErrorMessage: true,
+      message: { model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 529 overloaded' }] },
+    };
+    const sidechainPrompt = { ...typed('a subagent prompt', 3000), isSidechain: true };
+    const kept = foldAgentSessionActivity(emptyAgentSessionActivity(), [typed('go'), asked, apiError, sidechainPrompt]);
+    expect(kept.latestReplyLine).toBe('Which folder?');
+  });
+
   it('puts the question Claude asks in place of its text, as what it said last', () => {
     const activity = foldAgentSessionActivity(emptyAgentSessionActivity(), [
       typed('go'),

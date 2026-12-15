@@ -347,12 +347,27 @@ describe('the Agents view', () => {
       within(legend)
         .getAllByRole('listitem')
         .map((item) => item.textContent),
-    ).toEqual(['Waiting on you1', 'Executing1', 'Researching0', 'Planning0', 'Orchestrating0', 'Idle1']);
+    ).toEqual(['Waiting on you 1', 'Executing 1', 'Researching 0', 'Planning 0', 'Orchestrating 0', 'Idle 1']);
     const tidy = card('Tidy the list');
     expect(within(tidy).getByText('Shall I add those three points to the client list?')).toBeTruthy();
     expect(within(tidy).queryByText('tidy the list')).toBeNull();
     expect(within(tidy).getByText('⌘1')).toBeTruthy();
     expect(within(card('Deploy the API')).getByText('fix the build')).toBeTruthy();
+  });
+
+  it('gives focus back to the agent’s name when its chat closes, though its card moved to another group', async () => {
+    const [deploy] = SESSIONS.sessions;
+    if (deploy === undefined) throw new Error('missing fixture');
+    const asking = { ...deploy, record: { ...deploy.record, status: 'waiting' } };
+    const { user, fake } = await openAgentsView({ ...SESSIONS, sessions: [asking] });
+    await user.click(screen.getByRole('button', { name: 'Reply to Deploy the API' }));
+    const chat = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
+    act(() => fake.pushAgentSessions({ ...SESSIONS, sessions: [deploy] }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Reply to Deploy the API' })).toBeNull());
+    await user.click(within(chat).getByRole('button', { name: 'Close chat' }));
+    expect(document.activeElement).toBe(
+      within(card('Deploy the API')).getByRole('button', { name: 'Chat with Deploy the API' }),
+    );
   });
 
   it('opens the chat of an agent waiting on the person from Reply', async () => {

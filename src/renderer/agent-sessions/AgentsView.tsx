@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LocalDate, Task, TaskId } from '../../domain';
 import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { AgentChatDrawer } from '../agent-chat/AgentChatDrawer';
@@ -27,6 +27,15 @@ const LAYOUTS: readonly { layout: AgentsLayout; label: string }[] = [
   { layout: 'hq', label: 'HQ' },
   { layout: 'cards', label: 'Cards' },
 ];
+
+/**
+ * The name that opens the chat of the session with `key` on its card or row as it is now: where focus goes back to
+ * when the control that opened the chat has gone, as when the card moved to another group.
+ */
+function chatOpenerOf(key: string): HTMLElement | null {
+  const openers = document.querySelectorAll<HTMLElement>('[data-chat-opener]');
+  return [...openers].find((opener) => opener.dataset['chatOpener'] === key) ?? null;
+}
 
 /** A request to open the chat on a session, such as a new agent's: a new `sequence` opens it again. */
 export interface ChatRequest {
@@ -79,8 +88,8 @@ export function AgentsView({
   const actions = useAgentSessionActions(snapshot?.sessions);
   const { colours, hueOf } = useAgentColours(snapshot?.sessions, ACTIVE_CITY_THEME);
   const stageOf = useSettledStages(snapshot?.sessions);
-  const groups = groupByStage(snapshot?.sessions ?? [], stageOf);
-  const ordered = groups.flatMap((group) => group.items);
+  const groups = useMemo(() => groupByStage(snapshot?.sessions ?? [], stageOf), [snapshot?.sessions, stageOf]);
+  const ordered = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   const [chat, setChat] = useState<ShownChat | null>(null);
   const chatRef = useRef<HTMLDivElement>(null);
   const chatOpener = useRef<HTMLElement | null>(null);
@@ -128,9 +137,10 @@ export function AgentsView({
     ],
     !isTaskOpen,
   );
-  const closeChat = useCallback(() => {
+  const closeChat = useCallback((key: string) => {
     setChat(null);
-    if (chatOpener.current?.isConnected === true) chatOpener.current.focus();
+    const opener = chatOpener.current?.isConnected === true ? chatOpener.current : chatOpenerOf(key);
+    opener?.focus();
     chatOpener.current = null;
   }, []);
 
@@ -231,6 +241,8 @@ export function AgentsView({
                             shortcut={shortcutOf(session)}
                             stopProgress={actions.stopProgressOf(session)}
                             onStop={(force) => actions.requestStop(session, force)}
+                            onClearContext={() => actions.clearContext(session)}
+                            isClearing={actions.isClearing(session.key)}
                             onChat={() => openChat(session.key)}
                           />
                         ))}
@@ -269,7 +281,7 @@ export function AgentsView({
             session={shownSession}
             hue={hueOf(chat.key)}
             details={chatDetails}
-            onClose={closeChat}
+            onClose={() => closeChat(chat.key)}
             onContinue={continueChat}
             focusRequest={chat.focusRequest}
             initialDraft={drafts.current.get(chat.key) ?? ''}

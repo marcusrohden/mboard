@@ -32,7 +32,8 @@ export interface AgentSessionActivity {
   lastPrompt: string | null;
   /**
    * What Claude last said to the person since their latest prompt, on one line: the question it asked, or else the
-   * last line of its latest text. `null` until it says something after the prompt.
+   * last line of its latest text. `null` until it says something after the prompt, and again once its question is
+   * answered.
    */
   latestReplyLine: string | null;
   /** The model of the latest assistant message. */
@@ -236,7 +237,9 @@ function applyAssistant(activity: AgentSessionActivity, entry: TranscriptEntry):
     lastTool: (lastToolUse && stringAt(lastToolUse, 'name')) ?? activity.lastTool,
     lastToolSummary: lastToolUse ? summariseToolInput(lastToolUse['input']) : activity.lastToolSummary,
     latestReplyLine:
-      entry['isSidechain'] === true ? activity.latestReplyLine : (replyLineOf(message) ?? activity.latestReplyLine),
+      entry['isSidechain'] === true || isSynthetic
+        ? activity.latestReplyLine
+        : (replyLineOf(message) ?? activity.latestReplyLine),
     toolCalls: activity.toolCalls + toolUses.length,
     turnEnded,
     interrupted: false,
@@ -254,7 +257,10 @@ function applyUser(activity: AgentSessionActivity, entry: TranscriptEntry): Agen
     lastEventAt: timestampOf(entry) ?? activity.lastEventAt,
     lastPrompt: prompt ?? activity.lastPrompt,
     interrupted: isInterruptNote(entry),
-    latestReplyLine: prompt === null ? activity.latestReplyLine : null,
+    latestReplyLine:
+      entry['isSidechain'] !== true && (prompt !== null || answers(entry, activity.openQuestionId))
+        ? null
+        : activity.latestReplyLine,
     turnEnded: prompt === null ? entry['toolEndsTurn'] === true || activity.turnEnded : false,
     openQuestionId: prompt !== null || answers(entry, activity.openQuestionId) ? null : activity.openQuestionId,
   };
@@ -280,7 +286,8 @@ function isInterruptNote(entry: TranscriptEntry): boolean {
 
 /**
  * What a step of Claude's says to the person, on one line: the first question of a question it asks, or else the last
- * line of its text, without markdown's heading, list, quote, bold and code marks. `null` when it says neither.
+ * line of its text, without markdown's heading, list and quote marks, its bold stars or its code ticks. `null` when it
+ * says neither.
  */
 function replyLineOf(message: TranscriptEntry | null): string | null {
   const blocks = contentBlocks(message);
@@ -297,7 +304,7 @@ function replyLineOf(message: TranscriptEntry | null): string | null {
     .map((line) =>
       line
         .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|>\s*|\d+[.)]\s+)/, '')
-        .replace(/\*\*|__|`/g, '')
+        .replace(/\*\*|`/g, '')
         .trim(),
     )
     .findLast((line) => line !== '');

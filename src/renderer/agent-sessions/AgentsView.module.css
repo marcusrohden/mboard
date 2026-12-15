@@ -141,7 +141,7 @@
 }
 
 .sessionDot {
-  --dot-colour: color-mix(in oklab, var(--stage-colour) 85%, var(--color-text));
+  --dot-colour: color-mix(in oklab, var(--stage-colour) 70%, var(--color-text));
   position: relative;
   flex: none;
   box-sizing: border-box;

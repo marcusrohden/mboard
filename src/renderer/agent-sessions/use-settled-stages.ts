@@ -20,13 +20,15 @@ function observedStages(sessions: readonly AgentSession[]): Map<string, CityStag
  */
 export function useSettledStages(sessions: readonly AgentSession[] | undefined): (session: AgentSession) => CityStage {
   const latest = useRef<readonly AgentSession[]>([]);
-  latest.current = sessions ?? [];
   const [settled, setSettled] = useState<ReadonlyMap<string, SettledStage>>(new Map());
   const resettle = useCallback(
     () => setSettled((previous) => settleStages(previous, observedStages(latest.current), Date.now())),
     [],
   );
-  useEffect(resettle, [sessions, resettle]);
+  useEffect(() => {
+    latest.current = sessions ?? [];
+    resettle();
+  }, [sessions, resettle]);
   useEffect(() => {
     const due = nextSettleAt(settled.values(), CITY_STAGE_DWELL_MS);
     if (due === null) return;

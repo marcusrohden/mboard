@@ -41,8 +41,7 @@ export function StageSummary({ counts }: { counts: ReadonlyMap<CityStage, number
           return (
             <li key={stage} className={styles.entry} data-empty={count === 0} style={stageColourStyle(stage)}>
               <span className={styles.swatch} aria-hidden="true" />
-              {stageTitle(stage)}
-              <span className={styles.count}>{count}</span>
+              {stageTitle(stage)} <span className={styles.count}>{count}</span>
             </li>
           );
         })}
