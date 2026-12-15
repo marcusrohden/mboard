@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -130,7 +130,20 @@ test('chats with a session in Herdr from the Agents view', async ({ userDataDir 
   }
 });
 
-test('the reply box grows with what is typed, up to 40% of the window, then scrolls', async ({ userDataDir }) => {
+test('the reply box grows with what is typed, up to 30% of the drawer, then scrolls', async ({ userDataDir }) => {
+  const earlier = Array.from({ length: 40 }, (_, index) => ({
+    type: 'assistant',
+    uuid: `earlier-${index}`,
+    timestamp: new Date().toISOString(),
+    message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: `Earlier reply ${index + 1}.` }] },
+  }));
+  const last = {
+    type: 'assistant',
+    uuid: 'last',
+    timestamp: new Date().toISOString(),
+    message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: 'The last reply.' }] },
+  };
+  await appendFile(transcript, [...earlier, last].map((entry) => JSON.stringify(entry)).join('\n') + '\n');
   const app = await launchMboard(userDataDir, { MBOARD_CLAUDE_CONFIG_DIRS: folder, MBOARD_HERDR_BIN: herdr });
   try {
     const page = await app.firstWindow();
@@ -140,9 +153,10 @@ test('the reply box grows with what is typed, up to 40% of the window, then scro
 
     const drawer = page.getByRole('complementary', { name: 'Chat with mboard' });
     const box = drawer.getByRole('textbox', { name: 'Message' });
+    const lastReply = drawer.getByText('The last reply.');
     await expect(box).toBeEditable();
-    const windowHeight = await page.evaluate(() => (globalThis as unknown as { innerHeight: number }).innerHeight);
-    const cap = windowHeight * 0.4;
+    await expect(lastReply).toBeInViewport();
+    const cap = ((await drawer.boundingBox())?.height ?? 0) * 0.3;
     const measure = async () => ({
       height: (await box.boundingBox())?.height ?? 0,
       scrolls: await box.evaluate(
@@ -165,10 +179,11 @@ test('the reply box grows with what is typed, up to 40% of the window, then scro
     expect(long.height).toBeGreaterThan(six.height);
     expect(long.height).toBeLessThanOrEqual(Math.ceil(cap));
     expect(long.scrolls).toBe(true);
-    await expect(drawer.getByRole('log', { name: 'Conversation' })).toBeVisible();
+    await expect(lastReply).toBeInViewport({ timeout: 500 });
 
     await box.fill('');
     expect((await measure()).height).toBe(empty.height);
+    await expect(lastReply).toBeInViewport({ timeout: 500 });
   } finally {
     await app.close();
   }
