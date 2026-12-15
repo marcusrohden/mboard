@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.0](https://github.com/marcusrohden/mboard/compare/v0.45.0...v0.46.0) (2026-12-15)
+
+### Features
+
+* filter agents by workspace, one system prompt, and start agents straight from tasks ([#92](https://github.com/marcusrohden/mboard/pull/92)) ([25b0551](https://github.com/marcusrohden/mboard/commit/25b05510ce03c6494a2b9dbb9863261f5ae9d737))
+* remove the orchestrator from the Agents view ([#91](https://github.com/marcusrohden/mboard/pull/91)) ([814a1ff](https://github.com/marcusrohden/mboard/commit/814a1ff50bd8c2aa2a5e36eb491db394d16f19d3))
+
 ## [0.45.0](https://github.com/marcusrohden/mboard/compare/v0.44.0...v0.45.0) (2026-12-15)
 
 ### Features
