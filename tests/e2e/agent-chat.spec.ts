@@ -146,6 +146,8 @@ test('chats with a session in Herdr from the Agents view', async ({ userDataDir 
     expect(typed).toEqual([['agent', 'prompt', 'w9:p1', '--now run the tests']]);
 
     await page.keyboard.press('Escape');
+    await expect(drawer).toBeVisible();
+    await drawer.getByRole('button', { name: 'Close chat' }).click();
     await expect(drawer).toBeHidden();
     await expect(page.getByRole('button', { name: 'Chat with mboard' })).toBeFocused();
   } finally {

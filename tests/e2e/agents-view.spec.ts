@@ -65,7 +65,7 @@ test('shows a running session, stops it after asking, and drops its card', async
       .getByRole('button', { name: `${SESSION_LABEL}, executing` })
       .press('Enter');
     await expect(page.getByRole('region', { name: `About ${SESSION_LABEL}` })).toBeVisible();
-    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Close chat' }).click();
     await expect(page.getByRole('complementary', { name: `Chat with ${SESSION_LABEL}` })).toBeHidden();
 
     await page.getByRole('combobox', { name: 'Show agents as' }).selectOption('HQ');
@@ -75,7 +75,7 @@ test('shows a running session, stops it after asking, and drops its card', async
       .getByRole('button', { name: `${SESSION_LABEL}, executing` })
       .press('Enter');
     await expect(page.getByRole('region', { name: `About ${SESSION_LABEL}` })).toBeVisible();
-    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Close chat' }).click();
     await expect(page.getByRole('complementary', { name: `Chat with ${SESSION_LABEL}` })).toBeHidden();
     await page.getByRole('combobox', { name: 'Show agents as' }).selectOption('Cards');
 

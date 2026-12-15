@@ -230,7 +230,7 @@ describe('the chat drawer', () => {
       expect(isOpen()).toBe(true);
     });
 
-    it('declines on Esc instead of closing, unless an answer is being typed, and closes on Esc once settled', async () => {
+    it('declines on Esc, unless an answer is being typed, and does nothing on Esc once settled', async () => {
       const { drawer, fake, user } = await openChat(asking);
       await user.type(drawer.getByRole('textbox', { name: 'Your own answer' }), 'neither{Escape}');
       expect(fake.api.answerAgentQuestion).not.toHaveBeenCalled();
@@ -243,10 +243,10 @@ describe('the chat drawer', () => {
       );
       await user.keyboard('{Escape}');
       expect(fake.api.answerAgentQuestion).toHaveBeenCalledOnce();
-      expect(isOpen()).toBe(false);
+      expect(isOpen()).toBe(true);
     });
 
-    it('settles a card once answered, so Esc then closes the drawer instead of reaching the terminal', async () => {
+    it('settles a card once answered, so Esc then neither reaches the terminal nor closes the drawer', async () => {
       const { drawer, fake, user } = await openChat(asking);
       await user.click(drawer.getByRole('button', { name: 'mboard' }));
       await waitFor(() =>
@@ -254,7 +254,7 @@ describe('the chat drawer', () => {
       );
       await user.keyboard('{Escape}');
       expect(fake.api.answerAgentQuestion).toHaveBeenCalledOnce();
-      expect(isOpen()).toBe(false);
+      expect(isOpen()).toBe(true);
     });
 
     it('does nothing on Esc while an answer is under way', async () => {
@@ -389,7 +389,7 @@ describe('the chat drawer', () => {
         await waitFor(() => expect(document.activeElement).toBe(drawer.getByRole('textbox', { name: 'Message' })));
       });
 
-      it('moves focus to the review card once the last answer is taken, where Esc closes while it settles', async () => {
+      it('moves focus to the review card once the last answer is taken, where Esc does nothing while it settles', async () => {
         const lastQuestion = { ...reviewing, screen: 'Ship it now?\n❯ 1. Yes\n  2. No\n  3. Type something else' };
         const { drawer, fake, user } = await openChat(lastQuestion);
         await user.click(drawer.getByRole('button', { name: 'Yes' }));
@@ -398,7 +398,7 @@ describe('the chat drawer', () => {
         await waitFor(() => expect(document.activeElement).toBe(card));
         await user.keyboard('{Escape}');
         expect(fake.api.answerAgentQuestion).toHaveBeenCalledOnce();
-        expect(isOpen()).toBe(false);
+        expect(isOpen()).toBe(true);
       });
 
       it('declines from the review card on Esc once the last answer has settled', async () => {
@@ -449,12 +449,12 @@ describe('the chat drawer', () => {
       await waitFor(() => expect(document.activeElement).toBe(option));
     });
 
-    it('closes on Esc at a prompt the card doesn’t show, such as a permission, leaving the prompt alone', async () => {
+    it('leaves a prompt the card doesn’t show, such as a permission, and the drawer alone on Esc', async () => {
       const { fake, user } = await openChat({ ...asking, screen: 'Allow Bash: rm -rf build?\n❯ 1. Yes\n  2. No' });
       await user.keyboard('{Escape}');
       expect(fake.api.answerAgentQuestion).not.toHaveBeenCalled();
       expect(fake.api.answerAgentChat).not.toHaveBeenCalled();
-      expect(isOpen()).toBe(false);
+      expect(isOpen()).toBe(true);
     });
 
     it('keeps the card when main refuses the decline, and says why', async () => {
@@ -702,13 +702,17 @@ describe('the chat drawer', () => {
     expect(fake.api.unwatchAgentChat).toHaveBeenCalled();
   });
 
-  it('puts focus in the reply box when it opens, closes on Esc, and gives focus back to the agent’s name', async () => {
+  it('puts focus in the reply box when it opens, stays open on Esc, and gives focus back to the agent’s name on ✕', async () => {
     const { drawer, user } = await openChat();
     await waitFor(() => expect(document.activeElement).toBe(drawer.getByRole('textbox', { name: 'Message' })));
     await user.type(drawer.getByRole('textbox', { name: 'Message' }), 'draft{Escape}');
     expect(screen.getByRole('complementary', { name: 'Chat with mboard' })).toBeTruthy();
     await user.clear(drawer.getByRole('textbox', { name: 'Message' }));
     await user.keyboard('{Escape}');
+    drawer.getByRole('heading', { name: 'mboard' }).focus();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('complementary', { name: 'Chat with mboard' })).toBeTruthy();
+    await user.click(drawer.getByRole('button', { name: 'Close chat' }));
     expect(screen.queryByRole('complementary', { name: 'Chat with mboard' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Chat with mboard' }));
   });
