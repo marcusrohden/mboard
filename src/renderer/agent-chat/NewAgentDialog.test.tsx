@@ -36,7 +36,7 @@ describe('the New agent dialog', () => {
       project: null,
     });
     expect(await screen.findByRole('complementary', { name: /^Chat with/ })).toBeTruthy();
-    expect(fake.api.watchAgentChat).toHaveBeenCalledWith('/Users/me/.claude:new');
+    await waitFor(() => expect(fake.api.watchAgentChat).toHaveBeenCalledWith('/Users/me/.claude:new'));
     expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull();
   });
 
