@@ -375,7 +375,7 @@ export class AgentChatService {
     }
     const isSeen =
       choice.answers.length === review.answers.length &&
-      choice.answers.every((answer, index) => answer === review.answers[index]);
+      review.answers.every((answer, index) => answer === choice.answers[index]);
     if (!isSeen) throw new Error(ChatMessage.screenChanged);
     await this.#sendKeys(agent, [numberKey(review.submitNumber)]);
   }

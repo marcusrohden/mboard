@@ -31,7 +31,7 @@ export const MAX_PICKABLE_OPTIONS = 8;
 /** The longest answer the person can write to a question, in characters. */
 export const MAX_QUESTION_ANSWER_LENGTH = 2_000;
 
-/** The most questions one call can ask that the chat answers, and so the most answers a review step lists. */
+/** The most questions a call can ask for the chat to show its review step, and so the most answers that step lists. */
 export const MAX_REVIEWED_ANSWERS = 20;
 
 /** The longest answer a review step can list, as the terminal shows it, in characters. */
@@ -232,20 +232,22 @@ function answersOf(block: readonly string[], headers: readonly string[], tagInde
 /**
  * The step after a call's last question, where the terminal lists the person's answers by each question's tag and
  * offers to submit or cancel them, as Claude Code 2.1 shows it for a call of two or more questions; or `null` when
- * the screen doesn't show it for these questions. From the bottom up it must be: nothing but the keys hint below the
- * Submit and Cancel rows, so a prompt below can't pass for it; one row for each of the call's tags in order, and the
+ * the screen doesn't show it for these questions. From the bottom up it must be: the keys hint and nothing else below
+ * the Submit and Cancel rows, so a prompt below, or a step quoted in Claude's text, can't pass for it; one row for each of the call's tags in order, and the
  * lines their answers wrap onto; and above them the tab bar naming the same tags, so another call's review, or one
  * quoted in Claude's text, doesn't count. A call with a question that has no tag can't be told apart, so none counts.
  */
 export function reviewShownOn(questions: readonly ChatQuestion[], screen: string): QuestionReview | null {
   const headers = questions.flatMap((question) => (question.header === null ? [] : [question.header]));
-  if (questions.length < 2 || headers.length !== questions.length) return null;
+  const isReviewable = questions.length >= 2 && questions.length <= MAX_REVIEWED_ANSWERS;
+  if (!isReviewable || headers.length !== questions.length) return null;
   const lines = screen.split('\n');
   const submitAt = lines.findLastIndex((line) => SUBMIT_ROW.test(line));
   if (submitAt < 0) return null;
   const submitNumber = Number(SUBMIT_ROW.exec(lines[submitAt] ?? '')?.[1]);
   const [cancelRow, ...below] = lines.slice(submitAt + 1).filter((line) => !isBlank(line));
-  const isOnlyHintBelow = below.every((line) => line.trim().startsWith(KEYS_HINT_START));
+  const [hint, ...rest] = below;
+  const isOnlyHintBelow = hint !== undefined && hint.trim().startsWith(KEYS_HINT_START) && rest.length === 0;
   if (cancelRow === undefined || !CANCEL_ROW.test(cancelRow) || !isOnlyHintBelow) return null;
   let blockEnd = submitAt;
   while (blockEnd > 0 && isBlank(lines[blockEnd - 1])) blockEnd -= 1;

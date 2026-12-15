@@ -337,7 +337,7 @@ describe('the chat drawer', () => {
       const reviewing = {
         ...asking,
         screen:
-          '  Ask  Project ✔   Ship   Submit\n\n  Project:  mboard\n  Ship:     Not answered\n\n  ❯ 1. Submit answers\n    2. Cancel',
+          '  Ask  Project ✔   Ship   Submit\n\n  Project:  mboard\n  Ship:     Not answered\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel',
         entries: asking.entries.map((entry) =>
           entry.kind === 'question'
             ? {
@@ -420,6 +420,14 @@ describe('the chat drawer', () => {
         } finally {
           vi.useRealTimers();
         }
+      });
+
+      it('leaves focus where it is when a call’s first card shows, so a stray Esc can’t decline it', async () => {
+        const { drawer, fake } = await openChat({ ...asking, status: 'working', screen: null });
+        (document.activeElement as HTMLElement | null)?.blur();
+        act(() => fake.pushAgentChat(reviewing));
+        await drawer.findByRole('region', { name: 'Submit your answers?' });
+        expect(document.activeElement).toBe(document.body);
       });
 
       it('shows the terminal instead when its rows aren’t this call’s answers', async () => {

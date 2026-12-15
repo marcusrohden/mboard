@@ -265,8 +265,13 @@ export function AgentChatDrawer({
     setInFlight(null);
   }
 
+  const shownCallRef = useRef<string | null>(null);
   useEffect(() => {
-    if (shownQuestionKey !== null && isFocusLost()) cardRef.current?.focus();
+    const shownCall = shownQuestion?.toolUseId ?? null;
+    if (shownCall === null) return;
+    const isSameCallMovedOn = shownCall === shownCallRef.current;
+    shownCallRef.current = shownCall;
+    if (isSameCallMovedOn && isFocusLost()) cardRef.current?.focus();
   }, [shownQuestionKey]);
 
   useEffect(() => {

@@ -399,7 +399,7 @@ function readReviewedAnswers(value: unknown): (string | null)[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_REVIEWED_ANSWERS) {
     throw invalidRequest(`the answers to submit must be a list of 1 to ${MAX_REVIEWED_ANSWERS}`);
   }
-  return value.map((answer: unknown) =>
+  return Array.from(value, (answer: unknown) =>
     answer === null ? null : readBoundedString(answer, 'an answer to submit', MAX_REVIEWED_ANSWER_LENGTH),
   );
 }

@@ -203,7 +203,7 @@ const TWO_QUESTIONS = [
 
 /** The review step Claude Code 2.1 shows once both of `TWO_QUESTIONS` are answered. */
 const TWO_QUESTIONS_REVIEW =
-  '  Ask  Colour ✔   Size ✔   Submit\n\n  Colour:  Red\n  Size:    Large\n\n  ❯ 1. Submit answers\n    2. Cancel';
+  '  Ask  Colour ✔   Size ✔   Submit\n\n  Colour:  Red\n  Size:    Large\n\n  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel';
 
 /** Submitting the answers `TWO_QUESTIONS_REVIEW` lists. */
 const SUBMIT_SEEN: QuestionChoice = { kind: 'submit', answers: ['Red', 'Large'] };

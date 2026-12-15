@@ -227,7 +227,14 @@ describe('reviewShownOn, on the step where the person submits a call’s answers
       '⏺ Here is the format:\n  Ask  Colour ✔   Size ✔   Submit\n\n  Colour:  Red\n  Size:    Large\n\n  1. Submit answers\n  2. Cancel';
     const permission = '\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No';
     expect(reviewShownOn(questions, quoted + permission)).toBeNull();
-    expect(reviewShownOn(questions, quoted)).not.toBeNull();
+    expect(reviewShownOn(questions, `${quoted}\n\n${keysHint}`)).not.toBeNull();
+  });
+
+  it('finds none for a step quoted in Claude’s text at the bottom of the screen, with no keys hint under it', () => {
+    const quoted =
+      '  I would ask Colour first, then Size, then Submit\n\n  Colour:  Red\n  Size:    Large\n\n  1. Submit answers\n  2. Cancel';
+    expect(reviewShownOn(questions, quoted)).toBeNull();
+    expect(reviewShownOn(questions, `${quoted}\n\n${keysHint}\n${keysHint}`)).toBeNull();
   });
 
   it('finds none for the review of a call whose tags only include these, in or out of order', () => {
