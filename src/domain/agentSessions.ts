@@ -108,6 +108,11 @@ export interface AgentSession {
    * where the session started or inside it (`nextProjectFolder`). `null` until there is one.
    */
   projectFolder: string | null;
+  /**
+   * The start of the system prompt mboard gave the session when it started it (ADR 0057), on one line, or `null` for
+   * one started without.
+   */
+  systemPromptHint: string | null;
   state: AgentSessionState;
   activity: AgentSessionActivity;
   subagents: Subagent[];

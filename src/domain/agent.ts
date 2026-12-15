@@ -6,85 +6,49 @@ import { isRecord } from './records';
 import { stalenessOf, type AgeThresholds } from './staleness';
 import { localDateOf } from './time';
 
-/** The terminals mboard can open the agent in, by the name the person knows them by. */
-export const AGENT_TERMINALS = ['Ghostty', 'Terminal'] as const;
-
-export type AgentTerminal = (typeof AGENT_TERMINALS)[number];
-
 /**
- * How **Open agent** starts the person's AI agent: the terminal it opens, the shell command that starts the
- * agent (an alias works), and the columns whose tasks follow the saved prompt the agent starts with. A command
- * holding `{prompt}` gets the prompt there; any other command gets it as its last argument.
+ * What **Open agent** hands its agent besides the saved prompt: the tasks in these columns, grouped by project. The
+ * agent itself starts through Herdr under the profile's Open agent workspace (ADR 0058).
  */
 export interface AgentSettings {
-  terminal: AgentTerminal;
-  command: string;
   columns: Status[];
 }
 
-/** Where the agent's prompt goes in a command that doesn't simply take it as its last argument. */
-export const AGENT_PROMPT_PLACEHOLDER = '{prompt}';
-
-export const AGENT_COMMAND_MAX_LENGTH = 500;
-
 export const DEFAULT_AGENT_SETTINGS: Readonly<AgentSettings> = Object.freeze<AgentSettings>({
-  terminal: 'Ghostty',
-  command: 'claude',
   columns: ['Done'],
 });
 
 const NO_PROJECT_HEADING = 'No project';
-
-/** Whether `value` is one of the terminals mboard can open. */
-export function isAgentTerminal(value: unknown): value is AgentTerminal {
-  return AGENT_TERMINALS.some((terminal) => terminal === value);
-}
 
 /** The columns in board order, each once. */
 function inBoardOrder(columns: readonly Status[]): Status[] {
   return COLUMNS.filter((column) => columns.includes(column));
 }
 
-/** The settings as they are saved: the command trimmed, and the columns in board order, each once. */
+/** The settings as they are saved: the columns in board order, each once. */
 export function normaliseAgentSettings(settings: AgentSettings): AgentSettings {
-  return {
-    terminal: settings.terminal,
-    command: settings.command.trim(),
-    columns: inBoardOrder(settings.columns),
-  };
+  return { columns: inBoardOrder(settings.columns) };
 }
 
 /** The problem with agent settings in plain words, or `null` when they can be saved. */
 export function agentSettingsProblem(settings: AgentSettings): string | null {
-  if (!settings.columns.every(isStatus)) return `Choose columns from: ${COLUMNS.join(', ')}.`;
-  const { terminal, command, columns } = normaliseAgentSettings(settings);
-  if (!isAgentTerminal(terminal)) return `Choose one of these terminals: ${AGENT_TERMINALS.join(', ')}.`;
-  if (command === '') return 'Enter the command that starts your agent, for example claude.';
-  if (/[\r\n]/.test(command)) return 'The agent command must fit on one line.';
-  if (command.length > AGENT_COMMAND_MAX_LENGTH) {
-    return `The agent command can be at most ${AGENT_COMMAND_MAX_LENGTH} characters long.`;
+  if (!Array.isArray(settings.columns) || !settings.columns.every(isStatus)) {
+    return `Choose columns from: ${COLUMNS.join(', ')}.`;
   }
-  if (columns.length === 0) return 'Choose at least one column whose tasks the agent gets.';
+  if (normaliseAgentSettings(settings).columns.length === 0)
+    return 'Choose at least one column whose tasks the agent gets.';
   return null;
 }
 
 /**
- * Turns whatever `settings.json` held into usable agent settings. Each field that is missing or unusable falls
- * back to its default on its own, so one bad value never loses the others. A `prompt` kept there by an earlier
- * version of mboard is left for `legacyAgentPrompt`.
+ * Turns whatever `profiles.json` held into usable agent settings, falling back to the default columns when none are
+ * usable. The terminal and command an earlier mboard kept there are dropped (ADR 0058), and a `prompt` it kept is left
+ * for `legacyAgentPrompt`.
  */
 export function sanitiseAgentSettings(raw: unknown): AgentSettings {
   const source = isRecord(raw) ? raw : {};
-  const candidate = (patch: Partial<AgentSettings>): AgentSettings => ({ ...DEFAULT_AGENT_SETTINGS, ...patch });
-  const terminal = isAgentTerminal(source['terminal']) ? source['terminal'] : DEFAULT_AGENT_SETTINGS.terminal;
-  const command = typeof source['command'] === 'string' ? source['command'] : null;
   const listed = Array.isArray(source['columns']) ? (source['columns'] as unknown[]).filter(isStatus) : [];
-  const usableCommand = command !== null && agentSettingsProblem(candidate({ command })) === null;
-  return normaliseAgentSettings({
-    terminal,
-    command: usableCommand ? command : DEFAULT_AGENT_SETTINGS.command,
-    columns: listed.length > 0 ? listed : [...DEFAULT_AGENT_SETTINGS.columns],
-  });
+  return normaliseAgentSettings({ columns: listed.length > 0 ? listed : [...DEFAULT_AGENT_SETTINGS.columns] });
 }
 
 /**

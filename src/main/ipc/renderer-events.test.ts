@@ -39,6 +39,7 @@ describe('bridgeRendererEvents', () => {
     const preferences = listenerSlot<Preferences>();
     const ageThresholds = listenerSlot<AgeThresholds>();
     const agent = listenerSlot<AgentSettings>();
+    const agentStartChoices = listenerSlot<void>();
     const appUpdates = listenerSlot<AppUpdateStatus>();
     const agentSessions = listenerSlot<AgentSessionsSnapshot>();
     let minute = 0;
@@ -56,6 +57,7 @@ describe('bridgeRendererEvents', () => {
       platform: { onBannerChange: banner.subscribe, onPreferencesChange: preferences.subscribe },
       ageThresholds: { onChange: ageThresholds.subscribe },
       agent: { onSettingsChange: agent.subscribe },
+      agentStarter: { onChoicesChange: agentStartChoices.subscribe },
       appUpdates: { onChange: appUpdates.subscribe },
       agentSessions: { onChange: agentSessions.subscribe },
       agentChat: { onChange: () => () => undefined, onNotice: () => () => undefined },
@@ -70,6 +72,7 @@ describe('bridgeRendererEvents', () => {
     preferences.emit({ openAtLogin: true, notificationsAvailable: false });
     ageThresholds.emit({ nudgeFrom: 3, stallingFrom: 5, staleFrom: 8 });
     agent.emit({ ...DEFAULT_AGENT_SETTINGS, columns: ['In progress', 'Done'] });
+    agentStartChoices.emit(undefined);
     appUpdates.emit({ currentVersion: '0.1.0', stage: { kind: 'checking' } });
     agentSessions.emit({ sessions: [], containers: [], now: 5 });
     minute = 1;
@@ -83,6 +86,7 @@ describe('bridgeRendererEvents', () => {
       ['preferences', { openAtLogin: true, notificationsAvailable: false }],
       ['ageThresholds', { nudgeFrom: 3, stallingFrom: 5, staleFrom: 8 }],
       ['agentSettings', { ...DEFAULT_AGENT_SETTINGS, columns: ['In progress', 'Done'] }],
+      ['agentStartChoices', undefined],
       ['appUpdateStatus', { currentVersion: '0.1.0', stage: { kind: 'checking' } }],
       ['agentSessions', { sessions: [], containers: [], now: 5 }],
       ['snapshot', expect.objectContaining({ now: 'minute 1' })],
@@ -90,8 +94,19 @@ describe('bridgeRendererEvents', () => {
 
     stop();
     vi.advanceTimersByTime(SNAPSHOT_REFRESH_INTERVAL_MS * 3);
-    expect(send).toHaveBeenCalledTimes(10);
-    const slots = [board, appState, profiles, banner, preferences, ageThresholds, agent, appUpdates, agentSessions];
-    expect(slots.map((slot) => slot.count)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(send).toHaveBeenCalledTimes(11);
+    const slots = [
+      board,
+      appState,
+      profiles,
+      banner,
+      preferences,
+      ageThresholds,
+      agent,
+      agentStartChoices,
+      appUpdates,
+      agentSessions,
+    ];
+    expect(slots.map((slot) => slot.count)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 });

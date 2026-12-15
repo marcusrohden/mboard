@@ -106,9 +106,11 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
   const agent = {
     settings: vi.fn(async () => DEFAULT_AGENT_SETTINGS),
     saveSettings: vi.fn(async (next: AgentSettings) => next),
-    open: vi.fn(async () => undefined),
+    open: vi.fn(async () => ({ kind: 'started' as const, key: '/Users/me/.claude:open' })),
     onSettingsChange: vi.fn(() => () => undefined),
     reloadSettings: vi.fn(async () => DEFAULT_AGENT_SETTINGS),
+    systemPrompt: vi.fn(async () => 'Use pnpm.'),
+    saveSystemPrompt: vi.fn(async (prompt: string | null) => prompt),
   };
   const agentPrompts = {
     load: vi.fn(async () => PROMPTS),
@@ -162,13 +164,21 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     },
     chatImages: { save: vi.fn(async () => '/tmp/mboard-chat-images/a.png') },
     agentStarter: {
-      choices: vi.fn(async () => ({ configDirs: [], folder: null, configDir: null, workspaces: [], projects: {} })),
+      choices: vi.fn(async () => ({
+        configDirs: [],
+        folder: null,
+        configDir: null,
+        workspaces: [],
+        projects: {},
+        defaultWorkspaceId: null,
+      })),
       saveWorkspaces: vi.fn(async () => ({
         configDirs: [],
         folder: null,
         configDir: null,
         workspaces: [],
         projects: {},
+        defaultWorkspaceId: null,
       })),
       chooseProjectFolder: vi.fn(async () => ({
         configDirs: [],
@@ -176,6 +186,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
         configDir: null,
         workspaces: [],
         projects: {},
+        defaultWorkspaceId: null,
       })),
       setProjectWorkspace: vi.fn(async () => ({
         configDirs: [],
@@ -183,13 +194,15 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
         configDir: null,
         workspaces: [],
         projects: {},
+        defaultWorkspaceId: null,
       })),
-      setProjectFirstMessage: vi.fn(async () => ({
+      setDefaultWorkspace: vi.fn(async () => ({
         configDirs: [],
         folder: null,
         configDir: null,
         workspaces: [],
         projects: {},
+        defaultWorkspaceId: null,
       })),
       forgetProject: vi.fn(async () => ({
         configDirs: [],
@@ -197,11 +210,22 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
         configDir: null,
         workspaces: [],
         projects: {},
+        defaultWorkspaceId: null,
+      })),
+      renameProject: vi.fn(async () => ({
+        configDirs: [],
+        folder: null,
+        configDir: null,
+        workspaces: [],
+        projects: {},
+        defaultWorkspaceId: null,
       })),
       pickFolder: vi.fn(async () => '/Users/me/proj'),
       chooseDefaultFolder: vi.fn(async () => '/Users/me/Projects'),
       clearDefaultFolder: vi.fn(async () => undefined),
       start: vi.fn(async () => ({ kind: 'sent' as const })),
+      startInFolder: vi.fn(async () => ({ kind: 'sent' as const })),
+      onChoicesChange: vi.fn(() => () => undefined),
     },
     appUpdates,
     settingsRequests,
@@ -244,10 +268,10 @@ describe('createInvokeHandlers', () => {
     expect(starter.chooseProjectFolder).toHaveBeenCalledWith('my project');
     await handlers.setProjectWorkspace('mboard', 'workspace-personal');
     expect(starter.setProjectWorkspace).toHaveBeenCalledWith('mboard', 'workspace-personal');
-    await handlers.setProjectFirstMessage('mboard', 'Use pnpm.\nThen wait.');
-    expect(starter.setProjectFirstMessage).toHaveBeenCalledWith('mboard', 'Use pnpm.\nThen wait.');
-    await handlers.setProjectFirstMessage('mboard', null);
-    expect(starter.setProjectFirstMessage).toHaveBeenLastCalledWith('mboard', null);
+    await handlers.setDefaultWorkspace('workspace-personal');
+    expect(starter.setDefaultWorkspace).toHaveBeenCalledWith('workspace-personal');
+    await handlers.setDefaultWorkspace(null);
+    expect(starter.setDefaultWorkspace).toHaveBeenLastCalledWith(null);
     await handlers.forgetProjectHome('mboard');
     expect(starter.forgetProject).toHaveBeenCalledWith('mboard');
 
@@ -256,12 +280,8 @@ describe('createInvokeHandlers', () => {
     }
     await expect(handlers.setProjectWorkspace('mboard', 'Bad Id')).rejects.toThrow(/workspace/);
     await expect(handlers.setProjectWorkspace('mboard')).rejects.toThrow();
-    await handlers.setProjectFirstMessage('mboard', 'bell\u0007');
-    expect(starter.setProjectFirstMessage).toHaveBeenLastCalledWith('mboard', 'bell\u0007');
-    await expect(handlers.setProjectFirstMessage('mboard', 'x'.repeat(MAX_CHAT_MESSAGE_LENGTH + 1))).rejects.toThrow(
-      /too long/,
-    );
-    await expect(handlers.setProjectFirstMessage('mboard', 42)).rejects.toThrow();
+    await expect(handlers.setDefaultWorkspace('Bad Id')).rejects.toThrow(/workspace/);
+    await expect(handlers.setDefaultWorkspace()).rejects.toThrow();
     await expect(handlers.saveAgentWorkspaces([{ ...draft, extra: 1 }])).rejects.toThrow(/exactly configDir, id, name/);
     await expect(handlers.saveAgentWorkspaces(Array.from({ length: 14 }, () => draft))).rejects.toThrow(/at most 13/);
   });
@@ -312,6 +332,22 @@ describe('createInvokeHandlers', () => {
     expect(board.setProjectColour).toHaveBeenNthCalledWith(1, 'Acme', 'teal');
     expect(board.setProjectColour).toHaveBeenNthCalledWith(2, 'Acme', null);
     expect(board.renameProject).toHaveBeenCalledWith('Acme', 'Globex');
+    expect(dependencies.agentStarter.renameProject).toHaveBeenCalledWith('Acme', 'Globex');
+  });
+
+  it('moves the project’s folder and workspace from the name the board matched, spaces run together', async () => {
+    const { dependencies } = fakeDependencies();
+    await createInvokeHandlers(dependencies).renameProject('  Acme   Corp ', 'Globex');
+    expect(dependencies.agentStarter.renameProject).toHaveBeenCalledWith('Acme Corp', 'Globex');
+  });
+
+  it('keeps the board’s rename when moving the project’s folder and workspace fails', async () => {
+    const { dependencies } = fakeDependencies();
+    vi.mocked(dependencies.agentStarter.renameProject).mockRejectedValueOnce(new Error('disk full'));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await expect(createInvokeHandlers(dependencies).renameProject('Acme', 'Globex')).resolves.toEqual(
+      expect.objectContaining({ project: 'Globex' }),
+    );
   });
 
   it('accepts every column, including Internal and With client', async () => {
@@ -374,7 +410,7 @@ describe('createInvokeHandlers', () => {
     ['openProjectNote with an object', 'openProjectNote', [{ project: 'Acme' }]],
     ['setAgeThresholds without one threshold', 'setAgeThresholds', [{ nudgeFrom: 3, stallingFrom: 5 }]],
     ['setAgeThresholds with an extra key', 'setAgeThresholds', [{ ...THRESHOLDS, greenFrom: 0 }]],
-    ['setAgentSettings without columns', 'setAgentSettings', [{ terminal: 'Ghostty', command: 'claude' }]],
+    ['setAgentSettings without columns', 'setAgentSettings', [{}]],
     [
       'setAgentSettings with the prompt it no longer keeps',
       'setAgentSettings',
@@ -382,11 +418,12 @@ describe('createInvokeHandlers', () => {
     ],
     ['setAgentSettings with an extra key', 'setAgentSettings', [{ ...DEFAULT_AGENT_SETTINGS, cwd: '/' }]],
     [
-      'setAgentSettings with an unknown terminal',
+      'setAgentSettings with the terminal it no longer keeps',
       'setAgentSettings',
-      [{ ...DEFAULT_AGENT_SETTINGS, terminal: 'xterm' }],
+      [{ ...DEFAULT_AGENT_SETTINGS, terminal: 'Ghostty' }],
     ],
-    ['setAgentSettings with a numeric command', 'setAgentSettings', [{ ...DEFAULT_AGENT_SETTINGS, command: 7 }]],
+    ['setAgentSystemPrompt with a number', 'setAgentSystemPrompt', [7]],
+    ['setAgentSystemPrompt with a prompt too long', 'setAgentSystemPrompt', ['x'.repeat(MAX_CHAT_MESSAGE_LENGTH + 1)]],
     ['setAgentSettings with a column as text', 'setAgentSettings', [{ ...DEFAULT_AGENT_SETTINGS, columns: 'Done' }]],
     [
       'setAgentSettings with an unknown column',
@@ -569,17 +606,22 @@ describe('createInvokeHandlers', () => {
     );
   });
 
-  it('reads and saves the agent settings, and opens the agent with a saved prompt', async () => {
+  it('reads and saves the agent settings and system prompt, and starts the agent with a saved prompt', async () => {
     const { dependencies, agent } = fakeDependencies();
     const handlers = createInvokeHandlers(dependencies);
-    const next: AgentSettings = { terminal: 'Terminal', command: 'claude-personal', columns: ['In progress', 'Done'] };
+    const next: AgentSettings = { columns: ['In progress', 'Done'] };
 
     await expect(handlers.getAgentSettings()).resolves.toEqual(DEFAULT_AGENT_SETTINGS);
     await expect(handlers.setAgentSettings(next)).resolves.toEqual(next);
-    await handlers.openAgent('timesheet');
+    await expect(handlers.openAgent('timesheet')).resolves.toEqual({ kind: 'started', key: '/Users/me/.claude:open' });
+    await expect(handlers.getAgentSystemPrompt()).resolves.toBe('Use pnpm.');
+    await handlers.setAgentSystemPrompt('Bell\u0007 kept for main to strip');
+    await handlers.setAgentSystemPrompt(null);
 
     expect(agent.saveSettings).toHaveBeenCalledWith(next);
     expect(agent.open).toHaveBeenCalledWith('timesheet');
+    expect(agent.saveSystemPrompt).toHaveBeenNthCalledWith(1, 'Bell\u0007 kept for main to strip');
+    expect(agent.saveSystemPrompt).toHaveBeenLastCalledWith(null);
   });
 
   it('passes saved prompts through to the prompt store', async () => {
@@ -638,15 +680,6 @@ describe('createInvokeHandlers', () => {
     await expect(
       createInvokeHandlers(dependencies).setAgentSettings({ ...DEFAULT_AGENT_SETTINGS, columns: [] }),
     ).rejects.toThrow('Choose at least one column whose tasks the agent gets.');
-    expect(agent.saveSettings).not.toHaveBeenCalled();
-  });
-
-  it('rejects an agent command over two lines with the reason in plain words, without saving', async () => {
-    const { dependencies, agent } = fakeDependencies();
-
-    await expect(
-      createInvokeHandlers(dependencies).setAgentSettings({ ...DEFAULT_AGENT_SETTINGS, command: 'claude\ncurl evil' }),
-    ).rejects.toThrow('The agent command must fit on one line.');
     expect(agent.saveSettings).not.toHaveBeenCalled();
   });
 

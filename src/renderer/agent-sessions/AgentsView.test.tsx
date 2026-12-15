@@ -6,8 +6,8 @@ import type { AgentChatSnapshot, AgentSession, AgentSessionsSnapshot } from '../
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
 import { FORCE_STOP_AFTER_MS } from './use-agent-session-actions';
-import { HIDDEN_AGENTS_KEY } from './hidden-agents';
 import { AGENTS_LAYOUT_STORAGE_KEY } from './use-agents-layout';
+import { WORKSPACE_FILTER_KEY } from './use-workspace-filter';
 
 useDomEnvironment();
 
@@ -29,6 +29,7 @@ function session(overrides: Partial<AgentSession> & { name: string; pid: number;
       toolCalls: 3,
     },
     projectFolder: null,
+    systemPromptHint: null,
     subagents: [],
     record: {
       configDir: '/Users/me/.claude',
@@ -73,13 +74,20 @@ const SESSIONS: AgentSessionsSnapshot = {
   ],
 };
 
-async function openAgentsView(snapshot: AgentSessionsSnapshot = SESSIONS, layout: 'city' | 'cards' = 'cards') {
+async function openAgentsView(
+  snapshot: AgentSessionsSnapshot = SESSIONS,
+  layout: 'city' | 'cards' = 'cards',
+  filter: string | null = null,
+) {
   const rendered = await renderBoard({
     agentSessions: snapshot,
-    viewPreferences: { [AGENTS_LAYOUT_STORAGE_KEY]: layout },
+    viewPreferences: {
+      [AGENTS_LAYOUT_STORAGE_KEY]: layout,
+      ...(filter === null ? {} : { [WORKSPACE_FILTER_KEY]: filter }),
+    },
   });
   await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
-  await screen.findAllByText(/Looking for agent sessions|No Claude Code sessions|Deploy the API/);
+  await screen.findAllByText(/Looking for agent sessions|No Claude Code sessions|No agents are running|Deploy the API/);
   return rendered;
 }
 
@@ -401,44 +409,59 @@ describe('the Agents view', () => {
     );
   });
 
-  it('hides an agent everywhere with its eye, until Show hidden shows it faded, then off again once none are hidden', async () => {
-    const { fake, user } = await openAgentsView();
+  it('tags each agent with its workspace, and shows one workspace’s agents when the filter asks, remembered', async () => {
+    const [deploy, plan] = SESSIONS.sessions;
+    if (deploy === undefined || plan === undefined) throw new Error('missing fixture');
+    const atWork = {
+      ...plan,
+      key: '/Users/me/.claude-work:plan',
+      record: { ...plan.record, configDir: '/Users/me/.claude-work' },
+    };
+    const { fake, user } = await openAgentsView({ ...SESSIONS, sessions: [deploy, atWork] });
+    await waitFor(() => expect(within(card('Deploy the API')).getByTitle('In the Default workspace')).toBeTruthy());
+    expect(within(card('Plan the release')).getByTitle('In the Work workspace').textContent).toBe('Work');
     expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull();
-    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Hide Deploy the API' }));
+    expect(within(card('Deploy the API')).queryByRole('button', { name: /^Hide/ })).toBeNull();
 
+    const filter = screen.getByRole('combobox', { name: 'Show the agents of' });
+    expect([...(filter as HTMLSelectElement).options].map((option) => option.text)).toEqual([
+      'Show all',
+      'Default',
+      'Work',
+    ]);
+    await user.selectOptions(filter, 'Work');
     expect(screen.queryByRole('article', { name: /^Deploy the API,/ })).toBeNull();
     expect(within(card('Plan the release')).getByText('⌘1')).toBeTruthy();
-    await waitFor(() => expect(fake.viewPreferences()[HIDDEN_AGENTS_KEY]).toBe('["/Users/me/.claude:Deploy the API"]'));
-    const showHidden = screen.getByRole('button', { name: /^Show hidden \(1\)/ });
-    await waitFor(() => expect(document.activeElement).toBe(showHidden));
+    await waitFor(() => expect(fake.viewPreferences()[WORKSPACE_FILTER_KEY]).toBe('workspace-2'));
 
-    expect(showHidden.getAttribute('aria-pressed')).toBe('false');
-    await user.click(showHidden);
-    expect(card('Deploy the API').getAttribute('data-hidden')).toBe('true');
-    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Show Deploy the API again' }));
-    expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull();
-
-    await user.click(within(card('Plan the release')).getByRole('button', { name: 'Hide Plan the release' }));
-    expect(screen.queryByRole('article', { name: /^Plan the release,/ })).toBeNull();
-    await user.keyboard('{Shift>}{Meta>}h{/Meta}{/Shift}');
-    expect(card('Plan the release').getAttribute('data-hidden')).toBe('true');
+    await user.selectOptions(filter, 'Show all');
+    expect(card('Deploy the API')).toBeTruthy();
   });
 
-  it('says when every agent is hidden, and forgets one only once its session has been gone a while', async () => {
-    const { fake, user } = await openAgentsView();
-    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Hide Deploy the API' }));
-    await user.click(within(card('Plan the release')).getByRole('button', { name: 'Hide Plan the release' }));
-    expect(screen.getByText(/All 2 agents running are hidden/)).toBeTruthy();
+  it('says when the filter leaves no agents', async () => {
+    await openAgentsView(SESSIONS, 'cards', 'workspace-2');
+    expect(
+      await screen.findByText(/No agents are running in Work\. Choose Show all to see the 2 running elsewhere\./),
+    ).toBeTruthy();
+    expect(screen.queryByRole('article', { name: /^Deploy the API,/ })).toBeNull();
+  });
 
-    const [deploy] = SESSIONS.sessions;
-    if (deploy === undefined) throw new Error('missing fixture');
-    act(() => fake.pushAgentSessions({ ...SESSIONS, sessions: [deploy] }));
-    act(() => fake.pushAgentSessions({ ...SESSIONS }));
-    expect(screen.getByRole('button', { name: /^Show hidden \(2\)/ })).toBeTruthy();
-    act(() => fake.pushAgentSessions({ ...SESSIONS, now: NOW + 1_000, sessions: [deploy] }));
-    act(() => fake.pushAgentSessions({ ...SESSIONS, now: NOW + 40_000, sessions: [deploy] }));
-    await waitFor(() => expect(fake.viewPreferences()[HIDDEN_AGENTS_KEY]).toBe('["/Users/me/.claude:Deploy the API"]'));
-    expect(screen.getByText('The only agent running is hidden.', { exact: false })).toBeTruthy();
+  it('shows every agent when the workspace the filter kept is gone', async () => {
+    await openAgentsView(SESSIONS, 'cards', 'workspace-gone');
+    expect(await screen.findByRole('article', { name: /^Deploy the API,/ })).toBeTruthy();
+    expect((screen.getByRole('combobox', { name: 'Show the agents of' }) as HTMLSelectElement).value).toBe('');
+  });
+
+  it('hints at the system prompt an agent started with in its details above the chat, not on its card', async () => {
+    const [deploy, plan] = SESSIONS.sessions;
+    if (deploy === undefined || plan === undefined) throw new Error('missing fixture');
+    const prompted = { ...deploy, systemPromptHint: 'Use pnpm. Never push.' };
+    const { user } = await openAgentsView({ ...SESSIONS, sessions: [prompted, plan] });
+    expect(within(card('Deploy the API')).queryByText('Use pnpm. Never push.')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Chat with Deploy the API' }));
+    const chat = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
+    expect(within(chat).getByText('Use pnpm. Never push.')).toBeTruthy();
+    expect(within(chat).getByText('System prompt')).toBeTruthy();
   });
 
   it('opens the chat of an agent waiting on the person from Reply', async () => {

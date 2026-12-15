@@ -222,6 +222,7 @@
 
 .title,
 .titleButton {
+  min-width: 3em;
   overflow: hidden;
   font-size: var(--font-size-large);
   font-weight: 600;
@@ -438,25 +439,30 @@
   color: var(--color-danger);
 }
 
-.card[data-hidden='true'],
-.idleRow[data-hidden='true'] {
-  opacity: 0.55;
-}
-
-.hideIcon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
+.workspaceTag {
+  flex: 0 3 auto;
+  min-width: 2em;
+  max-width: 10em;
+  overflow: hidden;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-small);
   color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.hideIcon:hover {
-  border-color: var(--color-border);
-  background: var(--color-hover);
-  color: var(--color-text);
+.systemPromptHint {
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.systemPromptLabel {
+  font-weight: 600;
 }

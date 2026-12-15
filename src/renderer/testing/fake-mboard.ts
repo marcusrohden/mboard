@@ -21,9 +21,7 @@ import {
   agentSettingsProblem,
   normaliseAgentSettings,
   columnTasks,
-  isEmptyProjectHome,
   normaliseProject,
-  projectFirstMessage,
   projectFolderName,
   type ProjectColour,
   type ProjectHome,
@@ -79,6 +77,8 @@ export interface FakeMboardOptions {
   /** The view preferences main keeps, as in its JSON file. None unless set. */
   viewPreferences?: ViewPreferences;
   agentSettings?: AgentSettings;
+  /** The system prompt every agent mboard starts is given. None unless set. */
+  agentSystemPrompt?: string | null;
   /** The saved prompts. One prompt, `Default prompt` with id `default`, unless set. */
   agentPrompts?: AgentPromptLibrary;
   projectColours?: ProjectColours;
@@ -124,7 +124,7 @@ export interface FakeMboard {
   pressMenuShortcut(shortcut: MenuShortcut): void;
 }
 
-const EMPTY_HOME: ProjectHome = { folder: null, workspaceId: null, firstMessage: null };
+const EMPTY_HOME: ProjectHome = { folder: null, workspaceId: null };
 const READY_STATE: AppState = { kind: 'ready', boardPath: '/vault/Board', boardName: 'Board' };
 
 function libraryOf(list: ProfileList): ProfileLibrary {
@@ -198,8 +198,10 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
       { id: 'workspace-2', name: 'Work', configDir: '/Users/me/.claude-work' },
     ],
     projects: {},
+    defaultWorkspaceId: null,
     ...options.agentStart,
   };
+  let agentSystemPrompt = options.agentSystemPrompt ?? null;
   let agentSettings = options.agentSettings ?? { ...DEFAULT_AGENT_SETTINGS };
   let agentPrompts =
     options.agentPrompts ?? startAgentPromptLibrary('default', DEFAULT_AGENT_PROMPT, new Date(options.now ?? TEST_NOW));
@@ -237,6 +239,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
   const preferencesListeners: Listeners<Preferences> = new Set();
   const ageThresholdsListeners: Listeners<AgeThresholds> = new Set();
   const agentSettingsListeners: Listeners<AgentSettings> = new Set();
+  const agentStartChoicesListeners: Listeners<void> = new Set();
   const appUpdateListeners: Listeners<AppUpdateStatus> = new Set();
   const agentSessionsListeners: Listeners<AgentSessionsSnapshot> = new Set();
   const agentChatListeners: Listeners<AgentChatSnapshot> = new Set();
@@ -561,7 +564,12 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
       emitAll(agentSettingsListeners, { ...agentSettings });
       return { ...agentSettings };
     }),
-    openAgent: vi.fn(async () => undefined),
+    getAgentSystemPrompt: vi.fn(async () => agentSystemPrompt),
+    setAgentSystemPrompt: vi.fn(async (prompt: string | null) => {
+      agentSystemPrompt = prompt === null || prompt.trim() === '' ? null : prompt;
+      return agentSystemPrompt;
+    }),
+    openAgent: vi.fn(async (): Promise<AgentStartResult> => ({ kind: 'started', key: '/Users/me/.claude:open' })),
     getAgentPrompts: vi.fn(async () => structuredClone(agentPrompts)),
     createAgentPrompt: vi.fn(async (draft) => {
       promptIds += 1;
@@ -624,12 +632,9 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
       agentStart.projects[project] = { ...home, workspaceId };
       return structuredClone(agentStart);
     }),
-    setProjectFirstMessage: vi.fn(async (project: string, message: string | null): Promise<AgentStartChoices> => {
-      const key = Object.keys(agentStart.projects).find((known) => known.toLowerCase() === project.toLowerCase());
-      const name = key ?? project;
-      const home = { ...(agentStart.projects[name] ?? EMPTY_HOME), firstMessage: projectFirstMessage(message) };
-      if (isEmptyProjectHome(home)) delete agentStart.projects[name];
-      else agentStart.projects[name] = home;
+    setDefaultWorkspace: vi.fn(async (workspaceId: string | null): Promise<AgentStartChoices> => {
+      agentStart.defaultWorkspaceId = workspaceId;
+      emitAll(agentStartChoicesListeners, undefined);
       return structuredClone(agentStart);
     }),
     forgetProjectHome: vi.fn(async (project: string): Promise<AgentStartChoices> => {
@@ -663,6 +668,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     onPreferences: vi.fn((listener) => subscribe(preferencesListeners, listener)),
     onAgeThresholds: vi.fn((listener) => subscribe(ageThresholdsListeners, listener)),
     onAgentSettings: vi.fn((listener) => subscribe(agentSettingsListeners, listener)),
+    onAgentStartChoices: vi.fn((listener) => subscribe(agentStartChoicesListeners, listener)),
     onAppUpdateStatus: vi.fn((listener) => subscribe(appUpdateListeners, listener)),
     onAgentSessions: vi.fn((listener) => subscribe(agentSessionsListeners, listener)),
     onAgentChat: vi.fn((listener) => subscribe(agentChatListeners, listener)),

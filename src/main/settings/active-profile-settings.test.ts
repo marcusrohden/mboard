@@ -8,7 +8,7 @@ import { createTemporaryFolder, removeTemporaryFolder } from '../test-support/te
 import { SETTINGS_FILE_NAME } from './settings-store';
 
 const THRESHOLDS = { nudgeFrom: 3, stallingFrom: 5, staleFrom: 10 };
-const AGENT = { terminal: 'Terminal' as const, command: 'claude-work', columns: ['Done' as const] };
+const AGENT = { columns: ['Done' as const] };
 
 describe('ActiveProfileSettings', () => {
   let userData: string;
@@ -36,7 +36,7 @@ describe('ActiveProfileSettings', () => {
     await writeFile(path.join(userData, SETTINGS_FILE_NAME), JSON.stringify(legacy));
     expect(await createProfileSettings(userData).settings.read()).toEqual({
       ...legacy,
-      agentStart: { folder: null, configDir: null, workspaces: null, projects: {} },
+      agentStart: { folder: null, configDir: null, workspaces: null, projects: {}, defaultWorkspaceId: null },
     });
   });
 
@@ -55,7 +55,7 @@ describe('ActiveProfileSettings', () => {
       boardPath: '/Vault/Work',
       ageThresholds: THRESHOLDS,
       agent: AGENT,
-      agentStart: { folder: null, configDir: null, workspaces: null, projects: {} },
+      agentStart: { folder: null, configDir: null, workspaces: null, projects: {}, defaultWorkspaceId: null },
       openAtLogin: false,
       windowBounds: { x: 1, y: 2, width: 3, height: 4 },
     });
@@ -80,7 +80,7 @@ describe('ActiveProfileSettings', () => {
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
-      agentStart: { folder: null, configDir: null, workspaces: null, projects: {} },
+      agentStart: { folder: null, configDir: null, workspaces: null, projects: {}, defaultWorkspaceId: null },
       openAtLogin: false,
     });
     await settings.update({ boardPath: '/Vault/Personal' });

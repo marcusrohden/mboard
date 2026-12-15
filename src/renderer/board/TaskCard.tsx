@@ -1,3 +1,4 @@
+import { useIsStartingAgent } from '../agent-chat/starting-agents';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
   COLUMNS,
@@ -42,6 +43,8 @@ interface CardIconButtonProps {
   tooltip: string;
   shortcut: ShortcutId;
   action: 'agent' | 'comment' | 'complete' | 'archive' | 'delete';
+  /** Whether what it does is under way, when it is off until that ends. */
+  isBusy?: boolean;
   onPress: () => void;
   children: ReactNode;
 }
@@ -50,13 +53,15 @@ interface CardIconButtonProps {
  * An icon button on a card. It names itself for assistive technology and shows its shortcut in its tooltip,
  * because the card has no room for a key hint. Pressing it never opens the drawer.
  */
-function CardIconButton({ label, tooltip, shortcut, action, onPress, children }: CardIconButtonProps) {
+function CardIconButton({ label, tooltip, shortcut, action, isBusy = false, onPress, children }: CardIconButtonProps) {
   return (
     <button
       type="button"
       className={styles.iconButton}
       data-action={action}
       aria-label={label}
+      disabled={isBusy}
+      aria-busy={isBusy || undefined}
       title={`${tooltip} (${formatShortcut(shortcut)})`}
       {...shortcutAttributes(shortcut)}
       onClick={(event) => {
@@ -171,6 +176,7 @@ function TaskCardContent({
   onDelete,
   onStartAgent,
 }: TaskCardContentProps) {
+  const isStartingAgent = useIsStartingAgent(task.id);
   const due = dueChip(task, today);
   const commentCount = task.comments.length;
   const comments = describeComments(commentCount);
@@ -183,7 +189,8 @@ function TaskCardContent({
           {canStartAgentFor(task) && (
             <CardIconButton
               label="Start agent"
-              tooltip="Start an agent on this task"
+              tooltip={isStartingAgent ? 'Starting an agent…' : 'Start an agent on this task'}
+              isBusy={isStartingAgent}
               shortcut="startTaskAgent"
               action="agent"
               onPress={() => onStartAgent(task.id)}

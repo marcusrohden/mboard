@@ -31,6 +31,11 @@ export interface AgentSessionMonitorOptions {
   /** The Claude config folders to read, asked again on every poll. */
   configDirs(): Promise<string[]>;
   inspector: ProcessInspector;
+  /**
+   * A hint of the system prompt the session's process was started with (ADR 0057), read once for each process; none
+   * when this isn't given.
+   */
+  systemPromptHintOf?: (record: AgentSessionRecord) => Promise<string | null>;
   /** The Docker containers running now, read with every poll; none when this isn't given. */
   containers?: () => Promise<DockerContainer[]>;
   /** The main process's clock, as epoch milliseconds, for session times. */
@@ -50,6 +55,7 @@ export interface AgentSessionMonitorOptions {
 
 const DEFAULTS = {
   containers: async (): Promise<DockerContainer[]> => [],
+  systemPromptHintOf: async (): Promise<string | null> => null,
   elapsed: () => performance.now(),
   pollMs: 1000,
   watchMs: 30_000,
@@ -193,7 +199,19 @@ export class AgentSessionMonitor {
           });
     const root = activity.cwd === null ? null : await this.#roots.rootOf(activity.cwd);
     const projectFolder = nextProjectFolder(record.cwd, root, previous?.projectFolder ?? null);
-    return { key, record, projectFolder, state: agentSessionState(record, activity, now), activity, subagents };
+    const systemPromptHint =
+      previous !== undefined && previous.record.pid === record.pid
+        ? previous.systemPromptHint
+        : await this.#options.systemPromptHintOf(record).catch(() => null);
+    return {
+      key,
+      record,
+      projectFolder,
+      systemPromptHint,
+      state: agentSessionState(record, activity, now),
+      activity,
+      subagents,
+    };
   }
 
   /**

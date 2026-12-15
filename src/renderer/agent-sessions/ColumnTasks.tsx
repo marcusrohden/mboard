@@ -8,6 +8,7 @@ import {
   type Task,
   type TaskId,
 } from '../../domain';
+import { useIsStartingAgent } from '../agent-chat/starting-agents';
 import { AgeChip } from '../ui/AgeChip';
 import { AgentIcon } from '../ui/AgentIcon';
 import { ProjectLabel } from '../ui/ProjectLabel';
@@ -27,7 +28,8 @@ interface ColumnTasksProps {
  * The active profile's tasks in the Agents view, a column at a time, in a box of their own above the live agents
  * (ADR 0030, ADR 0033). Along its top, a block per board column, with how many tasks it holds, picks the column shown;
  * the one shown is highlighted, and In progress is shown until another is picked, remembered across launches. Each
- * task opens in the task drawer, and one still being worked on has a button that starts an agent on it.
+ * task opens in the task drawer, and one still being worked on has a button that starts a new agent session on it,
+ * which waits while that agent starts.
  */
 export function ColumnTasks({ tasks, today, onOpen, onStartAgent }: ColumnTasksProps) {
   const { column, setColumn } = useTasksColumn();
@@ -65,21 +67,29 @@ export function ColumnTasks({ tasks, today, onOpen, onStartAgent }: ColumnTasksP
                   <AgeChip task={task} today={today} />
                 </span>
               </button>
-              {canStartAgentFor(task) && (
-                <button
-                  type="button"
-                  className={styles.startAgent}
-                  aria-label={`Start an agent on ${task.title}`}
-                  title="Start an agent on this task"
-                  onClick={() => onStartAgent(task.id)}
-                >
-                  <AgentIcon />
-                </button>
-              )}
+              {canStartAgentFor(task) && <StartAgentButton task={task} onStart={() => onStartAgent(task.id)} />}
             </li>
           ))}
         </ul>
       )}
     </SectionBox>
+  );
+}
+
+/** The button that starts a new agent session on `task`, off while one is being started on it. */
+function StartAgentButton({ task, onStart }: { task: Task; onStart: () => void }) {
+  const isStarting = useIsStartingAgent(task.id);
+  return (
+    <button
+      type="button"
+      className={styles.startAgent}
+      aria-label={`Start an agent on ${task.title}`}
+      title={isStarting ? 'Starting an agent…' : 'Start an agent on this task'}
+      disabled={isStarting}
+      aria-busy={isStarting || undefined}
+      onClick={onStart}
+    >
+      <AgentIcon />
+    </button>
   );
 }

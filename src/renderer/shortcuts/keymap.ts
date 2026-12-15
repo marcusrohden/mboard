@@ -76,7 +76,6 @@ const NAMED = {
   previousColumn: { chord: { code: 'BracketLeft', shift: true }, scopes: ['board'] },
   nextColumn: { chord: { code: 'BracketRight', shift: true }, scopes: ['board'] },
   nextAgent: { chord: { code: 'Backquote' }, scopes: ['agents'] },
-  toggleHiddenAgents: { chord: letter('H', { shift: true }), scopes: ['agents'] },
 
   saveTask: { chord: letter('S'), scopes: ['task'] },
   closeTask: { chord: { code: 'Period' }, scopes: ['task'] },
@@ -98,7 +97,6 @@ const NAMED = {
   checkForUpdates: { chord: letter('U'), scopes: ['dialog'] },
   toggleOpenAtLogin: { chord: letter('L'), scopes: ['dialog'] },
   resetAgeColours: { chord: letter('R'), scopes: ['dialog'] },
-  nextTerminal: { chord: letter('T'), scopes: ['dialog'] },
   openProjectNote: { chord: letter('O', { shift: true }), scopes: ['dialog'] },
   newPrompt: { chord: letter('N'), scopes: ['dialog'] },
   savePrompt: { chord: letter('S'), scopes: ['dialog'] },
@@ -111,6 +109,7 @@ const NAMED = {
   chooseAgentFolder: { chord: letter('O', { alt: true }), scopes: ['dialog'] },
   clearAgentFolder: { chord: { code: 'Backspace', alt: true }, scopes: ['dialog'] },
   addWorkspace: { chord: letter('N', { alt: true }), scopes: ['dialog'] },
+  nextDefaultWorkspace: { chord: letter('W', { alt: true }), scopes: ['dialog'] },
 
   tryAgain: { chord: letter('R'), scopes: ['screen'] },
 } as const satisfies Record<string, ShortcutDefinition>;

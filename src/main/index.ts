@@ -2,15 +2,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { app, dialog, session, shell } from 'electron';
 import type { TaskId } from '../shared/contract';
-import { TerminalAgentLauncher } from './agent/agent-launcher';
+import { OpenAgentLauncher } from './agent/agent-launcher';
 import { loginShell } from './agent/login-shell';
 import { ProfileAgentPromptStore } from './agent/profile-agent-prompt-store';
-import { createTerminalOpener } from './agent/terminal-opener';
+import { HandOverFiles } from './agent-chat/hand-over-files';
+import { SystemPromptFiles } from './agent-chat/system-prompt-files';
 import { ChatImages } from './agent-chat/chat-images';
 import { createAgentSessions } from './agent-sessions';
 import { registerAppSchemeAsPrivileged, serveRendererBundle } from './app-protocol';
 import { createAppUpdateService } from './app-update';
-import { runCommand } from './app-update/child-processes';
 import { FileBoardService } from './board/board-service';
 import { createClock } from './clock';
 import { createInvokeHandlers } from './ipc/invoke-handlers';
@@ -116,6 +116,10 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     onFirstSetup: async () => platform.setOpenAtLogin((await settings.read()).openAtLogin),
   });
   const personShell = loginShell(process.env['SHELL'], os.userInfo().shell);
+  const systemPrompts = new SystemPromptFiles({
+    folder: path.join(userDataPath, 'system-prompts'),
+    currentPrompt: async () => (await appSettings.read()).agentSystemPrompt ?? null,
+  });
   const {
     sessions: agentSessions,
     chat: agentChat,
@@ -127,6 +131,11 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     shell: personShell,
     claudeConfigDirEnv: process.env['CLAUDE_CONFIG_DIR'],
     askedQuestionsFolder: path.join(userDataPath, 'asked-questions'),
+    systemPrompts,
+    handOvers: new HandOverFiles({
+      folder: path.join(userDataPath, 'open-agent-prompts'),
+      now: () => clock.now().getTime(),
+    }),
     pickAgentFolder: () => dialogs.pickAgentFolder(),
     agentStartSettings: {
       read: async () => (await settings.read()).agentStart,
@@ -136,7 +145,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       },
     },
   });
-  const agent = new TerminalAgentLauncher({
+  const agent = new OpenAgentLauncher({
     settings,
     prompts: agentPrompts,
     board,
@@ -144,9 +153,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       const state = await setup.getAppState();
       return state.kind === 'ready' ? state.boardPath : null;
     },
-    shell: personShell,
-    temporaryFolder: os.tmpdir(),
-    openInTerminal: createTerminalOpener(runCommand),
+    starter: agentStarter,
     clock,
   });
   const profiles = new ProfileService({
@@ -208,7 +215,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     profiles.refresh().catch((error: unknown) => console.error('mboard could not read its profiles:', error));
   });
   const stopRendererEvents = bridgeRendererEvents(
-    { board, setup, profiles, platform, ageThresholds, agent, appUpdates, agentSessions, agentChat },
+    { board, setup, profiles, platform, ageThresholds, agent, agentStarter, appUpdates, agentSessions, agentChat },
     windows.send,
   );
   installAppMenu({

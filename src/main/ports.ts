@@ -58,6 +58,8 @@ export interface WindowBounds {
 export interface AppSettings {
   openAtLogin: boolean;
   windowBounds?: WindowBounds;
+  /** The system prompt every agent mboard starts is given, shared by every profile (ADR 0057); none when missing. */
+  agentSystemPrompt?: string | null;
 }
 
 /** Reads and atomically updates `settings.json`. Missing or invalid settings read as the defaults. */
@@ -268,13 +270,17 @@ export interface AgentLauncher {
   /** Reads the active profile's agent settings and tells listeners, after a switch of profile. */
   reloadSettings(): Promise<AgentSettings>;
   /**
-   * Opens the agent with the latest version of the saved prompt `promptId`. Resolves once the terminal has been
-   * asked to start it.
+   * Starts the agent through Herdr in the board folder with the latest version of the saved prompt `promptId` and its
+   * tasks as its first message (ADR 0058), and resolves with how the start went.
    *
    * @throws Error with a user-presentable message when no board is open, the prompt is gone, the agent's columns
-   * are empty or the terminal can't open.
+   * are empty, the message is too long, or the agent can't start.
    */
-  open(promptId: AgentPromptId): Promise<void>;
+  open(promptId: AgentPromptId): Promise<AgentStartResult>;
+  /** The system prompt every agent mboard starts is given (ADR 0057), or `null` for none. */
+  systemPrompt(): Promise<string | null>;
+  /** Keeps `prompt` as the agents' system prompt, or none for `null` or a blank one, and resolves with it as kept. */
+  saveSystemPrompt(prompt: string | null): Promise<string | null>;
 }
 
 /** Moves a deleted task's file somewhere recoverable: the macOS Trash, or a test folder. */
@@ -394,12 +400,22 @@ export interface AgentStarting {
   chooseProjectFolder(project: string): Promise<AgentStartChoices>;
   /** @throws Error with a user-presentable message when there is no such workspace. */
   setProjectWorkspace(project: string, workspaceId: string | null): Promise<AgentStartChoices>;
-  /** Keeps the first message New agent offers for `project`, or none for `null` or a blank one. */
-  setProjectFirstMessage(project: string, message: string | null): Promise<AgentStartChoices>;
-  /** Forgets where `project`'s agents start and its first message, so the next one asks again. */
+  /** @throws Error with a user-presentable message when there is no such workspace. */
+  setDefaultWorkspace(workspaceId: string | null): Promise<AgentStartChoices>;
+  /** Forgets where `project`'s agents start, so the next one asks again. */
   forgetProject(project: string): Promise<AgentStartChoices>;
+  /** Moves where `from`'s agents start to `to`, after the board renamed the project. */
+  renameProject(from: string, to: string): Promise<AgentStartChoices>;
   /** @throws Error with a user-presentable message when the agent can't be started. */
   start(request: AgentStartRequest): Promise<AgentStartResult>;
+  /**
+   * Starts Open agent's agent in `folder`, which main names, on no project, under the profile's default workspace.
+   *
+   * @throws Error with a user-presentable message when the agent can't be started.
+   */
+  startInFolder(folder: string, message: string, label: string): Promise<AgentStartResult>;
+  /** Tells `listener` each time the active profile's agent start choices change. Returns a function that stops. */
+  onChoicesChange(listener: () => void): () => void;
 }
 
 /**

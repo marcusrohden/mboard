@@ -19,11 +19,7 @@ import { makeTask } from './testHelpers';
 
 const CONTEXT = { today: '2026-11-18', thresholds: DEFAULT_AGE_THRESHOLDS };
 
-const SETTINGS: AgentSettings = {
-  terminal: 'Ghostty',
-  command: 'claude-personal',
-  columns: ['Done'],
-};
+const SETTINGS: AgentSettings = { columns: ['Done'] };
 
 function movedToDone(at: string, from = 'In progress'): HistoryEntry {
   return {
@@ -34,29 +30,24 @@ function movedToDone(at: string, from = 'In progress'): HistoryEntry {
 }
 
 describe('agent settings', () => {
-  it('accepts a terminal and a one-line command', () => {
+  it('accepts at least one column', () => {
     expect(agentSettingsProblem(SETTINGS)).toBeNull();
-    expect(agentSettingsProblem({ ...SETTINGS, command: 'gemini -i {prompt}' })).toBeNull();
   });
 
   it.each<[string, Partial<AgentSettings>, RegExp]>([
-    ['an empty command', { command: '   ' }, /Enter the command that starts your agent/],
-    ['a command over two lines', { command: 'claude\nrm -rf ~' }, /must fit on one line/],
-    ['a very long command', { command: 'x'.repeat(501) }, /at most 500 characters/],
-    ['an unknown terminal', { terminal: 'Hyper' as AgentSettings['terminal'] }, /Ghostty, Terminal/],
     ['no column', { columns: [] }, /Choose at least one column/],
     ['an unknown column', { columns: ['Pending' as AgentSettings['columns'][number]] }, /Choose columns from: To do/],
   ])('rejects %s in plain words', (_case, patch, message) => {
     expect(agentSettingsProblem({ ...SETTINGS, ...patch })).toMatch(message);
   });
 
-  it('trims the command and keeps the columns in board order', () => {
-    expect(
-      normaliseAgentSettings({ terminal: 'Terminal', command: '  codex ', columns: ['Done', 'In progress', 'Done'] }),
-    ).toEqual({ terminal: 'Terminal', command: 'codex', columns: ['In progress', 'Done'] });
+  it('keeps the columns in board order, each once', () => {
+    expect(normaliseAgentSettings({ columns: ['Done', 'In progress', 'Done'] })).toEqual({
+      columns: ['In progress', 'Done'],
+    });
   });
 
-  it('reads what settings.json held, falling back field by field', () => {
+  it('reads what profiles.json held, dropping the terminal and command an earlier mboard kept', () => {
     expect(sanitiseAgentSettings(undefined)).toEqual(DEFAULT_AGENT_SETTINGS);
     expect(
       sanitiseAgentSettings({
@@ -65,12 +56,8 @@ describe('agent settings', () => {
         prompt: 'Left for the saved prompts',
         columns: ['Done', 'Pending', 'To do'],
       }),
-    ).toEqual({ terminal: 'Terminal', command: 'codex', columns: ['To do', 'Done'] });
-    expect(sanitiseAgentSettings({ terminal: 'Hyper', command: '', columns: [] })).toEqual({
-      terminal: 'Ghostty',
-      command: 'claude',
-      columns: ['Done'],
-    });
+    ).toEqual({ columns: ['To do', 'Done'] });
+    expect(sanitiseAgentSettings({ columns: [] })).toEqual({ columns: ['Done'] });
   });
 
   it('finds the prompt an earlier version kept in the agent settings, or the default prompt', () => {

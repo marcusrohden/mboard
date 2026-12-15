@@ -82,19 +82,28 @@ describe('Open agent dialog', () => {
     expect(within(dialog).getByText('The agent starts with the prompt, then the 1 task in Done.')).toBeTruthy();
   });
 
-  it('opens the agent with the saved prompt on ⌘↵, then closes', async () => {
+  it('starts the agent with the saved prompt on ⌘↵, closes, and opens its chat in the Agents view', async () => {
     const { user, fake } = await openDialog();
     expect(dialogButton(/^Open agent/).getAttribute('aria-keyshortcuts')).toBe('Meta+Enter');
     await user.keyboard('{Meta>}{Enter}{/Meta}');
     expect(fake.api.openAgent).toHaveBeenCalledWith('timesheet');
     expect(screen.queryByRole('dialog', { name: 'Open agent' })).toBeNull();
+    expect(await screen.findByRole('complementary', { name: /^Chat with/ })).toBeTruthy();
+  });
+
+  it('says what to do when the agent started but has no chat to open yet', async () => {
+    const { user, fake } = await openDialog();
+    fake.api.openAgent.mockResolvedValueOnce({ kind: 'sent' });
+    await user.click(dialogButton(/^Open agent/));
+    expect(await screen.findByText(/Claude has your first message/)).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Open agent' })).toBeNull();
   });
 
   it('stays open and says why when the agent could not open', async () => {
     const { user, fake } = await openDialog();
-    fake.api.openAgent.mockRejectedValueOnce(new Error("mboard couldn't open Ghostty."));
+    fake.api.openAgent.mockRejectedValueOnce(new Error("Herdr didn't open a workspace for the agent."));
     await user.click(dialogButton(/^Open agent/));
-    expect((await screen.findByRole('alert')).textContent).toContain("mboard couldn't open Ghostty.");
+    expect((await screen.findByRole('alert')).textContent).toContain("Herdr didn't open a workspace for the agent.");
     expect(screen.getByRole('dialog', { name: 'Open agent' })).toBeTruthy();
     expect(dialogButton(/^Open agent/).disabled).toBe(false);
   });

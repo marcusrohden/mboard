@@ -14,6 +14,7 @@ import {
   type Task,
 } from '../../domain';
 import type { LocalDate } from '../../shared/contract';
+import { NEW_AGENT_NOTICES } from '../agent-chat/NewAgentDialog';
 import { Button } from '../ui/Button';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { Modal } from '../ui/Modal';
@@ -33,6 +34,11 @@ interface AgentPromptsDialogProps {
   /** The board's projects, which the prompt's tags can name. */
   projects: readonly string[];
   today: LocalDate;
+  /**
+   * Called once the agent has its first message (ADR 0058): with its session's key, or `null` when there's no chat to
+   * open yet, and what the person should be told, if anything.
+   */
+  onStarted: (key: string | null, notice: string | null) => void;
   onClose: () => void;
 }
 
@@ -94,12 +100,19 @@ function versionCount(prompt: AgentPrompt): string {
  * its diff, and restoring one puts it back in the editor to save as a new version.
  *
  * Showing another prompt, starting a new one, restoring a version, opening the agent or closing first asks to
- * save unsaved changes. **Open agent** (⌘↵) starts the agent with the saved prompt and the tasks in the agent's
- * columns and the columns the prompt's tags name (ADR 0021), and closes the dialog; it is off while those columns
- * are empty. The columns, and the count of their tasks, follow the prompt as it is typed. ⌘S saves, ⌘N starts a
+ * save unsaved changes. **Open agent** (⌘↵) starts the agent in Herdr, on no project, with the saved prompt and the
+ * tasks in the agent's columns and the columns the prompt's tags name (ADR 0021, ADR 0058) as its first message, and
+ * hands over to the Agents view, which opens its chat; it is off while those columns are empty. The columns, and the count of their tasks, follow the prompt as it is typed. ⌘S saves, ⌘N starts a
  * new prompt, ⇧⌘⌫ deletes the prompt after asking, and ⌘. or Esc closes.
  */
-export function AgentPromptsDialog({ tasks, agentColumns, projects, today, onClose }: AgentPromptsDialogProps) {
+export function AgentPromptsDialog({
+  tasks,
+  agentColumns,
+  projects,
+  today,
+  onStarted,
+  onClose,
+}: AgentPromptsDialogProps) {
   const prompts = useAgentPrompts();
   const agent = useOpenAgent();
   const [view, setView] = useState<'prompt' | 'history'>('prompt');
@@ -170,7 +183,12 @@ export function AgentPromptsDialog({ tasks, agentColumns, projects, today, onClo
   }
 
   async function openAgentWith(id: AgentPromptId): Promise<void> {
-    if (await agent.open(id)) onClose();
+    const result = await agent.open(id);
+    if (result === null) return;
+    onStarted(
+      result.kind === 'started' ? result.key : null,
+      result.kind === 'started' ? null : NEW_AGENT_NOTICES[result.kind],
+    );
   }
 
   async function saveThenPerform(step: Step): Promise<void> {

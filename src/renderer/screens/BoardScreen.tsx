@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { useHiddenAgents } from '../agent-sessions/hidden-agents';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   EMPTY_FILTER,
   agentsWaitingOnYou,
@@ -14,6 +13,8 @@ import {
 } from '../../domain';
 import { AgentPromptsDialog } from '../agent/AgentPromptsDialog';
 import { NewAgentDialog } from '../agent-chat/NewAgentDialog';
+import { StartingAgentsProvider } from '../agent-chat/starting-agents';
+import { useStartAgentOnTask } from '../agent-chat/use-start-agent-on-task';
 import { AgentsView, type ChatRequest } from '../agent-sessions/AgentsView';
 import { useAgentSessions } from '../agent-sessions/use-agent-sessions';
 import { ArchivedView } from '../archived/ArchivedView';
@@ -55,6 +56,8 @@ type ScreenView = 'board' | 'archived' | 'agents';
 const PROFILE_SWITCH_BLOCKED_BY_TASK = 'Close the task to switch profile.';
 /** Why profiles can't be switched while the Open agent dialog is open: its unsaved prompt belongs to this profile. */
 const PROFILE_SWITCH_BLOCKED_BY_AGENT = 'Close the Open agent dialog to switch profile.';
+/** Why profiles can't be switched while an agent starts on a task: its task and settings are this profile's. */
+const PROFILE_SWITCH_BLOCKED_BY_STARTING_AGENT = 'Wait for the agent to start to switch profile.';
 /** Why profiles can't be switched while the New agent dialog is open: its folder and task are this profile's. */
 const PROFILE_SWITCH_BLOCKED_BY_NEW_AGENT = 'Close the New agent dialog to switch profile.';
 
@@ -112,7 +115,7 @@ export function BoardScreen({ boardName }: { boardName: string }) {
     searchRef.current?.select();
   });
   useTaskShortcuts(selection.selectedTask, tasks, commands, commentPrompt.open, deletePrompt.open, (taskId) =>
-    setNewAgent({ taskId }),
+    startAgentOnTask(taskId),
   );
   useProfileSwitchBlock(selection.selectedTask === null ? null : PROFILE_SWITCH_BLOCKED_BY_TASK);
   useProfileSwitchBlock(isAgentDialogOpen ? PROFILE_SWITCH_BLOCKED_BY_AGENT : null);
@@ -139,33 +142,50 @@ export function BoardScreen({ boardName }: { boardName: string }) {
   );
   const activeCriteria = isArchivedView ? archivedCriteria(criteria) : criteria;
   const doneCount = columnTasks(tasks, 'Done').length;
-  const { hidden: hiddenAgents } = useHiddenAgents();
-  const waitingAgents = useMemo(
-    () => agentsWaitingOnYou((agentSessions?.sessions ?? []).filter((session) => !hiddenAgents.has(session.key))),
-    [agentSessions, hiddenAgents],
-  );
+  const waitingAgents = useMemo(() => agentsWaitingOnYou(agentSessions?.sessions ?? []), [agentSessions]);
   const newAgentTask = newAgent?.taskId == null ? null : (tasks.find((task) => task.id === newAgent.taskId) ?? null);
 
-  function startAgentFor(taskId: TaskId | null): void {
-    const task = taskId === null ? null : tasks.find((candidate) => candidate.id === taskId);
-    if (task === undefined || (task !== null && !canStartAgentFor(task))) return;
-    setNewAgent({ taskId });
+  function openNewAgent(): void {
+    setNewAgent({ taskId: null });
   }
 
+  const latestTasks = useRef(tasks);
+  latestTasks.current = tasks;
+
   /**
-   * Once the new agent has its first message: its task moves to In progress, the person is told what they need to
-   * know, and the chat opens on it in the Agents view when mboard knows its session.
+   * Once the new agent has its first message: its task, if any, as it is now, moves to In progress while still being
+   * worked on, the person is told what they need to know, and the chat opens on it in the Agents view when mboard knows
+   * its session.
    */
-  function agentStarted(key: string | null, notice: string | null): void {
-    const task = newAgentTask;
-    setNewAgent(null);
-    if (notice !== null) notify(notice);
-    if (task !== null && task.status !== 'In progress' && canStartAgentFor(task)) {
-      void commands.moveToTopOf(task.id, 'In progress');
-    }
-    if (key === null) return;
-    setView('agents');
-    setChatRequest((current) => ({ key, sequence: (current?.sequence ?? 0) + 1 }));
+  const agentStarted = useCallback(
+    (taskId: TaskId | null, key: string | null, notice: string | null): void => {
+      if (notice !== null) notify(notice);
+      const task = taskId === null ? undefined : latestTasks.current.find((candidate) => candidate.id === taskId);
+      if (task !== undefined && task.status !== 'In progress' && canStartAgentFor(task)) {
+        void commands.moveToTopOf(task.id, 'In progress');
+      }
+      if (key === null) return;
+      setView('agents');
+      setChatRequest((current) => ({ key, sequence: (current?.sequence ?? 0) + 1 }));
+    },
+    [notify, commands],
+  );
+  const openNewAgentFor = useCallback((taskId: TaskId) => setNewAgent({ taskId }), []);
+  const taskAgents = useStartAgentOnTask({
+    projects: suggestions,
+    onNeedsDialog: openNewAgentFor,
+    onStarted: agentStarted,
+  });
+  useProfileSwitchBlock(taskAgents.startingTaskIds.size > 0 ? PROFILE_SWITCH_BLOCKED_BY_STARTING_AGENT : null);
+
+  /**
+   * Starts a new agent session on a task still being worked on, from its card, ⇧⌘J or the Agents view's tasks: straight
+   * away where its project's place is known, else through New agent (ADR 0057).
+   */
+  function startAgentOnTask(taskId: TaskId): void {
+    const task = tasks.find((candidate) => candidate.id === taskId);
+    if (task === undefined || !canStartAgentFor(task)) return;
+    void taskAgents.start(task);
   }
   const agentColumns = agentSettings === null ? null : describeColumns(agentSettings.columns);
 
@@ -193,129 +213,139 @@ export function BoardScreen({ boardName }: { boardName: string }) {
 
   return (
     <ProjectColoursProvider colours={snapshot.projectColours}>
-      <div className={styles.screen}>
-        <Header
-          boardName={boardName}
-          criteria={criteria}
-          projects={projectOptions}
-          isArchivedView={isArchivedView}
-          isAgentsView={view === 'agents'}
-          waitingAgents={waitingAgents}
-          isFilterActive={isFilterActive(activeCriteria)}
-          boardLayout={boardLayout.layout}
-          agentColumns={agentColumns}
-          searchRef={searchRef}
-          dispatch={dispatch}
-          onToggleArchived={() => setView((current) => (current === 'archived' ? 'board' : 'archived'))}
-          onToggleAgents={() => setView((current) => (current === 'agents' ? 'board' : 'agents'))}
-          onOpenAgent={() => setIsAgentDialogOpen(true)}
-          onNewTask={() => setIsNewTaskOpen(true)}
-          onToggleBoardLayout={boardLayout.toggleLayout}
-          onOpenSettings={settings.open}
-          onEditProject={setEditingProject}
-        />
-        <UnreadableNotice files={snapshot.unreadable} />
-        <ReminderBanner
-          items={banner}
-          notificationsUnavailable={preferences?.notificationsAvailable === false}
-          onOpenTask={openTask}
-          onDismiss={dismissReminders}
-        />
-        <div className={styles.workspace}>
-          {selection.selectedTask !== null && (
-            <TaskDrawer
-              task={selection.selectedTask}
-              today={snapshot.today}
-              projectSuggestions={suggestions}
-              commands={commands}
-              onClose={selection.close}
-            />
-          )}
-          <main className={styles.main}>
-            {view === 'agents' ? (
-              <AgentsView
-                snapshot={agentSessions}
-                tasks={tasks}
+      <StartingAgentsProvider value={taskAgents.startingTaskIds}>
+        <div className={styles.screen}>
+          <Header
+            boardName={boardName}
+            criteria={criteria}
+            projects={projectOptions}
+            isArchivedView={isArchivedView}
+            isAgentsView={view === 'agents'}
+            waitingAgents={waitingAgents}
+            isFilterActive={isFilterActive(activeCriteria)}
+            boardLayout={boardLayout.layout}
+            agentColumns={agentColumns}
+            searchRef={searchRef}
+            dispatch={dispatch}
+            onToggleArchived={() => setView((current) => (current === 'archived' ? 'board' : 'archived'))}
+            onToggleAgents={() => setView((current) => (current === 'agents' ? 'board' : 'agents'))}
+            onOpenAgent={() => setIsAgentDialogOpen(true)}
+            onNewTask={() => setIsNewTaskOpen(true)}
+            onToggleBoardLayout={boardLayout.toggleLayout}
+            onOpenSettings={settings.open}
+            onEditProject={setEditingProject}
+          />
+          <UnreadableNotice files={snapshot.unreadable} />
+          <ReminderBanner
+            items={banner}
+            notificationsUnavailable={preferences?.notificationsAvailable === false}
+            onOpenTask={openTask}
+            onDismiss={dismissReminders}
+          />
+          <div className={styles.workspace}>
+            {selection.selectedTask !== null && (
+              <TaskDrawer
+                task={selection.selectedTask}
                 today={snapshot.today}
-                onOpenTask={openTask}
-                onNewAgent={startAgentFor}
-                chatRequest={chatRequest}
-                isTaskOpen={selection.selectedTask !== null}
-              />
-            ) : isArchivedView ? (
-              <ArchivedView tasks={shownArchived} hasArchivedTasks={archivedTasks.length > 0} onOpen={openTask} />
-            ) : (
-              <Board
-                views={views}
-                isFiltered={isFilterActive(criteria)}
-                today={snapshot.today}
-                layout={boardLayout.layout}
-                shownColumn={boardLayout.shownColumn}
-                onShowColumn={boardLayout.showColumn}
-                onOpen={openTask}
-                onArchive={(id) => void commands.archive(id)}
-                onComplete={(id) => void commands.moveToTopOf(id, 'Done')}
-                onComment={commentPrompt.open}
-                onDelete={deletePrompt.open}
-                onStartAgent={startAgentFor}
-                onArchiveAll={() => setIsConfirmingArchiveAll(true)}
-                onMove={commands.drop}
-                onNewTask={() => setIsNewTaskOpen(true)}
+                projectSuggestions={suggestions}
+                commands={commands}
+                onClose={selection.close}
               />
             )}
-          </main>
+            <main className={styles.main}>
+              {view === 'agents' ? (
+                <AgentsView
+                  snapshot={agentSessions}
+                  tasks={tasks}
+                  today={snapshot.today}
+                  onOpenTask={openTask}
+                  onNewAgent={openNewAgent}
+                  onStartAgentOnTask={startAgentOnTask}
+                  chatRequest={chatRequest}
+                  isTaskOpen={selection.selectedTask !== null}
+                />
+              ) : isArchivedView ? (
+                <ArchivedView tasks={shownArchived} hasArchivedTasks={archivedTasks.length > 0} onOpen={openTask} />
+              ) : (
+                <Board
+                  views={views}
+                  isFiltered={isFilterActive(criteria)}
+                  today={snapshot.today}
+                  layout={boardLayout.layout}
+                  shownColumn={boardLayout.shownColumn}
+                  onShowColumn={boardLayout.showColumn}
+                  onOpen={openTask}
+                  onArchive={(id) => void commands.archive(id)}
+                  onComplete={(id) => void commands.moveToTopOf(id, 'Done')}
+                  onComment={commentPrompt.open}
+                  onDelete={deletePrompt.open}
+                  onStartAgent={startAgentOnTask}
+                  onArchiveAll={() => setIsConfirmingArchiveAll(true)}
+                  onMove={commands.drop}
+                  onNewTask={() => setIsNewTaskOpen(true)}
+                />
+              )}
+            </main>
+          </div>
+          {isNewTaskOpen && (
+            <NewTaskDialog
+              today={snapshot.today}
+              projectSuggestions={suggestions}
+              onCreate={commands.create}
+              onSetProjectColour={commands.setProjectColour}
+              onClose={() => setIsNewTaskOpen(false)}
+            />
+          )}
+          {editingProject !== null && (
+            <EditProjectDialog
+              project={editingProject}
+              tasks={tasks}
+              onRename={commands.renameProject}
+              onSetColour={commands.setProjectColour}
+              onOpenNote={commands.openProjectNote}
+              onRenamed={projectRenamed}
+              onClose={() => setEditingProject(null)}
+            />
+          )}
+          {isAgentDialogOpen && (
+            <AgentPromptsDialog
+              tasks={tasks}
+              agentColumns={agentSettings?.columns ?? null}
+              projects={suggestions}
+              today={snapshot.today}
+              onStarted={(key, notice) => {
+                setIsAgentDialogOpen(false);
+                agentStarted(null, key, notice);
+              }}
+              onClose={() => setIsAgentDialogOpen(false)}
+            />
+          )}
+          {newAgent !== null && (newAgent.taskId === null || newAgentTask !== null) && (
+            <NewAgentDialog
+              key={newAgent.taskId ?? 'agent'}
+              task={newAgentTask}
+              projects={suggestions}
+              onStarted={(key, notice) => {
+                setNewAgent(null);
+                agentStarted(newAgentTask?.id ?? null, key, notice);
+              }}
+              onClose={() => setNewAgent(null)}
+            />
+          )}
+          {movePrompt.dialog}
+          {commentPrompt.dialog}
+          {deletePrompt.dialog}
+          {isConfirmingArchiveAll && (
+            <ConfirmDialog
+              title="Archive all done tasks?"
+              message={`${doneCount === 1 ? 'The 1 task' : `All ${doneCount} tasks`} in Done will move to the archive.`}
+              confirmLabel="Archive all"
+              onConfirm={() => void archiveAll()}
+              onCancel={() => setIsConfirmingArchiveAll(false)}
+            />
+          )}
         </div>
-        {isNewTaskOpen && (
-          <NewTaskDialog
-            today={snapshot.today}
-            projectSuggestions={suggestions}
-            onCreate={commands.create}
-            onSetProjectColour={commands.setProjectColour}
-            onClose={() => setIsNewTaskOpen(false)}
-          />
-        )}
-        {editingProject !== null && (
-          <EditProjectDialog
-            project={editingProject}
-            tasks={tasks}
-            onRename={commands.renameProject}
-            onSetColour={commands.setProjectColour}
-            onOpenNote={commands.openProjectNote}
-            onRenamed={projectRenamed}
-            onClose={() => setEditingProject(null)}
-          />
-        )}
-        {isAgentDialogOpen && (
-          <AgentPromptsDialog
-            tasks={tasks}
-            agentColumns={agentSettings?.columns ?? null}
-            projects={suggestions}
-            today={snapshot.today}
-            onClose={() => setIsAgentDialogOpen(false)}
-          />
-        )}
-        {newAgent !== null && (newAgent.taskId === null || newAgentTask !== null) && (
-          <NewAgentDialog
-            key={newAgent.taskId ?? 'agent'}
-            task={newAgentTask}
-            projects={suggestions}
-            onStarted={agentStarted}
-            onClose={() => setNewAgent(null)}
-          />
-        )}
-        {movePrompt.dialog}
-        {commentPrompt.dialog}
-        {deletePrompt.dialog}
-        {isConfirmingArchiveAll && (
-          <ConfirmDialog
-            title="Archive all done tasks?"
-            message={`${doneCount === 1 ? 'The 1 task' : `All ${doneCount} tasks`} in Done will move to the archive.`}
-            confirmLabel="Archive all"
-            onConfirm={() => void archiveAll()}
-            onCancel={() => setIsConfirmingArchiveAll(false)}
-          />
-        )}
-      </div>
+      </StartingAgentsProvider>
     </ProjectColoursProvider>
   );
 }

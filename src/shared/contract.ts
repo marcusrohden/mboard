@@ -68,7 +68,6 @@ export type {
   AgentSessionState,
   AgentSessionsSnapshot,
   AgentSettings,
-  AgentTerminal,
   Subagent,
   SubagentState,
   HistoryEntry,
@@ -248,13 +247,18 @@ export interface MboardInvokeApi {
   setAgeThresholds(thresholds: AgeThresholds): Promise<AgeThresholds>;
 
   getAgentSettings(): Promise<AgentSettings>;
-  /** Saves how **Open agent** starts the agent. Rejects settings that `agentSettingsProblem` finds a problem with. */
+  /** Saves the columns **Open agent** hands over. Rejects settings that `agentSettingsProblem` finds a problem with. */
   setAgentSettings(settings: AgentSettings): Promise<AgentSettings>;
+  /** The system prompt every agent mboard starts is given, shared by every profile (ADR 0057), or `null` for none. */
+  getAgentSystemPrompt(): Promise<string | null>;
+  /** Keeps the agents' system prompt, or none for `null` or a blank one, and resolves with it as kept. */
+  setAgentSystemPrompt(prompt: string | null): Promise<string | null>;
   /**
-   * Opens the agent in the chosen terminal, in the board folder, with the latest version of the saved prompt
-   * `promptId` and the tasks in the agent's columns. Main reads the prompt's text itself.
+   * Starts the agent through Herdr in the board folder, on no project, under the profile's default workspace, with the
+   * latest version of the saved prompt `promptId` and the tasks in the agent's columns as its first message (ADR 0058).
+   * Main reads the prompt's text itself.
    */
-  openAgent(promptId: AgentPromptId): Promise<void>;
+  openAgent(promptId: AgentPromptId): Promise<AgentStartResult>;
 
   /** The saved agent prompts with their versions, and the one the Open agent dialog starts on (ADR 0014). */
   getAgentPrompts(): Promise<AgentPromptLibrary>;
@@ -335,9 +339,12 @@ export interface MboardInvokeApi {
   chooseProjectFolder(project: string): Promise<AgentStartChoices>;
   /** Keeps the workspace `project`'s agents start in, or none. */
   setProjectWorkspace(project: string, workspaceId: string | null): Promise<AgentStartChoices>;
-  /** Keeps the first message New agent offers for `project`, or none for `null` or a blank one (ADR 0055). */
-  setProjectFirstMessage(project: string, message: string | null): Promise<AgentStartChoices>;
-  /** Forgets where `project`'s agents start, and its first message. */
+  /**
+   * Keeps the active profile's default workspace, or none (ADR 0057): that of every project without one of its own,
+   * and the one agents without a project and Open agent's run under.
+   */
+  setDefaultWorkspace(workspaceId: string | null): Promise<AgentStartChoices>;
+  /** Forgets where `project`'s agents start. */
   forgetProjectHome(project: string): Promise<AgentStartChoices>;
   /**
    * Starts Claude in a new Herdr workspace in the default folder or one `pickAgentFolder` returned, under one of the
@@ -370,6 +377,8 @@ export interface MboardEventApi {
   onPreferences(listener: (preferences: Preferences) => void): () => void;
   onAgeThresholds(listener: (thresholds: AgeThresholds) => void): () => void;
   onAgentSettings(listener: (settings: AgentSettings) => void): () => void;
+  /** Signals that the active profile's agent start choices changed, such as its workspaces; read them again. */
+  onAgentStartChoices(listener: () => void): () => void;
   onAppUpdateStatus(listener: (status: AppUpdateStatus) => void): () => void;
   onAgentSessions(listener: (snapshot: AgentSessionsSnapshot) => void): () => void;
   onAgentChat(listener: (snapshot: AgentChatSnapshot) => void): () => void;
@@ -396,6 +405,7 @@ export interface MboardEventPayloads {
   preferences: Preferences;
   ageThresholds: AgeThresholds;
   agentSettings: AgentSettings;
+  agentStartChoices: void;
   appUpdateStatus: AppUpdateStatus;
   agentSessions: AgentSessionsSnapshot;
   agentChat: AgentChatSnapshot;
@@ -425,6 +435,7 @@ export const EVENT_SUBSCRIBERS = {
   preferences: 'onPreferences',
   ageThresholds: 'onAgeThresholds',
   agentSettings: 'onAgentSettings',
+  agentStartChoices: 'onAgentStartChoices',
   appUpdateStatus: 'onAppUpdateStatus',
   agentSessions: 'onAgentSessions',
   agentChat: 'onAgentChat',
@@ -474,6 +485,8 @@ export const IPC = {
     setAgeThresholds: 'settings:setAgeThresholds',
     getAgentSettings: 'settings:getAgentSettings',
     setAgentSettings: 'settings:setAgentSettings',
+    getAgentSystemPrompt: 'settings:getAgentSystemPrompt',
+    setAgentSystemPrompt: 'settings:setAgentSystemPrompt',
     openAgent: 'agent:openAgent',
     getAgentPrompts: 'agent:getAgentPrompts',
     createAgentPrompt: 'agent:createAgentPrompt',
@@ -500,7 +513,7 @@ export const IPC = {
     saveAgentWorkspaces: 'agents:saveAgentWorkspaces',
     chooseProjectFolder: 'agents:chooseProjectFolder',
     setProjectWorkspace: 'agents:setProjectWorkspace',
-    setProjectFirstMessage: 'agents:setProjectFirstMessage',
+    setDefaultWorkspace: 'agents:setDefaultWorkspace',
     forgetProjectHome: 'agents:forgetProjectHome',
     startAgent: 'agents:startAgent',
     getAppUpdateStatus: 'app:getAppUpdateStatus',
@@ -519,6 +532,7 @@ export const IPC = {
     preferences: 'platform:preferences',
     ageThresholds: 'settings:ageThresholds',
     agentSettings: 'settings:agentSettings',
+    agentStartChoices: 'agents:startChoices',
     appUpdateStatus: 'app:appUpdateStatus',
     agentSessions: 'sessions:snapshot',
     agentChat: 'chat:snapshot',
