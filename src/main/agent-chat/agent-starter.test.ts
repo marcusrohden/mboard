@@ -88,12 +88,19 @@ function createStarter(
 }
 
 const request = (
-  overrides: Partial<{ folder: string; configDir: string; message: string; taskTitle: string | null }> = {},
+  overrides: Partial<{
+    folder: string;
+    configDir: string;
+    message: string;
+    taskTitle: string | null;
+    project: string | null;
+  }> = {},
 ) => ({
   folder: FOLDER,
   configDir: PERSONAL,
   message: '  Fix the build  ',
   taskTitle: null,
+  project: null,
   ...overrides,
 });
 

@@ -361,7 +361,7 @@ export function readChatKeys(value: unknown): ChatKey[] {
 
 const AGENT_START_PATH_MAX_LENGTH = 4096;
 const AGENT_START_TITLE_MAX_LENGTH = 1000;
-const AGENT_START_REQUEST_KEYS = ['configDir', 'folder', 'message', 'taskTitle'] as const;
+const AGENT_START_REQUEST_KEYS = ['configDir', 'folder', 'message', 'project', 'taskTitle'] as const;
 
 /**
  * Where to start an agent and its first message. Whether the folder is one the person picked, and the config folder
@@ -379,6 +379,7 @@ export function readAgentStartRequest(value: unknown): AgentStartRequest {
       value['taskTitle'] === null
         ? null
         : readBoundedString(value['taskTitle'], 'the task title', AGENT_START_TITLE_MAX_LENGTH),
+    project: value['project'] === null ? null : readProjectHomeName(value['project']),
   };
 }
 

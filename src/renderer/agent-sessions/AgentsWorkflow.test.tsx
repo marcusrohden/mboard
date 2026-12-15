@@ -82,8 +82,10 @@ describe('starting an agent on a task', () => {
     await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
     const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
-    await waitFor(() => expect(message.value).toContain('Task: Fix login'));
-    expect(message.value.startsWith(firstAgentMessage(PROJECTS))).toBe(true);
+    expect((dialog.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement).value).toBe('Acme');
+    await user.selectOptions(dialog.getByRole('combobox', { name: 'Project' }), '');
+    await waitFor(() => expect(message.value.startsWith(firstAgentMessage(PROJECTS))).toBe(true));
+    expect(message.value).toContain('Task: Fix login');
     expect(message.value).toContain('Users get logged out.');
     expect(dialog.getByText(PROJECTS)).toBeTruthy();
     expect((dialog.getByRole('combobox', { name: 'Claude config' }) as HTMLSelectElement).value).toBe(
@@ -97,6 +99,7 @@ describe('starting an agent on a task', () => {
       configDir: '/Users/me/.claude-work',
       message: message.value.trim(),
       taskTitle: 'Fix login',
+      project: null,
     });
     await waitFor(() =>
       expect(fake.api.moveTask).toHaveBeenCalledWith('tasks/Fix login.md', 'In progress', expect.anything(), null),

@@ -293,6 +293,7 @@ export function BoardScreen({ boardName }: { boardName: string }) {
           <NewAgentDialog
             key={newAgent.taskId ?? 'agent'}
             task={newAgentTask}
+            projects={suggestions}
             onStarted={agentStarted}
             onClose={() => setNewAgent(null)}
           />
