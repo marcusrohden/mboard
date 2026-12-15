@@ -4,6 +4,7 @@ import {
   agentsWaitingOnYou,
   assignCityColours,
   cityHueIndex,
+  hasRunningSubagent,
   isAwaitingBackground,
   sessionCityStage,
   settleCityStage,
@@ -11,15 +12,19 @@ import {
   subagentCityStage,
   type SettledStage,
 } from './agentCity';
-import { emptyAgentSessionActivity } from './agentSessions';
+import { emptyAgentSessionActivity, type Subagent, type SubagentState } from './agentSessions';
 
 const T0 = 1_000_000;
 
-function session(lastTool: string | null, { state = 'working', status = 'busy' } = {}) {
+function session(
+  lastTool: string | null,
+  { state = 'working', status = 'busy', subagents = [] as SubagentState[] } = {},
+) {
   return {
     state: state as 'working' | 'idle',
     record: { status } as never,
     activity: { ...emptyAgentSessionActivity(), lastTool },
+    subagents: subagents.map((subagentState) => ({ state: subagentState }) as Subagent),
   };
 }
 
@@ -58,6 +63,7 @@ describe('sessionCityStage', () => {
   it('keeps a session waiting on its own background work where it worked, not on a break', () => {
     const waitingOnBuild = {
       state: 'idle' as const,
+      subagents: [],
       record: { status: 'idle' } as never,
       activity: {
         ...emptyAgentSessionActivity(),
@@ -73,6 +79,31 @@ describe('sessionCityStage', () => {
 
   it('sends an idle session on a break', () => {
     expect(sessionCityStage(session('Bash', { state: 'idle', status: 'idle' }))).toBe('idle');
+  });
+
+  it('keeps an idle session orchestrating while a subagent it started still runs', () => {
+    const orchestrating = session('Agent', { state: 'idle', status: 'idle', subagents: ['done', 'running'] });
+    expect(hasRunningSubagent(orchestrating)).toBe(true);
+    expect(sessionCityStage(orchestrating)).toBe('delegate');
+    expect(sessionCityStage({ ...orchestrating, activity: { ...orchestrating.activity, lastTool: 'Read' } })).toBe(
+      'delegate',
+    );
+  });
+
+  it('sends an idle session on a break once its subagents are done or quiet', () => {
+    expect(sessionCityStage(session('Agent', { state: 'idle', status: 'idle', subagents: ['done', 'quiet'] }))).toBe(
+      'idle',
+    );
+  });
+
+  it('sends a session waiting on the person there even while a subagent runs', () => {
+    expect(sessionCityStage(session('Agent', { state: 'idle', status: 'waiting', subagents: ['running'] }))).toBe(
+      'waiting',
+    );
+  });
+
+  it('follows a working session by its own tool while a subagent runs', () => {
+    expect(sessionCityStage(session('Edit', { subagents: ['running'] }))).toBe('execute');
   });
 });
 

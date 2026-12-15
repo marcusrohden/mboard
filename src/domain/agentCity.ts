@@ -54,15 +54,23 @@ export function isAwaitingBackground({
   return state === 'idle' && record.status !== 'waiting' && activity.backgroundTasks.length > 0;
 }
 
+/** Whether any subagent the session started is still running, so the session orchestrates it rather than resting. */
+export function hasRunningSubagent({ subagents }: Pick<AgentSession, 'subagents'>): boolean {
+  return subagents.some((subagent) => subagent.state === 'running');
+}
+
 /**
- * A session's stage. Waiting on the person, when Claude Code says so or a question it asked is unanswered; idle when
- * Claude is and nothing it started runs in the background; otherwise what its latest tool call does, so one
- * waiting on background work stays where it worked; and planning when it has no tool yet or one the city doesn't
- * know.
+ * A session's stage. Waiting on the person, when Claude Code says so or a question it asked is unanswered;
+ * orchestrating when Claude is idle but a subagent it started still runs (ADR 0046); idle when Claude is and nothing it
+ * started runs in the background; otherwise what its latest tool call does, so one waiting on background work stays
+ * where it worked; and planning when it has no tool yet or one the city doesn't know.
  */
-export function sessionCityStage(session: Pick<AgentSession, 'record' | 'state' | 'activity'>): CityStage {
+export function sessionCityStage(
+  session: Pick<AgentSession, 'record' | 'state' | 'activity' | 'subagents'>,
+): CityStage {
   const { record, state, activity } = session;
   if (record.status === 'waiting' || activity.openQuestionId !== null) return 'waiting';
+  if (state === 'idle' && hasRunningSubagent(session)) return 'delegate';
   if (state === 'idle' && !isAwaitingBackground(session)) return 'idle';
   return toolStage(activity.lastTool) ?? 'plan';
 }
@@ -110,7 +118,9 @@ export function cityHueIndex(key: string, count: number): number {
 }
 
 /** How many sessions are waiting on the person: the ones the Agents button flags. */
-export function agentsWaitingOnYou(sessions: readonly Pick<AgentSession, 'record' | 'state' | 'activity'>[]): number {
+export function agentsWaitingOnYou(
+  sessions: readonly Pick<AgentSession, 'record' | 'state' | 'activity' | 'subagents'>[],
+): number {
   return sessions.filter((session) => sessionCityStage(session) === 'waiting').length;
 }
 
