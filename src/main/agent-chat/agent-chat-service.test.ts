@@ -180,6 +180,58 @@ function askLine(question: string, labels: readonly string[], multiSelect = fals
   });
 }
 
+const TWO_QUESTIONS = [
+  {
+    header: 'Colour',
+    question: 'Which colour do you prefer?',
+    isMultiSelect: false,
+    options: [
+      { label: 'Red', description: null },
+      { label: 'Blue', description: null },
+    ],
+  },
+  {
+    header: 'Size',
+    question: 'Which size do you prefer?',
+    isMultiSelect: false,
+    options: [
+      { label: 'Small', description: null },
+      { label: 'Large', description: null },
+    ],
+  },
+];
+
+/** The review step Claude Code 2.1 shows once both of `TWO_QUESTIONS` are answered. */
+const TWO_QUESTIONS_REVIEW =
+  '  Ask  Colour ✔   Size ✔   Submit\n\n  Colour:  Red\n  Size:    Large\n\n  ❯ 1. Submit answers\n    2. Cancel';
+
+function askTwoLine(): string {
+  return line({
+    type: 'assistant',
+    uuid: 'a-ask-two',
+    timestamp: new Date().toISOString(),
+    message: {
+      model: 'claude-opus-5-5',
+      stop_reason: 'tool_use',
+      content: [
+        {
+          type: 'tool_use',
+          id: 'toolu_q',
+          name: 'AskUserQuestion',
+          input: {
+            questions: TWO_QUESTIONS.map(({ header, question, isMultiSelect, options }) => ({
+              header,
+              question,
+              multiSelect: isMultiSelect,
+              options,
+            })),
+          },
+        },
+      ],
+    },
+  });
+}
+
 describe('AgentChatService', () => {
   it('shows the conversation from the transcript, and what Herdr says the session is doing', async () => {
     const fake = fakeHerdr('working');
@@ -352,6 +404,32 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
+  it('submits a call’s answers, or declines the call, only at its review step and while the terminal shows it', async () => {
+    const fake = fakeHerdr('blocked');
+    await appendFile(transcript, askTwoLine());
+    fake.terminal.screen = TWO_QUESTIONS_REVIEW;
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    const review = (choice: QuestionChoice, toolUseId = 'toolu_q') =>
+      chat.answerQuestion(KEY(), { toolUseId, questionIndex: 2, choice });
+
+    await review({ kind: 'submit' });
+    await review({ kind: 'decline' });
+    await expect(review({ kind: 'option', index: 0 })).rejects.toThrow(ChatMessage.noSuchAnswer);
+    await expect(review({ kind: 'submit' }, 'toolu_other')).rejects.toThrow(ChatMessage.questionGone);
+    await expect(
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 1, choice: { kind: 'submit' } }),
+    ).rejects.toThrow(ChatMessage.noSuchAnswer);
+    await expect(
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 3, choice: { kind: 'submit' } }),
+    ).rejects.toThrow(ChatMessage.questionGone);
+    fake.terminal.screen = 'Which size do you prefer?\n❯ 1. Small\n  2. Large\n  3. Type something else';
+    await expect(review({ kind: 'submit' })).rejects.toThrow(ChatMessage.reviewNotShown);
+    await expect(review({ kind: 'decline' })).rejects.toThrow(ChatMessage.reviewNotShown);
+    expect(fake.pressed).toEqual([['1'], ['esc']]);
+    chat.close();
+  });
+
   it('declines the question with Esc only while the terminal shows it, so a late decline can’t stop Claude', async () => {
     const fake = fakeHerdr('blocked');
     await appendFile(transcript, askLine('Which layout?', ['City', 'HQ']));
@@ -495,6 +573,25 @@ describe('AgentChatService', () => {
     const questions = (await chat.watch(KEY())).entries.filter((entry) => entry.kind === 'question');
     expect(questions).toHaveLength(1);
     expect(questions[0]?.id).not.toBe('asked:toolu_q');
+    chat.close();
+  });
+
+  it('keeps a question the hook saw through its review step, so its answers can be submitted from the chat', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = TWO_QUESTIONS_REVIEW;
+    const asked: AskedQuestion = { sessionId: SESSION_ID, toolUseId: 'toolu_q', questions: TWO_QUESTIONS };
+    const chat = createService(fake, undefined, {
+      askedQuestions: {
+        latest: async (_sessionId, isInTranscript) => (isInTranscript(asked.toolUseId) ? null : asked),
+        sweep: async () => undefined,
+      },
+    });
+
+    const snapshot = await chat.watch(KEY());
+
+    expect(openQuestionOf(snapshot.entries)).toMatchObject({ toolUseId: 'toolu_q', questions: TWO_QUESTIONS });
+    await chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 2, choice: { kind: 'submit' } });
+    expect(fake.pressed).toEqual([['1']]);
     chat.close();
   });
 

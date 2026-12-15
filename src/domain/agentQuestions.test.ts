@@ -5,6 +5,7 @@ import {
   questionShownOn,
   readAnswers,
   readQuestions,
+  reviewShownOn,
   type ChatQuestion,
 } from './agentQuestions';
 import { messageWithAttachments } from './chatAttachments';
@@ -164,6 +165,74 @@ describe('questionShownOn, when a long question’s start has scrolled off the t
     const second = question('Ship the fix to the question card now or wait for the review?');
     const screen = `${long.question}\n${answers}\n\n…ship the fix to the question card now or wait for the review?\n❯ 1. Option 1\n  2. Option 2`;
     expect(questionShownOn([long, second], screen)).toBe(1);
+  });
+});
+
+describe('reviewShownOn, on the step where the person submits a call’s answers', () => {
+  const tagged = (header: string, text: string, labels: readonly string[]): ChatQuestion => ({
+    header,
+    question: text,
+    options: labels.map((label) => ({ label, description: null })),
+    isMultiSelect: false,
+  });
+  const questions = [
+    tagged('Colour', 'Which colour do you prefer?', ['Red', 'Blue']),
+    tagged('Size', 'Which size do you prefer?', ['Small', 'Large']),
+  ];
+  const keysHint = '  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel';
+  const reviewOf = (rows: string): string =>
+    [
+      '⏺ Which colour do you prefer?',
+      '─'.repeat(40),
+      '  Ask  Colour ✔   Size ✔   Submit',
+      '',
+      rows,
+      '',
+      '  ❯ 1. Submit answers',
+      '    2. Cancel',
+      '',
+      keysHint,
+    ].join('\n');
+
+  it('reads each answer as Claude Code 2.1 lists it, by the question’s tag, and the row that submits them', () => {
+    const screen = reviewOf('  Colour:  Red\n  Size:    Large');
+    expect(reviewShownOn(questions, screen)).toEqual({ answers: ['Red', 'Large'], submitNumber: 1 });
+    expect(questionShownOn(questions, screen)).toBeNull();
+  });
+
+  it('joins an answer the terminal wrapped, and gives null for one not answered yet', () => {
+    const screen = reviewOf(
+      '  Colour:  Green, with a long description that keeps going so the row wraps past the width of the\n           terminal and onto a second line\n  Size:    Not answered',
+    );
+    expect(reviewShownOn(questions, screen)).toEqual({
+      answers: [
+        'Green, with a long description that keeps going so the row wraps past the width of the terminal and onto a second line',
+        null,
+      ],
+      submitNumber: 1,
+    });
+  });
+
+  it('finds none for another call’s answers, a call of one question, or questions with no tag to list them by', () => {
+    const screen = reviewOf('  Colour:  Red\n  Size:    Large');
+    const other = [tagged('Layout', 'Which layout?', ['City', 'HQ']), tagged('Ship', 'Ship it?', ['Yes', 'No'])];
+    expect(reviewShownOn(other, screen)).toBeNull();
+    expect(reviewShownOn([questions[0] as ChatQuestion], reviewOf('  Colour:  Red'))).toBeNull();
+    const untagged = questions.map((item) => ({ ...item, header: null }));
+    expect(reviewShownOn(untagged, screen)).toBeNull();
+  });
+
+  it('finds none while a question shows, nor at a prompt whose rows only look alike', () => {
+    const asking =
+      '  Ask  Colour ✔   Size   Submit\n  Which size do you prefer?\n  ❯ 1. Small\n    2. Large\n    3. Type something else';
+    expect(reviewShownOn(questions, asking)).toBeNull();
+    expect(
+      reviewShownOn(questions, '  Colour:  Red\n  Size:    Large\n  ❯ 1. Submit answers\n    2. Keep editing'),
+    ).toBeNull();
+    expect(
+      reviewShownOn(questions, '  Colour:  Red\n\n  Size:    Large\n\n  ❯ 1. Submit answers\n    2. Cancel'),
+    ).toBeNull();
+    expect(reviewShownOn(questions, '  Size:    Large\n  ❯ 1. Submit answers\n    2. Cancel')).toBeNull();
   });
 });
 

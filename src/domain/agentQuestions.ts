@@ -161,6 +161,66 @@ export function questionShownOn(questions: readonly ChatQuestion[], screen: stri
   return candidates.size === 1 ? ([...candidates][0] ?? null) : null;
 }
 
+/** The person's answers to a call's questions as the terminal lists them before they submit them. */
+export interface QuestionReview {
+  /** Each question's answer in the call's order, as the terminal lists it, or `null` where it isn't answered yet. */
+  answers: (string | null)[];
+  /** The number of the row that submits the answers. */
+  submitNumber: number;
+}
+
+const SUBMIT_ROW = /^\s*(?:❯\s*)?(\d)\.\s+Submit answers\s*$/u;
+const CANCEL_ROW = /^\s*(?:❯\s*)?\d\.\s+Cancel\s*$/u;
+const NOT_ANSWERED = 'Not answered';
+
+/**
+ * Reads the answer row, wrapped lines and all, that ends right above line `end` of `lines` and starts with `label`.
+ * The rows sit with no blank line between them, so a blank line, or the top of the screen, ends the search.
+ */
+function answerRowAbove(
+  lines: readonly string[],
+  end: number,
+  label: string,
+): { answer: string; start: number } | null {
+  const wrapped: string[] = [];
+  for (let at = end - 1; at >= 0; at -= 1) {
+    const line = (lines[at] ?? '').trim();
+    if (line === '') return null;
+    if (line.startsWith(label)) {
+      const answer = [line.slice(label.length).trim(), ...wrapped].join(' ').trim();
+      return { answer, start: at };
+    }
+    wrapped.unshift(line);
+  }
+  return null;
+}
+
+/**
+ * The step after a call's last question, where the terminal lists the person's answers by each question's tag and
+ * offers to submit or cancel them, as Claude Code 2.1 shows it for a call of two or more questions; or `null` when
+ * the screen doesn't show it for these questions. Its rows must be the call's tags in order, right above the Submit
+ * and Cancel rows, so another call's review or a prompt that only looks alike doesn't count. A call with a question
+ * that has no tag can't be told apart, so none counts.
+ */
+export function reviewShownOn(questions: readonly ChatQuestion[], screen: string): QuestionReview | null {
+  if (questions.length < 2 || questions.some((question) => question.header === null)) return null;
+  const lines = screen.split('\n');
+  const submitAt = lines.findLastIndex((line) => SUBMIT_ROW.test(line));
+  const submitNumber = Number(SUBMIT_ROW.exec(lines[submitAt] ?? '')?.[1]);
+  const nextRow = lines.slice(submitAt + 1).find((line) => line.trim() !== '');
+  if (submitAt < 0 || nextRow === undefined || !CANCEL_ROW.test(nextRow)) return null;
+  let end = submitAt;
+  while (end > 0 && (lines[end - 1] ?? '').trim() === '') end -= 1;
+  const answers: (string | null)[] = [];
+  for (let index = questions.length - 1; index >= 0; index -= 1) {
+    const row = answerRowAbove(lines, end, `${questions[index]?.header ?? ''}:`);
+    if (row === null) return null;
+    answers.unshift(row.answer === NOT_ANSWERED ? null : row.answer);
+    end = row.start;
+  }
+  return { answers, submitNumber };
+}
+
 /** Whether a question's answers can be picked from the chat: one answer each, few enough to pick by number. */
 export function isQuestionPickable(question: ChatQuestion): boolean {
   return !question.isMultiSelect && question.options.length <= MAX_PICKABLE_OPTIONS;
@@ -168,15 +228,20 @@ export function isQuestionPickable(question: ChatQuestion): boolean {
 
 /**
  * How the person answers a question: by picking one of Claude's answers, in their own words, or by declining it, as
- * Esc does in the terminal (ADR 0042).
+ * Esc does in the terminal (ADR 0042). At the review step of a call of several questions, they submit their answers
+ * or decline the call (ADR 0044).
  */
-export type QuestionChoice = { kind: 'option'; index: number } | { kind: 'own'; text: string } | { kind: 'decline' };
+export type QuestionChoice =
+  | { kind: 'option'; index: number }
+  | { kind: 'own'; text: string }
+  | { kind: 'decline' }
+  | { kind: 'submit' };
 
 /** An answer to one of the questions in a question tool call, as the chat sends it to main. */
 export interface QuestionAnswerRequest {
   /** The question tool call's id, so an answer can't land on a later question the person never saw. */
   toolUseId: string;
-  /** Which of the call's questions it answers. */
+  /** Which of the call's questions it answers, or the call's question count for its review step (ADR 0044). */
   questionIndex: number;
   choice: QuestionChoice;
 }

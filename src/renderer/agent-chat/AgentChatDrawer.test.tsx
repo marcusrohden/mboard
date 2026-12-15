@@ -333,6 +333,68 @@ describe('the chat drawer', () => {
       );
     });
 
+    describe('at the review step of two questions', () => {
+      const reviewing = {
+        ...asking,
+        screen:
+          '  Ask  Project ✔   Ship   Submit\n\n  Project:  mboard\n  Ship:     Not answered\n\n  ❯ 1. Submit answers\n    2. Cancel',
+        entries: asking.entries.map((entry) =>
+          entry.kind === 'question'
+            ? {
+                ...entry,
+                questions: [
+                  ...entry.questions,
+                  {
+                    header: 'Ship',
+                    question: 'Ship it now?',
+                    options: [
+                      { label: 'Yes', description: null },
+                      { label: 'No', description: null },
+                    ],
+                    isMultiSelect: false,
+                  },
+                ],
+              }
+            : entry,
+        ),
+      };
+      const reviewStep = { toolUseId: 'toolu_1', questionIndex: 2 };
+
+      it('shows the answers as a card and submits them all, not through the terminal', async () => {
+        const { drawer, fake, user } = await openChat(reviewing);
+        const card = drawer.getByRole('region', { name: 'Submit your answers?' });
+        expect(within(card).getByText('Which project?')).toBeTruthy();
+        expect(within(card).getByText('mboard')).toBeTruthy();
+        expect(within(card).getByText('Not answered')).toBeTruthy();
+        await user.click(within(card).getByRole('button', { name: 'Submit answers' }));
+        expect(fake.api.answerAgentQuestion).toHaveBeenCalledWith(KEY, { ...reviewStep, choice: { kind: 'submit' } });
+        expect(fake.api.answerAgentChat).not.toHaveBeenCalled();
+        await waitFor(() =>
+          expect((within(card).getByRole('button', { name: 'Submit answers' }) as HTMLButtonElement).disabled).toBe(
+            true,
+          ),
+        );
+      });
+
+      it('declines the call with Cancel or Esc, as the terminal’s Esc does, and keeps the terminal folded away', async () => {
+        const { drawer, fake, user } = await openChat(reviewing);
+        expect((drawer.getByText('Answer in the terminal').closest('details') as HTMLDetailsElement).open).toBe(false);
+        await user.keyboard('{Escape}');
+        expect(fake.api.answerAgentQuestion).toHaveBeenCalledWith(KEY, { ...reviewStep, choice: { kind: 'decline' } });
+        expect(isOpen()).toBe(true);
+        await waitFor(() => expect(document.activeElement).toBe(drawer.getByRole('textbox', { name: 'Message' })));
+      });
+
+      it('shows the terminal instead when its rows aren’t this call’s answers', async () => {
+        const { drawer } = await openChat({
+          ...reviewing,
+          screen: '  Colour:  Red\n  Size:    Large\n\n  ❯ 1. Submit answers\n    2. Cancel',
+        });
+        expect(drawer.queryByRole('region', { name: 'Submit your answers?' })).toBeNull();
+        expect(drawer.queryByText('Answer in the terminal')).toBeNull();
+      });
+    });
+
     it('gives focus back to the answer picked when main refuses it', async () => {
       const { drawer, fake, user } = await openChat(asking);
       fake.api.answerAgentQuestion.mockRejectedValueOnce(new Error('Claude isn’t waiting on that question any more.'));

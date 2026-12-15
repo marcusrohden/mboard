@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent, type RefObject } from 'react';
-import { MAX_QUESTION_ANSWER_LENGTH, isQuestionPickable, type ChatQuestion } from '../../domain';
+import { MAX_QUESTION_ANSWER_LENGTH, isQuestionPickable, type ChatQuestion, type QuestionReview } from '../../domain';
 import { ShortcutHint } from '../shortcuts/shortcuts';
 import { Button } from '../ui/Button';
 import styles from './QuestionCard.module.css';
@@ -106,6 +106,71 @@ export function QuestionCard({
           onWrite={(text) => onWrite(activeIndex, text)}
         />
       )}
+    </section>
+  );
+}
+
+interface QuestionReviewCardProps {
+  questions: readonly ChatQuestion[];
+  /** The answers as the terminal lists them. */
+  review: QuestionReview;
+  /** Whether the answers can be submitted now: no answer is already under way. */
+  isEnabled: boolean;
+  /** Submits the answers to Claude. */
+  onSubmit: () => void;
+  /** Declines the whole call, as Esc does in the terminal. */
+  onCancel: () => void;
+  /** The card itself, which takes focus when the drawer moves it here. */
+  cardRef?: RefObject<HTMLElement | null>;
+}
+
+/**
+ * The step after the last of several questions, as a card: each question with the answer the terminal lists for it,
+ * and Submit answers, which sends them all to Claude. Cancel, or Esc, declines the call, as in the terminal (ADR
+ * 0044).
+ */
+export function QuestionReviewCard({
+  questions,
+  review,
+  isEnabled,
+  onSubmit,
+  onCancel,
+  cardRef,
+}: QuestionReviewCardProps) {
+  const headingId = useId();
+  return (
+    <section ref={cardRef} className={styles.card} aria-labelledby={headingId} tabIndex={-1}>
+      <div className={styles.head}>
+        <span className={styles.progress}>{`${questions.length} questions answered`}</span>
+        <Button
+          variant="quiet"
+          className={styles.cancel}
+          aria-label="Cancel the questions"
+          aria-keyshortcuts="Escape"
+          disabled={!isEnabled}
+          onClick={onCancel}
+        >
+          Cancel
+          <ShortcutHint text="Esc" />
+        </Button>
+      </div>
+      <h3 id={headingId} className={styles.question}>
+        Submit your answers?
+      </h3>
+      <dl className={styles.review}>
+        {questions.map((question, index) => {
+          const answer = review.answers[index] ?? null;
+          return (
+            <div key={index} className={styles.reviewRow}>
+              <dt className={styles.description}>{question.question}</dt>
+              <dd className={answer === null ? styles.unanswered : styles.label}>{answer ?? 'Not answered'}</dd>
+            </div>
+          );
+        })}
+      </dl>
+      <Button variant="primary" className={styles.submit} disabled={!isEnabled} onClick={onSubmit}>
+        Submit answers
+      </Button>
     </section>
   );
 }

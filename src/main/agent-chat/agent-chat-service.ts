@@ -7,6 +7,7 @@ import {
   isQuestionPickable,
   openQuestionOf,
   questionShownOn,
+  reviewShownOn,
   withAskedQuestion,
   type AgentChatSnapshot,
   type AskedQuestion,
@@ -14,6 +15,7 @@ import {
   type ChatCommand,
   type ChatEntry,
   type ChatKey,
+  type ChatQuestion,
   type QuestionAnswerRequest,
   type QuestionHookSetup,
   type QuestionHookStatus,
@@ -102,6 +104,7 @@ export const ChatMessage = {
   questionNotShown: 'The terminal isn’t showing that question now. Check it and answer again.',
   questionNotPickable: 'Answer this question with the terminal keys.',
   noSuchAnswer: 'That answer isn’t one Claude offered.',
+  reviewNotShown: 'The terminal isn’t showing your answers to submit now. Check it and try again.',
 };
 
 interface Watched {
@@ -306,9 +309,11 @@ export class AgentChatService {
   /**
    * Answers the question Claude is waiting on, as the person would at the terminal: the answer's number picks it, and
    * the number of the row after Claude's answers, the person's own, then their words and Enter, write one, and Esc
-   * declines it (ADR 0042). Only while the followed session waits on that very question call, the question can be
-   * picked by number, unless declined, and the terminal shows that question, so an answer can't land on a prompt the
-   * person never saw, and a decline pressed after the question went can't stop Claude's turn.
+   * declines it (ADR 0042). At the review step of a call of several questions, the Submit row's number submits the
+   * answers and Esc declines the call (ADR 0044). Only while the followed session waits on that very question call,
+   * the question can be picked by number, unless declined, and the terminal shows that question or step, so an answer
+   * can't land on a prompt the person never saw, and a decline pressed after the question went can't stop Claude's
+   * turn.
    */
   async answerQuestion(key: string, request: QuestionAnswerRequest): Promise<void> {
     await this.#act(key, async (agent) => {
@@ -317,9 +322,14 @@ export class AgentChatService {
       const watched = this.#watched?.key === key ? this.#watched : null;
       const open = watched === null ? null : openQuestionOf(this.#entriesOf(watched));
       if (open === null || open.toolUseId !== request.toolUseId) throw new Error(ChatMessage.questionGone);
+      if (request.questionIndex === open.questions.length) {
+        await this.#answerReview(agent, open.questions, request.choice);
+        return;
+      }
       const question = open.questions[request.questionIndex];
       if (question === undefined) throw new Error(ChatMessage.questionGone);
       const { choice } = request;
+      if (choice.kind === 'submit') throw new Error(ChatMessage.noSuchAnswer);
       if (choice.kind !== 'decline' && !isQuestionPickable(question)) {
         throw new Error(ChatMessage.questionNotPickable);
       }
@@ -343,6 +353,27 @@ export class AgentChatService {
       await this.#pause();
       await this.#sendKeys(agent, ['enter']);
     });
+  }
+
+  /**
+   * Submits a call's answers, or declines the call, at its review step, only while the terminal shows that step for
+   * these questions (ADR 0044).
+   */
+  async #answerReview(
+    agent: HerdrAgent,
+    questions: readonly ChatQuestion[],
+    choice: QuestionAnswerRequest['choice'],
+  ): Promise<void> {
+    if (choice.kind !== 'submit' && choice.kind !== 'decline') throw new Error(ChatMessage.noSuchAnswer);
+    const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+    const review = screen === null ? null : reviewShownOn(questions, screen);
+    if (review === null) throw new Error(ChatMessage.reviewNotShown);
+    if (choice.kind === 'decline') {
+      this.#handoffs.cancel(agent.paneId);
+      await this.#sendKeys(agent, ['esc']);
+      return;
+    }
+    await this.#sendKeys(agent, [numberKey(review.submitNumber)]);
   }
 
   /** Compacts or clears the session's context, or hands off to a fresh session and clears this one. */
@@ -474,8 +505,8 @@ export class AgentChatService {
   /**
    * Reads the question the hook saw the session ask, while it waits at a prompt the transcript holds no open question
    * for: Claude Code writes a question asked on its own to the transcript only once it is answered (ADR 0040). It
-   * counts only while the terminal shows it, so a question left over from a session that ended mid-question never
-   * stands in for another prompt.
+   * counts only while the terminal shows it, or its review step (ADR 0044), so a question left over from a session
+   * that ended mid-question never stands in for another prompt.
    */
   async #readAskedQuestion(watched: Watched): Promise<void> {
     const { screen } = watched;
@@ -486,8 +517,11 @@ export class AgentChatService {
           .latest(watched.record.sessionId, (toolUseId) => isInConversation(watched.entries, toolUseId))
           .catch(() => null)
       : null;
-    watched.asked =
-      asked !== null && screen !== null && questionShownOn(asked.questions, screen) !== null ? asked : null;
+    const isShown =
+      asked !== null &&
+      screen !== null &&
+      (questionShownOn(asked.questions, screen) !== null || reviewShownOn(asked.questions, screen) !== null);
+    watched.asked = isShown ? asked : null;
   }
 
   async #readQuestionHook(watched: Watched): Promise<void> {
