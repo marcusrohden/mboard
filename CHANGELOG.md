@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.42.0](https://github.com/marcusrohden/mboard/compare/v0.41.0...v0.42.0) (2026-12-15)
+
+### Features
+
+* start a new agent on a board project, in its folder and workspace ([#87](https://github.com/marcusrohden/mboard/pull/87)) ([cc7ba0e](https://github.com/marcusrohden/mboard/commit/cc7ba0e78e4120b3e39dc7c0f077a793dd3ef4d4))
+
 ## [0.41.0](https://github.com/marcusrohden/mboard/compare/v0.40.0...v0.41.0) (2026-12-15)
 
 ### Features
