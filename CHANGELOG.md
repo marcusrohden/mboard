@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.40.0](https://github.com/marcusrohden/mboard/compare/v0.39.0...v0.40.0) (2026-12-15)
+
+### Features
+
+* keep view preferences in a JSON file in the app folder ([#85](https://github.com/marcusrohden/mboard/pull/85)) ([399029b](https://github.com/marcusrohden/mboard/commit/399029bf359d9cef667346aa8030083dbee790cc))
+
 ## [0.39.0](https://github.com/marcusrohden/mboard/compare/v0.38.0...v0.39.0) (2026-12-15)
 
 ### Features
