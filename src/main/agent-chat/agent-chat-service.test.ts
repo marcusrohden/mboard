@@ -497,7 +497,7 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
-  it('presses nothing while one’s own answer is ticked or holds the cursor, or no row shows the cursor', async () => {
+  it('presses nothing while one’s own answer is ticked, or no row shows the cursor', async () => {
     const fake = fakeHerdr('blocked');
     await appendFile(transcript, askLine('Which layouts?', ['City', 'HQ'], true));
     const screen = (rows: [string, string, string]) =>
@@ -517,11 +517,86 @@ describe('AgentChatService', () => {
 
     fake.terminal.screen = screen(['❯', ' ', '  3. [✔] Mango']);
     await expect(tick()).rejects.toThrow(ChatMessage.ownAnswerAtTerminal);
-    fake.terminal.screen = screen([' ', ' ', '❯ 3. [ ] Type something else']);
+    fake.terminal.screen = screen([' ', ' ', '❯ 3. [✔] Mango']);
     await expect(tick()).rejects.toThrow(ChatMessage.ownAnswerAtTerminal);
     fake.terminal.screen = screen([' ', ' ', '  3. [ ] Type something else']);
     await expect(tick()).rejects.toThrow(ChatMessage.screenChanged);
     expect(fake.pressed).toEqual([]);
+    chat.close();
+  });
+
+  it('steps off the row for one’s own answer when the cursor rests there with nothing written, then ticks and moves on', async () => {
+    const fake = fakeHerdr('blocked');
+    await appendFile(transcript, askLine('Which layouts?', ['City', 'HQ'], true));
+    const prompt = { ticked: [false, false], cursor: 3 };
+    const draw = (): void => {
+      const row = (number: number, text: string) => `${prompt.cursor === number ? '❯' : ' '} ${number}. ${text}`;
+      fake.terminal.screen = [
+        'Which layouts?',
+        ...['City', 'HQ'].map((label, index) => row(index + 1, `[${prompt.ticked[index] ? '✔' : ' '}] ${label}`)),
+        row(3, '[ ] Type something else'),
+        `${prompt.cursor === 4 ? '❯' : ' '}    Next`,
+        '',
+        '↑/↓ to navigate · enter to confirm · esc to cancel',
+      ].join('\n');
+    };
+    fake.terminal.onKeys = ([key]) => {
+      if (key === 'up') prompt.cursor = Math.max(1, prompt.cursor - 1);
+      if (key === 'down') prompt.cursor = Math.min(4, prompt.cursor + 1);
+      if (key === '1' || key === '2') {
+        if (prompt.cursor === 3) throw new Error('a digit on the own row would be typed as text');
+        prompt.ticked[Number(key) - 1] = !prompt.ticked[Number(key) - 1];
+      }
+      draw();
+    };
+    draw();
+    const chat = createService(fake);
+    await chat.watch(KEY());
+
+    await chat.answerQuestion(KEY(), {
+      toolUseId: 'toolu_q',
+      questionIndex: 0,
+      choice: { kind: 'options', indexes: [1] },
+    });
+    expect(fake.pressed).toEqual([['up'], ['2'], ['down'], ['down'], ['enter']]);
+    expect(prompt).toEqual({ ticked: [false, true], cursor: 4 });
+    chat.close();
+  });
+
+  it('presses down again when the terminal let a key go, and still moves on only from Next', async () => {
+    const fake = fakeHerdr('blocked');
+    await appendFile(transcript, askLine('Which layouts?', ['City', 'HQ'], true));
+    const prompt = { ticked: [false, false], cursor: 1, downs: 0 };
+    const draw = (): void => {
+      const row = (number: number, text: string) => `${prompt.cursor === number ? '❯' : ' '} ${number}. ${text}`;
+      fake.terminal.screen = [
+        'Which layouts?',
+        ...['City', 'HQ'].map((label, index) => row(index + 1, `[${prompt.ticked[index] ? '✔' : ' '}] ${label}`)),
+        row(3, '[ ] Type something else'),
+        `${prompt.cursor === 4 ? '❯' : ' '}    Next`,
+        '',
+        '↑/↓ to navigate · space to toggle · esc to cancel',
+      ].join('\n');
+    };
+    fake.terminal.onKeys = ([key]) => {
+      if (key === 'down') {
+        prompt.downs += 1;
+        if (prompt.downs !== 2) prompt.cursor = Math.min(4, prompt.cursor + 1);
+      }
+      if (key === '1' || key === '2') prompt.ticked[Number(key) - 1] = !prompt.ticked[Number(key) - 1];
+      draw();
+    };
+    draw();
+    const chat = createService(fake);
+    await chat.watch(KEY());
+
+    await chat.answerQuestion(KEY(), {
+      toolUseId: 'toolu_q',
+      questionIndex: 0,
+      choice: { kind: 'options', indexes: [0] },
+    });
+    expect(fake.pressed).toEqual([['1'], ['down'], ['down'], ['down'], ['down'], ['enter']]);
+    expect(prompt.cursor).toBe(4);
     chat.close();
   });
 
