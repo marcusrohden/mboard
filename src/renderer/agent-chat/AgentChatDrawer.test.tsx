@@ -739,7 +739,7 @@ describe('the chat drawer', () => {
     const asking = chat({
       status: 'blocked',
       screen:
-        'Which fruits?\n❯ 1. [ ] Apple\n  2. [ ] Banana\n  3. [ ] Cherry\n  4. [ ] Type something else\n     Next',
+        'Which fruits?\n❯ 1. [ ] Apple\n  2. [ ] Banana\n  3. [ ] Cherry\n  4. [ ] Type something else\n     Next\n\n↑/↓ to navigate · space to toggle · esc to cancel',
       entries: [
         {
           kind: 'question',
@@ -781,5 +781,65 @@ describe('the chat drawer', () => {
       questionIndex: 0,
       choice: { kind: 'options', indexes: [0, 2] },
     });
+  });
+
+  it('declines with Esc from a focused tick box, and lists the answers for the terminal where it can’t read the ticks', async () => {
+    const question = {
+      header: 'Fruits',
+      question: 'Which fruits?',
+      options: [
+        { label: 'Apple', description: null },
+        { label: 'Banana', description: null },
+      ],
+      isMultiSelect: true,
+    };
+    const asking = (screenText: string) =>
+      chat({
+        status: 'blocked',
+        screen: screenText,
+        entries: [{ kind: 'question', id: 'q1', toolUseId: 'toolu_1', questions: [question], answer: null, at: NOW }],
+      });
+    const readable =
+      'Which fruits?\n❯ 1. [ ] Apple\n  2. [ ] Banana\n  3. [ ] Type something else\n     Submit\n\n↑/↓ to navigate · space to toggle · esc to cancel';
+    const { drawer, fake, user } = await openChat(asking(readable));
+    expect(drawer.getByRole('button', { name: 'Submit' })).toBeTruthy();
+    await user.click(drawer.getByRole('checkbox', { name: /Apple/ }));
+    await user.keyboard('{Escape}');
+    expect(fake.api.answerAgentQuestion).toHaveBeenCalledWith(KEY, {
+      toolUseId: 'toolu_1',
+      questionIndex: 0,
+      choice: { kind: 'decline' },
+    });
+  });
+
+  it('lists the answers of a question that takes several for the terminal keys when it can’t read the ticks', async () => {
+    const unreadable = chat({
+      status: 'blocked',
+      screen: 'Which fruits?\n❯ 1. [ ] Apple\n  2. [ ] Banana\n  3. [ ] Type something else',
+      entries: [
+        {
+          kind: 'question',
+          id: 'q1',
+          toolUseId: 'toolu_1',
+          questions: [
+            {
+              header: 'Fruits',
+              question: 'Which fruits?',
+              options: [
+                { label: 'Apple', description: null },
+                { label: 'Banana', description: null },
+              ],
+              isMultiSelect: true,
+            },
+          ],
+          answer: null,
+          at: NOW,
+        },
+      ],
+    });
+    const { drawer } = await openChat(unreadable);
+    expect(drawer.queryByRole('checkbox')).toBeNull();
+    expect(drawer.getByText(/tick them with the terminal keys below/)).toBeTruthy();
+    expect((drawer.getByText('Answer in the terminal').closest('details') as HTMLDetailsElement).open).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent, type RefObject } from 'react';
 import {
+  MAX_PICKABLE_OPTIONS,
   MAX_QUESTION_ANSWER_LENGTH,
   isQuestionPickable,
   isQuestionTickable,
@@ -16,6 +17,11 @@ interface QuestionCardProps {
   activeIndex: number;
   /** Whether an answer can be sent now: none is already under way. */
   isEnabled: boolean;
+  /**
+   * Whether the question shown, one that takes several answers, can be answered with tick boxes: the terminal shows
+   * its ticks as mboard reads them (ADR 0049). Otherwise its answers are listed, for the terminal's keys.
+   */
+  canTick?: boolean;
   /** Picks the answer at `optionIndex` to the question at `questionIndex`. */
   onPick: (questionIndex: number, optionIndex: number) => void;
   /** Answers the question at `questionIndex` with the person's own words. Resolves whether it was sent. */
@@ -39,6 +45,7 @@ export function QuestionCard({
   questions,
   activeIndex,
   isEnabled,
+  canTick = false,
   onPick,
   onWrite,
   onTick,
@@ -49,7 +56,7 @@ export function QuestionCard({
   const headingId = useId();
   if (question === undefined) return null;
   const isPickableQuestion = isQuestionPickable(question);
-  const isTickableQuestion = isQuestionTickable(question);
+  const isTickableQuestion = canTick && isQuestionTickable(question);
   return (
     <section ref={cardRef} className={styles.card} aria-labelledby={headingId} tabIndex={-1}>
       <div className={styles.head}>
@@ -112,7 +119,9 @@ export function QuestionCard({
             ))}
           </ul>
           <p className={styles.note}>
-            This question has too many answers to pick here: pick with the terminal keys below.
+            {question.isMultiSelect && question.options.length <= MAX_PICKABLE_OPTIONS
+              ? 'mboard can’t read this question’s tick boxes in the terminal: tick them with the terminal keys below.'
+              : 'This question has too many answers to pick here: pick with the terminal keys below.'}
           </p>
         </>
       )}

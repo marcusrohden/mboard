@@ -4,8 +4,8 @@ import {
   CHAT_KEYS,
   MAX_CHAT_IMAGE_BYTES,
   MAX_CHAT_MESSAGE_LENGTH,
-  MAX_QUESTION_ANSWER_LENGTH,
   MAX_PICKABLE_OPTIONS,
+  MAX_QUESTION_ANSWER_LENGTH,
   MAX_REVIEWED_ANSWERS,
   MAX_REVIEWED_ANSWER_LENGTH,
   isChatImageType,
@@ -394,6 +394,7 @@ const OWN_CHOICE_KEYS = ['kind', 'text'] as const;
 const KIND_ONLY_CHOICE_KEYS = ['kind'] as const;
 const SUBMIT_CHOICE_KEYS = ['answers', 'kind'] as const;
 const OPTIONS_CHOICE_KEYS = ['indexes', 'kind'] as const;
+const TOOL_USE_ID_MAX_LENGTH = 200;
 
 /** The answers ticked: 1 to `MAX_PICKABLE_OPTIONS` distinct indexes, in ascending order. */
 function readTickedIndexes(value: unknown): number[] {
@@ -404,7 +405,6 @@ function readTickedIndexes(value: unknown): number[] {
   if (new Set(indexes).size !== indexes.length) throw invalidRequest('the answers ticked must differ');
   return indexes.toSorted((a, b) => a - b);
 }
-const TOOL_USE_ID_MAX_LENGTH = 200;
 
 /** The answers a review card showed, as the terminal listed them: text, or `null` for one not answered. */
 function readReviewedAnswers(value: unknown): (string | null)[] {

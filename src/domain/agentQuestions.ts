@@ -274,10 +274,21 @@ export function isQuestionTickable(question: ChatQuestion): boolean {
   return question.isMultiSelect && question.options.length > 0 && question.options.length <= MAX_PICKABLE_OPTIONS;
 }
 
+/**
+ * Whether the card can offer tick boxes for `question` on `screen`: it takes several answers, few enough to tick by
+ * digit, and the terminal shows its ticks as mboard can read them, so Next can't be refused for a layout it doesn't
+ * know (ADR 0049).
+ */
+export function canTickOn(question: ChatQuestion, screen: string): boolean {
+  return isQuestionTickable(question) && ticksShownOn(question, screen) !== null;
+}
+
 /** A question that takes several answers as the terminal shows it: which answers are ticked, and where its cursor is. */
 export interface TicksShown {
   /** Whether each of Claude's answers is ticked, in its order. */
   ticked: boolean[];
+  /** Whether the row for one's own answer is ticked, as once the person has typed one at the terminal. */
+  isOwnTicked: boolean;
   /**
    * The row the cursor is on, counted from 1: each of Claude's answers, then the row for one's own, then the row that
    * moves on, Next or Submit. `null` when no row shows it.
@@ -285,15 +296,15 @@ export interface TicksShown {
   cursorRow: number | null;
 }
 
-const TICK_ROW = /^\s*(❯\s*)?(\d)\.\s+\[(.)\]\s+(.*?)\s*$/u;
+const TICK_ROW = /^\s*(❯\s*)?(\d)\.\s+\[([^\]]*)\]\s+(.*?)\s*$/u;
 const CONFIRM_ROW = /^\s*(❯\s*)?(?:Next|Submit)\s*$/u;
 
 /**
  * The ticks of `question`, a question that takes several answers, as the terminal `screen` lists them in its
  * lowest prompt, as Claude Code 2.1 shows it, or `null` when it doesn't show them. From the bottom up it must be: the
  * keys hint and nothing else; the row that moves on, Next or Submit; the row for one's own answer, numbered after
- * Claude's; and each of Claude's answers, numbered in order down from the last, its label's start matching, with the
- * lines of its description between. A tick is any mark between the brackets.
+ * Claude's; and each of Claude's answers, numbered in order down from the last, its label's start matching, read
+ * with the lines it wraps onto, and the lines of its description between. A tick is any mark between the brackets.
  */
 export function ticksShownOn(question: ChatQuestion, screen: string): TicksShown | null {
   const lines = screen.split('\n').filter((line) => !isBlank(line));
@@ -302,25 +313,32 @@ export function ticksShownOn(question: ChatQuestion, screen: string): TicksShown
   const confirm = CONFIRM_ROW.exec(lines[hintAt - 1] ?? '');
   if (confirm === null) return null;
   const optionCount = question.options.length;
-  const ticked: boolean[] = new Array<boolean>(optionCount).fill(false);
+  const ticked = question.options.map(() => false);
+  let isOwnTicked = false;
   let cursorRow: number | null = confirm[1] === undefined ? null : optionCount + 2;
   let expected = optionCount + 1;
+  let below: string[] = [];
   for (let at = hintAt - 2; at >= 0 && expected >= 1; at -= 1) {
-    const row = TICK_ROW.exec(lines[at] ?? '');
+    const line = lines[at] ?? '';
+    const row = TICK_ROW.exec(line);
     if (row === null) {
-      if (expected === optionCount + 1) return null;
+      below = [line, ...below];
       continue;
     }
     if (Number(row[2]) !== expected) return null;
-    if (expected <= optionCount) {
+    const isTicked = (row[3] ?? '').trim() !== '';
+    if (expected === optionCount + 1) {
+      isOwnTicked = isTicked;
+    } else {
       const label = comparable(question.options[expected - 1]?.label ?? '').slice(0, OPTION_PREFIX_LENGTH);
-      if (!comparable(row[4] ?? '').startsWith(label)) return null;
-      ticked[expected - 1] = (row[3] ?? ' ').trim() !== '';
+      if (!comparable([row[4] ?? '', ...below].join(' ')).startsWith(label)) return null;
+      ticked[expected - 1] = isTicked;
     }
     if (row[1] !== undefined) cursorRow = expected;
     expected -= 1;
+    below = [];
   }
-  return expected === 0 ? { ticked, cursorRow } : null;
+  return expected === 0 ? { ticked, isOwnTicked, cursorRow } : null;
 }
 
 /**
@@ -334,8 +352,9 @@ export function digitsToTick(ticked: readonly boolean[], wanted: readonly number
 
 /**
  * How the person answers a question: by picking one of Claude's answers, by ticking several of them where it takes
- * several (ADR 0049), in their own words, or by declining it, as Esc does in the terminal (ADR 0042). At the review step of a call of several questions, they submit the answers
- * the card showed them, as the terminal listed them, or decline the call (ADR 0044).
+ * several (ADR 0049), in their own words, or by declining it, as Esc does in the terminal (ADR 0042). At the review
+ * step of a call of several questions, they submit the answers the card showed them, as the terminal listed them, or
+ * decline the call (ADR 0044).
  */
 export type QuestionChoice =
   | { kind: 'option'; index: number }

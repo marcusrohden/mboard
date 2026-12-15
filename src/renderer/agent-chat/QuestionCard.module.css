@@ -165,6 +165,16 @@
   accent-color: var(--chat-hue);
 }
 
+label.option {
+  cursor: pointer;
+}
+
 .option[data-disabled='true'] {
+  cursor: default;
   opacity: 0.6;
+}
+
+.option[data-disabled='true']:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface);
 }

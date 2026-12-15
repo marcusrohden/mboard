@@ -497,6 +497,34 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
+  it('presses nothing while one’s own answer is ticked or holds the cursor, or no row shows the cursor', async () => {
+    const fake = fakeHerdr('blocked');
+    await appendFile(transcript, askLine('Which layouts?', ['City', 'HQ'], true));
+    const screen = (rows: [string, string, string]) =>
+      [
+        'Which layouts?',
+        `${rows[0]} 1. [✔] City`,
+        `${rows[1]} 2. [ ] HQ`,
+        `${rows[2]}`,
+        '     Next',
+        '',
+        '↑/↓ to navigate · space to toggle · esc to cancel',
+      ].join('\n');
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    const tick = () =>
+      chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'options', indexes: [0] } });
+
+    fake.terminal.screen = screen(['❯', ' ', '  3. [✔] Mango']);
+    await expect(tick()).rejects.toThrow(ChatMessage.ownAnswerAtTerminal);
+    fake.terminal.screen = screen([' ', ' ', '❯ 3. [ ] Type something else']);
+    await expect(tick()).rejects.toThrow(ChatMessage.ownAnswerAtTerminal);
+    fake.terminal.screen = screen([' ', ' ', '  3. [ ] Type something else']);
+    await expect(tick()).rejects.toThrow(ChatMessage.screenChanged);
+    expect(fake.pressed).toEqual([]);
+    chat.close();
+  });
+
   it('stops ticking, without moving on, when the terminal doesn’t show the ticks it expects', async () => {
     const fake = fakeHerdr('blocked');
     await appendFile(transcript, askLine('Which layouts?', ['City', 'HQ'], true));

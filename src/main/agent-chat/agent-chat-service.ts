@@ -1,10 +1,10 @@
 import {
   CHAT_KEYS,
   MAX_CHAT_MESSAGE_LENGTH,
+  digitsToTick,
   foldChat,
   hasControlCharacters,
   isInConversation,
-  digitsToTick,
   isQuestionPickable,
   isQuestionTickable,
   openQuestionOf,
@@ -106,6 +106,7 @@ export const ChatMessage = {
   screenChanged: 'The prompt changed since you saw it. Check it and answer again.',
   questionGone: 'Claude isn’t waiting on that question any more.',
   questionNotShown: 'The terminal isn’t showing that question now. Check it and answer again.',
+  ownAnswerAtTerminal: 'Your own answer is under way at the terminal. Finish this question there.',
   questionNotPickable: 'Answer this question with the terminal keys.',
   noSuchAnswer: 'That answer isn’t one Claude offered.',
   reviewNotShown: 'The terminal isn’t showing your answers to submit now. Check it and try again.',
@@ -371,8 +372,10 @@ export class AgentChatService {
    * Ticks just the answers at `wanted` of the question at `questionIndex`, one that takes several, and moves on, as the
    * person would at the terminal (ADR 0049): each answer's digit ticks or unticks it, from the ticks the terminal shows;
    * then, once the terminal shows exactly those ticked, the cursor goes down to Next or Submit and Enter presses it. It
-   * checks the screen before each step, and stops rather than press on a screen it doesn't expect, so the terminal may
-   * be left with some answers ticked but never moves on with answers the person didn't choose.
+   * presses nothing while the row for one's own answer is ticked or holds the cursor, as when the person is writing one
+   * at the terminal, or when no row shows the cursor. It checks the screen before each step, and stops rather than
+   * press on a screen it doesn't expect, so the terminal may be left with some answers ticked but never moves on with
+   * answers the person didn't choose.
    */
   async #tickAnswers(
     agent: HerdrAgent,
@@ -392,18 +395,25 @@ export class AgentChatService {
       if (shown === null) throw new Error(ChatMessage.questionNotShown);
       return shown;
     };
-    const isWanted = (ticks: TicksShown): boolean => digitsToTick(ticks.ticked, wanted).length === 0;
-    for (const digit of digitsToTick((await readTicks()).ticked, wanted)) {
+    const ownRow = question.options.length + 1;
+    const confirmRow = question.options.length + 2;
+    const isWanted = (ticks: TicksShown): boolean =>
+      !ticks.isOwnTicked && digitsToTick(ticks.ticked, wanted).length === 0;
+    const before = await readTicks();
+    if (before.isOwnTicked || before.cursorRow === ownRow) throw new Error(ChatMessage.ownAnswerAtTerminal);
+    if (before.cursorRow === null) throw new Error(ChatMessage.screenChanged);
+    for (const digit of digitsToTick(before.ticked, wanted)) {
       await this.#sendKeys(agent, [numberKey(digit)]);
       await this.#pause();
     }
     const ticked = await readTicks();
-    if (!isWanted(ticked) || ticked.cursorRow === null) throw new Error(ChatMessage.screenChanged);
-    const confirmRow = question.options.length + 2;
-    const downs = confirmRow - ticked.cursorRow;
-    if (downs < 0) throw new Error(ChatMessage.screenChanged);
-    for (let step = 0; step < downs; step += 1) await this.#sendKeys(agent, ['down']);
-    await this.#pause();
+    if (!isWanted(ticked) || ticked.cursorRow === null || ticked.cursorRow === ownRow) {
+      throw new Error(ChatMessage.screenChanged);
+    }
+    for (let row = ticked.cursorRow; row < confirmRow; row += 1) {
+      await this.#sendKeys(agent, ['down']);
+      await this.#pause();
+    }
     const ready = await readTicks();
     if (!isWanted(ready) || ready.cursorRow !== confirmRow) throw new Error(ChatMessage.screenChanged);
     await this.#sendKeys(agent, ['enter']);

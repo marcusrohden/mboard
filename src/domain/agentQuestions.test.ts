@@ -361,20 +361,44 @@ describe('ticksShownOn, on a question that takes several answers, as Claude Code
   ].join('\n');
 
   it('reads no ticks with the cursor on the first answer', () => {
-    expect(ticksShownOn(fruits, untouched)).toEqual({ ticked: [false, false, false], cursorRow: 1 });
+    expect(ticksShownOn(fruits, untouched)).toEqual({
+      ticked: [false, false, false],
+      isOwnTicked: false,
+      cursorRow: 1,
+    });
     expect(questionShownOn([fruits], untouched)).toBe(0);
   });
 
   it('reads a tick a digit made, the cursor staying put', () => {
-    expect(ticksShownOn(fruits, bananaTicked)).toEqual({ ticked: [false, true, false], cursorRow: 1 });
+    expect(ticksShownOn(fruits, bananaTicked)).toEqual({
+      ticked: [false, true, false],
+      isOwnTicked: false,
+      cursorRow: 1,
+    });
   });
 
   it('reads the cursor on Next, past the row for one’s own answer', () => {
-    expect(ticksShownOn(fruits, cursorOnNext)).toEqual({ ticked: [false, false, true], cursorRow: 5 });
+    expect(ticksShownOn(fruits, cursorOnNext)).toEqual({
+      ticked: [false, false, true],
+      isOwnTicked: false,
+      cursorRow: 5,
+    });
   });
 
   it('reads a call of one question, which moves on with Submit, its answers without descriptions', () => {
-    expect(ticksShownOn(colours, singleTicked)).toEqual({ ticked: [false, true, true], cursorRow: 1 });
+    expect(ticksShownOn(colours, singleTicked)).toEqual({
+      ticked: [false, true, true],
+      isOwnTicked: false,
+      cursorRow: 1,
+    });
+  });
+
+  it('reads a label wrapped onto the next line, a tick of more than one mark, and a ticked own answer', () => {
+    const wrapped = untouched
+      .replace('1. [ ] Apple', '1. [✔️] Ap')
+      .replace('           Crunchy', '       ple\n           Crunchy')
+      .replace('4. [ ] Type something else', '4. [✔] Mango and also\n       some pear');
+    expect(ticksShownOn(fruits, wrapped)).toEqual({ ticked: [true, false, false], isOwnTicked: true, cursorRow: 1 });
   });
 
   it('shows nothing for another question’s answers, a single-answer prompt or something below the prompt', () => {
