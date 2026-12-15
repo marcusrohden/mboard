@@ -2,10 +2,9 @@ import { useEffect, useId, useRef, useState } from 'react';
 import {
   MAX_CHAT_MESSAGE_LENGTH,
   canonicalProject,
-  firstAgentMessage,
-  projectAgentMessage,
+  offeredAgentMessage,
   projectHomeOf,
-  taskAgentMessage,
+  projectsByWorkspace,
   type AgentStartChoices,
   type Task,
 } from '../../domain';
@@ -36,20 +35,15 @@ interface NewAgentDialogProps {
   onClose: () => void;
 }
 
-/** The first message offered for an agent on `task` or on its own, in `project`'s folder or the default one. */
-function offeredMessage(task: Task | null, project: string | null, defaultFolder: string | null): string {
-  if (task !== null) return taskAgentMessage(task, defaultFolder, project);
-  return project === null ? firstAgentMessage(defaultFolder) : projectAgentMessage(project);
-}
-
 /**
  * Starts a new Claude Code agent in its own Herdr workspace (ADR 0029, ADR 0030, ADR 0052). Tagged with one of the
  * board's projects, the task's own to begin with, it starts in that project's folder under its workspace's Claude
  * config; a project without a folder yet gets one with the system's folder picker, kept for next time, and one without
  * a workspace can be given one here, or run under a config chosen. With no project, it starts in the profile's
  * default folder or one chosen, under one of the Claude config folders mboard reads, the last one used chosen first.
- * The first message, which Herdr needs before it knows the session, says where the agent is, with the task's details
- * for an agent on a task, and follows the project chosen until the person changes it. ⌘O chooses the folder, ⌘↵
+ * The projects are grouped by their workspace (ADR 0055). The first message, which Herdr needs before it knows the
+ * session, is the project's own, set in Settings, or empty, with the task's details for an agent on a task, and follows
+ * the project chosen until the person changes it. ⌘O chooses the folder, ⌘↵
  * starts it, and Esc cancels, except while starting, which can't be undone. The dialog stays open, saying why, when
  * it can't start.
  */
@@ -92,13 +86,13 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
     };
   }, []);
 
-  const defaultFolder = choices?.folder ?? null;
+  const home = project === null || choices === null ? null : projectHomeOf(choices.projects, project);
+  const projectMessage = home?.firstMessage ?? null;
   useEffect(() => {
     if (choices === null || isMessageEdited) return;
-    setMessage(offeredMessage(taskWhenOpened.current, project, defaultFolder));
-  }, [choices, project, defaultFolder, isMessageEdited]);
+    setMessage(offeredAgentMessage(taskWhenOpened.current, projectMessage));
+  }, [choices, projectMessage, isMessageEdited]);
 
-  const home = project === null || choices === null ? null : projectHomeOf(choices.projects, project);
   const workspace = choices?.workspaces.find((each) => each.id === home?.workspaceId) ?? null;
   const folder = project === null ? pickedFolder : (home?.folder ?? null);
   const startConfig = workspace?.configDir ?? configDir;
@@ -204,11 +198,15 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
             }}
           >
             <option value="">No project: the default folder or one you choose</option>
-            {projects.map((each) => (
-              <option key={each} value={each}>
-                {each}
-              </option>
-            ))}
+            {choices === null ? (
+              <ProjectOptions projects={projects} />
+            ) : (
+              projectsByWorkspace(projects, choices.projects, choices.workspaces).map((group) => (
+                <optgroup key={group.workspace?.id ?? ''} label={group.workspace?.name ?? 'No workspace'}>
+                  <ProjectOptions projects={group.projects} />
+                </optgroup>
+              ))
+            )}
           </select>
         </div>
         <div className={fields.field} role="group" aria-labelledby={`${folderId}-label`} aria-describedby={folderId}>
@@ -321,4 +319,13 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
       </div>
     </Modal>
   );
+}
+
+/** An option for each of `projects`. */
+function ProjectOptions({ projects }: { projects: readonly string[] }) {
+  return projects.map((each) => (
+    <option key={each} value={each}>
+      {each}
+    </option>
+  ));
 }

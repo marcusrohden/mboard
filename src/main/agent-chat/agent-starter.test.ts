@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentStartSettings } from '../../domain';
+import type { AgentStartSettings, ProjectHome } from '../../domain';
 import { HerdrCommandError } from '../agent-sessions/herdr';
 import { AgentStartMessage, AgentStarter, type AgentStarterOptions } from './agent-starter';
 
@@ -177,14 +177,18 @@ describe('AgentStarter', () => {
       starter.setProjectWorkspace('mboard', 'workspace-personal'),
     ]);
     expect(settings.saved.folder).toBe(FOLDER);
-    expect(settings.saved.projects).toEqual({ mboard: { folder: FOLDER, workspaceId: 'workspace-personal' } });
+    expect(settings.saved.projects).toEqual({
+      mboard: { folder: FOLDER, workspaceId: 'workspace-personal', firstMessage: null },
+    });
   });
 
   it('keeps each project’s folder and workspace, keeping suggested workspaces once one is chosen, and forgets them', async () => {
     const { starter, settings } = createStarter(fakeHerdr());
     await starter.chooseProjectFolder('mboard');
     let choices = await starter.setProjectWorkspace('MBOARD', 'workspace-personal');
-    expect(choices.projects).toEqual({ mboard: { folder: FOLDER, workspaceId: 'workspace-personal' } });
+    expect(choices.projects).toEqual({
+      mboard: { folder: FOLDER, workspaceId: 'workspace-personal', firstMessage: null },
+    });
     expect(settings.saved.workspaces?.map((workspace) => workspace.id)).toEqual([
       'workspace-default',
       'workspace-personal',
@@ -193,11 +197,25 @@ describe('AgentStarter', () => {
       AgentStartMessage.workspaceUnknown,
     );
     choices = await starter.saveWorkspaces([{ id: 'workspace-default', name: 'Default', configDir: DEFAULT }]);
-    expect(choices.projects).toEqual({ mboard: { folder: FOLDER, workspaceId: null } });
+    expect(choices.projects).toEqual({ mboard: { folder: FOLDER, workspaceId: null, firstMessage: null } });
     await starter.chooseProjectFolder('MBoard');
     expect(Object.keys(settings.saved.projects)).toEqual(['mboard']);
     choices = await starter.forgetProject('Mboard');
     expect(choices.projects).toEqual({});
+  });
+
+  it('keeps a project’s first message on its own, clears it when blank, and forgets it with the project', async () => {
+    const { starter, settings } = createStarter(fakeHerdr());
+    let choices = await starter.setProjectFirstMessage('mboard', 'Read the README.\u0007');
+    expect(choices.projects).toEqual({ mboard: { folder: null, workspaceId: null, firstMessage: 'Read the README.' } });
+    await starter.chooseProjectFolder('MBoard');
+    choices = await starter.setProjectFirstMessage('MBOARD', '   ');
+    expect(choices.projects).toEqual({ mboard: { folder: FOLDER, workspaceId: null, firstMessage: null } });
+    await starter.setProjectFirstMessage('Notes', 'Hello');
+    await starter.forgetProject('notes');
+    expect(Object.keys(settings.saved.projects)).toEqual(['mboard']);
+    choices = await starter.setProjectFirstMessage('Drafts', null);
+    expect(Object.keys(choices.projects)).toEqual(['mboard']);
   });
 
   it('keeps nothing for a project when the person cancels the folder picker', async () => {
@@ -276,13 +294,13 @@ describe('AgentStarter', () => {
   });
 
   describe('for an agent on a project', () => {
-    const withHome = (home: { folder: string | null; workspaceId: string | null }) =>
+    const withHome = (home: Omit<ProjectHome, 'firstMessage'>) =>
       memorySettings({
         workspaces: [
           { id: 'workspace-personal', name: 'Personal', configDir: PERSONAL },
           { id: 'workspace-gone', name: 'Gone', configDir: '/Users/me/.claude-gone' },
         ],
-        projects: { mboard: home },
+        projects: { mboard: { ...home, firstMessage: null } },
       });
 
     it('starts in the project’s kept folder under its workspace’s config, whatever config is asked for', async () => {

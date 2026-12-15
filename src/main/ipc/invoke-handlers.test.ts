@@ -8,7 +8,7 @@ import type {
   Task,
 } from '../../shared/contract';
 import { IPC } from '../../shared/contract';
-import { DEFAULT_AGENT_SETTINGS, startAgentPromptLibrary } from '../../domain';
+import { DEFAULT_AGENT_SETTINGS, MAX_CHAT_MESSAGE_LENGTH, startAgentPromptLibrary } from '../../domain';
 import type {
   AgentPromptDraft,
   AgentSessionsSnapshot,
@@ -189,6 +189,13 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
         workspaces: [],
         projects: {},
       })),
+      setProjectFirstMessage: vi.fn(async () => ({
+        configDirs: [],
+        folder: null,
+        configDir: null,
+        workspaces: [],
+        projects: {},
+      })),
       forgetProject: vi.fn(async () => ({
         configDirs: [],
         folder: null,
@@ -242,6 +249,10 @@ describe('createInvokeHandlers', () => {
     expect(starter.chooseProjectFolder).toHaveBeenCalledWith('my project');
     await handlers.setProjectWorkspace('mboard', 'workspace-personal');
     expect(starter.setProjectWorkspace).toHaveBeenCalledWith('mboard', 'workspace-personal');
+    await handlers.setProjectFirstMessage('mboard', 'Use pnpm.\nThen wait.');
+    expect(starter.setProjectFirstMessage).toHaveBeenCalledWith('mboard', 'Use pnpm.\nThen wait.');
+    await handlers.setProjectFirstMessage('mboard', null);
+    expect(starter.setProjectFirstMessage).toHaveBeenLastCalledWith('mboard', null);
     await handlers.forgetProjectHome('mboard');
     expect(starter.forgetProject).toHaveBeenCalledWith('mboard');
 
@@ -250,6 +261,12 @@ describe('createInvokeHandlers', () => {
     }
     await expect(handlers.setProjectWorkspace('mboard', 'Bad Id')).rejects.toThrow(/workspace/);
     await expect(handlers.setProjectWorkspace('mboard')).rejects.toThrow();
+    await handlers.setProjectFirstMessage('mboard', 'bell\u0007');
+    expect(starter.setProjectFirstMessage).toHaveBeenLastCalledWith('mboard', 'bell\u0007');
+    await expect(handlers.setProjectFirstMessage('mboard', 'x'.repeat(MAX_CHAT_MESSAGE_LENGTH + 1))).rejects.toThrow(
+      /too long/,
+    );
+    await expect(handlers.setProjectFirstMessage('mboard', 42)).rejects.toThrow();
     await expect(handlers.saveAgentWorkspaces([{ ...draft, extra: 1 }])).rejects.toThrow(/exactly configDir, id, name/);
     await expect(handlers.saveAgentWorkspaces(Array.from({ length: 14 }, () => draft))).rejects.toThrow(/at most 13/);
   });

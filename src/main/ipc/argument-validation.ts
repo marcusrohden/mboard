@@ -353,6 +353,17 @@ export function readChatText(value: unknown): string {
   return text;
 }
 
+/**
+ * A project's first message as typed, or `null` for none: text up to the chat's limit. Control characters are the
+ * starter's to strip, so a pasted one doesn't lose the whole message.
+ */
+export function readProjectFirstMessageText(value: unknown): string | null {
+  if (value === null) return null;
+  const text = readString(value, 'the first message');
+  if (text.length > MAX_CHAT_MESSAGE_LENGTH) throw invalidRequest('the first message is too long');
+  return text;
+}
+
 /** The key to press in a session, as a list of one: one of the few the chat allows. */
 export function readChatKeys(value: unknown): ChatKey[] {
   const isAllowed = (key: unknown): key is ChatKey => CHAT_KEYS.includes(key as ChatKey);

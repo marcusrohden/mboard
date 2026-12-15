@@ -45,6 +45,7 @@ import {
   readOrchestratedAgents,
   readOrchestratorRequest,
   readOptionalWorkspaceId,
+  readProjectFirstMessageText,
   readProjectHomeName,
   readViewPreferenceValue,
   readProjectName,
@@ -257,6 +258,10 @@ function agentStartHandlers({ agentStarter, agentOrchestrator }: InvokeHandlerDe
     setProjectWorkspace: async (...args: unknown[]) => {
       const [project, workspaceId] = expectArguments(args, 2);
       return agentStarter.setProjectWorkspace(readProjectHomeName(project), readOptionalWorkspaceId(workspaceId));
+    },
+    setProjectFirstMessage: async (...args: unknown[]) => {
+      const [project, message] = expectArguments(args, 2);
+      return agentStarter.setProjectFirstMessage(readProjectHomeName(project), readProjectFirstMessageText(message));
     },
     forgetProjectHome: async (...args: unknown[]) =>
       agentStarter.forgetProject(readProjectHomeName(expectArguments(args, 1)[0])),
