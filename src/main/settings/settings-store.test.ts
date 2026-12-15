@@ -82,7 +82,7 @@ describe('FileAppSettingsStore', () => {
       boardPath: LEGACY_SETTINGS.boardPath,
       ageThresholds: LEGACY_SETTINGS.ageThresholds,
       agent: { terminal: 'Terminal', command: 'claude-personal', columns: ['Done'] },
-      agentStart: { folder: null, configDir: null },
+      agentStart: { folder: null, configDir: null, workspaces: null, projects: {} },
     });
   });
 
@@ -91,7 +91,7 @@ describe('FileAppSettingsStore', () => {
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
-      agentStart: { folder: null, configDir: null },
+      agentStart: { folder: null, configDir: null, workspaces: null, projects: {} },
     });
   });
 

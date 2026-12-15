@@ -15,6 +15,7 @@ import { AgeColoursSection } from './AgeColoursSection';
 import { AgentSection } from './AgentSection';
 import { AgentsSceneSection } from './AgentsSceneSection';
 import { NewAgentsSection } from './NewAgentsSection';
+import { ProjectHomesSection } from './ProjectHomesSection';
 import { ProfilesSection } from './ProfilesSection';
 import styles from './SettingsDialog.module.css';
 import { SettingsRow, SettingsSection } from './SettingsSection';
@@ -233,6 +234,7 @@ export function SettingsDialog({ appState, onAppState, onClose }: SettingsDialog
           <ProfileNote />
           <AgentSection key={activeProfileId ?? 'loading'} />
           <NewAgentsSection key={`new-agents-${activeProfileId ?? 'loading'}`} />
+          <ProjectHomesSection key={`project-homes-${activeProfileId ?? 'loading'}`} />
         </TabPanel>
         <TabPanel tab="updates" selected={selected} idFor={idFor}>
           <AppUpdatesSection />

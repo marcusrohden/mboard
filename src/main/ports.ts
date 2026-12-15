@@ -23,6 +23,7 @@ import type {
 import type {
   AgentChatSnapshot,
   AgentStartChoices,
+  AgentWorkspaceDraft,
   ViewPreferenceKey,
   ViewPreferences,
   AgentStartRequest,
@@ -387,6 +388,13 @@ export interface AgentStarting {
   /** Asks for the active profile's default folder for new agents, and resolves with the default folder after. */
   chooseDefaultFolder(): Promise<string | null>;
   clearDefaultFolder(): Promise<void>;
+  /** @throws Error with a user-presentable message when a workspace can't be kept as it is. */
+  saveWorkspaces(drafts: readonly AgentWorkspaceDraft[]): Promise<AgentStartChoices>;
+  /** Asks for `project`'s folder with the system's folder picker, and keeps it. */
+  chooseProjectFolder(project: string): Promise<AgentStartChoices>;
+  /** @throws Error with a user-presentable message when there is no such workspace. */
+  setProjectWorkspace(project: string, workspaceId: string | null): Promise<AgentStartChoices>;
+  forgetProject(project: string): Promise<AgentStartChoices>;
   /** @throws Error with a user-presentable message when the agent can't be started. */
   start(request: AgentStartRequest): Promise<AgentStartResult>;
 }

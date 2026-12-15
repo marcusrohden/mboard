@@ -70,6 +70,10 @@ export interface AgentStartChoices {
   configDirs: AgentConfigChoice[];
   folder: string | null;
   configDir: string | null;
+  /** The workspaces agents start in: the person's, or those mboard suggests before they have any (ADR 0051). */
+  workspaces: AgentWorkspace[];
+  /** Each project's home, by the project's name. */
+  projects: Record<string, ProjectHome>;
 }
 
 /**
@@ -84,28 +88,133 @@ export interface AgentStartRequest {
 }
 
 /**
- * What a profile keeps about starting agents (ADR 0030): the folder new agents start in, such as the person's
- * projects folder, chosen in Settings, and the Claude config folder the last agent started under. Only main writes
- * them, so the renderer can't name a folder of its own.
+ * A workspace agents start in (ADR 0051): a name the person knows it by, such as Personal or April9, and the Claude
+ * config folder its agents run under.
+ */
+export interface AgentWorkspace {
+  id: string;
+  name: string;
+  configDir: string;
+}
+
+/** Where a project's agents start (ADR 0051): its folder, and the workspace whose Claude config they run under. */
+export interface ProjectHome {
+  folder: string | null;
+  workspaceId: string | null;
+}
+
+/**
+ * What a profile keeps about starting agents (ADR 0030, ADR 0051): the folder new agents start in, such as the
+ * person's projects folder, chosen in Settings; the Claude config folder the last agent started under; the workspaces
+ * agents start in, or `null` before the person has any, when mboard offers one for each Claude config folder; and
+ * each project's home, by the project's name. Only main writes them, so the renderer can't name a folder of its own.
  */
 export interface AgentStartSettings {
   folder: string | null;
   configDir: string | null;
+  workspaces: AgentWorkspace[] | null;
+  projects: Record<string, ProjectHome>;
 }
 
 export const DEFAULT_AGENT_START_SETTINGS: Readonly<AgentStartSettings> = Object.freeze({
   folder: null,
   configDir: null,
+  workspaces: null,
+  projects: {},
 });
+
+/** A workspace as the person edits it in Settings: its id, or `null` for a new one, its name and its config folder. */
+export interface AgentWorkspaceDraft {
+  id: string | null;
+  name: string;
+  configDir: string;
+}
+
+/** The longest name a workspace can have, in characters. */
+export const MAX_WORKSPACE_NAME_LENGTH = 40;
+/** The most workspaces a profile keeps. */
+export const MAX_WORKSPACES = 12;
+const WORKSPACE_ID = /^[a-z0-9-]{1,40}$/;
+
+/** Whether `value` can be a workspace's id: lower-case letters, digits and dashes, up to 40. */
+export function isWorkspaceId(value: unknown): value is string {
+  return typeof value === 'string' && WORKSPACE_ID.test(value);
+}
 
 function readAbsolutePath(value: unknown): string | null {
   return typeof value === 'string' && value.startsWith('/') && !/[\0\r\n]/.test(value) ? value : null;
 }
 
-/** Reads saved agent start settings. Each one that is missing or isn't an absolute path reads as none. */
+/** A workspace's name as kept: trimmed, one line, cut to fit; `null` when nothing is left. */
+export function workspaceName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const name = withoutControlCharacters(raw).replace(/\s+/g, ' ').trim();
+  return name === '' ? null : name.slice(0, MAX_WORKSPACE_NAME_LENGTH);
+}
+
+function readWorkspaces(raw: unknown): AgentWorkspace[] | null {
+  if (!Array.isArray(raw)) return null;
+  const seen = new Set<string>();
+  return raw
+    .flatMap((entry): AgentWorkspace[] => {
+      if (!isRecord(entry)) return [];
+      const id = isWorkspaceId(entry['id']) ? entry['id'] : null;
+      const name = workspaceName(entry['name']);
+      const configDir = readAbsolutePath(entry['configDir']);
+      if (id === null || name === null || configDir === null || seen.has(id)) return [];
+      seen.add(id);
+      return [{ id, name, configDir }];
+    })
+    .slice(0, MAX_WORKSPACES);
+}
+
+function readProjects(raw: unknown, workspaces: readonly AgentWorkspace[] | null): Record<string, ProjectHome> {
+  if (!isRecord(raw)) return {};
+  const ids = new Set((workspaces ?? []).map((workspace) => workspace.id));
+  const projects: Record<string, ProjectHome> = {};
+  for (const [project, home] of Object.entries(raw)) {
+    if (!isRecord(home) || project.trim() === '' || withoutControlCharacters(project) !== project) continue;
+    const folder = readAbsolutePath(home['folder']);
+    const workspaceId =
+      typeof home['workspaceId'] === 'string' && ids.has(home['workspaceId']) ? home['workspaceId'] : null;
+    if (folder !== null || workspaceId !== null) projects[project] = { folder, workspaceId };
+  }
+  return projects;
+}
+
+/**
+ * Reads saved agent start settings. Each one that is missing or isn't valid reads as none: a path that isn't
+ * absolute, a workspace without an id, name or absolute config folder, or a project home naming a workspace there
+ * isn't.
+ */
 export function sanitiseAgentStartSettings(raw: unknown): AgentStartSettings {
   const source = isRecord(raw) ? raw : {};
-  return { folder: readAbsolutePath(source['folder']), configDir: readAbsolutePath(source['configDir']) };
+  const workspaces = readWorkspaces(source['workspaces']);
+  return {
+    folder: readAbsolutePath(source['folder']),
+    configDir: readAbsolutePath(source['configDir']),
+    workspaces,
+    projects: readProjects(source['projects'], workspaces),
+  };
+}
+
+/** The home kept for `project`, matched without regard to case, or `null` when none is kept. */
+export function projectHomeOf(projects: Readonly<Record<string, ProjectHome>>, project: string): ProjectHome | null {
+  const key = Object.keys(projects).find((known) => known.toLowerCase() === project.toLowerCase());
+  return key === undefined ? null : (projects[key] ?? null);
+}
+
+/**
+ * The workspaces mboard offers before the person has any: one for each Claude config folder there is, named from the
+ * folder, such as Personal for `~/.claude-personal`, or Default for `~/.claude`.
+ */
+export function suggestedWorkspaces(configDirs: readonly string[]): AgentWorkspace[] {
+  return configDirs.slice(0, MAX_WORKSPACES).map((configDir, index) => {
+    const base = configDir.split('/').at(-1) ?? '';
+    const suffix = base.replace(/^\.?claude-?/, '');
+    const name = suffix === '' ? 'Default' : suffix.charAt(0).toUpperCase() + suffix.slice(1);
+    return { id: `workspace-${index + 1}`, name: name.slice(0, MAX_WORKSPACE_NAME_LENGTH), configDir };
+  });
 }
 
 /**

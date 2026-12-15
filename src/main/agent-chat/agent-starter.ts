@@ -11,7 +11,13 @@ import {
   type AgentStartRequest,
   type AgentStartResult,
   type AgentStartSettings,
+  type AgentWorkspaceDraft,
+  type ProjectHome,
+  MAX_WORKSPACES,
+  suggestedWorkspaces,
+  workspaceName,
 } from '../../domain';
+import { SerialQueue } from '../fs/serial-queue';
 import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError, type RunHerdr } from '../agent-sessions/herdr';
 
 /** The active profile's agent start settings: its default folder and the config folder its last agent used. */
@@ -46,6 +52,21 @@ export interface AgentStarterOptions {
   sessionTimeoutMs?: number;
 }
 
+/**
+ * `projects` with `project`'s home changed by `change`, matched without regard to case and kept under the name it
+ * was first kept by. A home left with neither a folder nor a workspace is dropped.
+ */
+function withHome(
+  projects: Readonly<Record<string, ProjectHome>>,
+  project: string,
+  change: (home: ProjectHome) => ProjectHome,
+): Record<string, ProjectHome> {
+  const key = Object.keys(projects).find((known) => known.toLowerCase() === project.toLowerCase()) ?? project;
+  const next = change(projects[key] ?? { folder: null, workspaceId: null });
+  const { [key]: _previous, ...rest } = projects;
+  return next.folder === null && next.workspaceId === null ? rest : { ...rest, [key]: next };
+}
+
 const DEFAULTS = { startTimeoutMs: 60_000, readyTimeoutMs: 5 * 60_000, sessionTimeoutMs: 20_000 };
 const SESSION_POLL_MS = 500;
 const HERDR_SLACK_MS = 10_000;
@@ -56,6 +77,10 @@ export const AgentStartMessage = {
   notPicked: 'Choose the folder again, with Choose folder.',
   notFolder: "That folder isn't there any more. Choose another.",
   unknownConfig: "mboard doesn't know that Claude config folder. Choose one from the list.",
+  workspaceUnnamed: 'Give every workspace a name.',
+  workspaceNameTaken: 'Two workspaces can’t share a name.',
+  workspaceUnknown: "That workspace isn't there any more. Open Settings again.",
+  tooManyWorkspaces: `mboard keeps up to ${MAX_WORKSPACES} workspaces.`,
   empty: 'Write a first message for the agent.',
   tooLong: `The first message can be up to ${MAX_CHAT_MESSAGE_LENGTH.toLocaleString('en')} characters.`,
   controlCharacters: 'The first message can’t hold control characters.',
@@ -115,6 +140,7 @@ interface OpenedWorkspace {
 export class AgentStarter {
   readonly #options: Required<AgentStarterOptions>;
   readonly #picked: string[] = [];
+  readonly #edits = new SerialQueue();
 
   constructor(options: AgentStarterOptions) {
     this.#options = {
@@ -137,7 +163,96 @@ export class AgentStarter {
       configDirs: dirs.map((dir) => ({ path: dir, label: configDirLabel(dir, this.#options.home) })),
       folder: saved.folder,
       configDir: saved.configDir !== null && dirs.includes(saved.configDir) ? saved.configDir : null,
+      workspaces: saved.workspaces ?? suggestedWorkspaces(dirs),
+      projects: saved.projects,
     };
+  }
+
+  /**
+   * Keeps `drafts` as the active profile's workspaces (ADR 0051): each with a name and one of the Claude config
+   * folders mboard reads; a draft without an id is a new workspace. A project whose workspace is gone keeps its folder
+   * and has no workspace.
+   *
+   * @throws Error with a user-presentable message when a draft has no name, two share one, or one names a config
+   * folder mboard doesn't read.
+   */
+  async saveWorkspaces(drafts: readonly AgentWorkspaceDraft[]): Promise<AgentStartChoices> {
+    await this.#edits.run(async () => {
+      const dirs = await this.#options.configDirs();
+      const workspaces = drafts.map((draft) => {
+        const name = workspaceName(draft.name);
+        if (name === null) throw new Error(AgentStartMessage.workspaceUnnamed);
+        if (!dirs.includes(draft.configDir)) throw new Error(AgentStartMessage.unknownConfig);
+        return { id: draft.id ?? `workspace-${this.#options.randomSuffix()}`, name, configDir: draft.configDir };
+      });
+      const names = new Set(workspaces.map((workspace) => workspace.name.toLowerCase()));
+      if (names.size !== workspaces.length) throw new Error(AgentStartMessage.workspaceNameTaken);
+      if (new Set(workspaces.map((workspace) => workspace.id)).size !== workspaces.length) {
+        throw new Error(AgentStartMessage.workspaceUnknown);
+      }
+      if (workspaces.length > MAX_WORKSPACES) throw new Error(AgentStartMessage.tooManyWorkspaces);
+      const ids = new Set(workspaces.map((workspace) => workspace.id));
+      const { projects } = await this.#options.settings.read();
+      const kept = Object.fromEntries(
+        Object.entries(projects).map(([project, home]) => [
+          project,
+          { ...home, workspaceId: home.workspaceId !== null && ids.has(home.workspaceId) ? home.workspaceId : null },
+        ]),
+      );
+      await this.#options.settings.update({ workspaces, projects: kept });
+    });
+    return this.choices();
+  }
+
+  /**
+   * Asks the person for `project`'s folder with the system's folder picker, and keeps it as where the project's
+   * agents start (ADR 0051). Nothing changes when they cancel.
+   */
+  async chooseProjectFolder(project: string): Promise<AgentStartChoices> {
+    const folder = await this.#options.pickFolder();
+    if (folder !== null) {
+      const resolved = path.resolve(folder);
+      await this.#editProject(project, (home) => ({ ...home, folder: resolved }));
+    }
+    return this.choices();
+  }
+
+  /**
+   * Keeps `workspaceId` as the workspace `project`'s agents start in, or none for `null`. Choosing one of the
+   * workspaces mboard suggests keeps them as the person's.
+   *
+   * @throws Error with a user-presentable message when there is no such workspace.
+   */
+  async setProjectWorkspace(project: string, workspaceId: string | null): Promise<AgentStartChoices> {
+    await this.#edits.run(async () => {
+      const current = await this.choices();
+      if (workspaceId !== null && !current.workspaces.some((workspace) => workspace.id === workspaceId)) {
+        throw new Error(AgentStartMessage.workspaceUnknown);
+      }
+      const saved = await this.#options.settings.read();
+      const projects = withHome(saved.projects, project, (home) => ({ ...home, workspaceId }));
+      await this.#options.settings.update({ workspaces: saved.workspaces ?? current.workspaces, projects });
+    });
+    return this.choices();
+  }
+
+  /** Forgets where `project`'s agents start, so the next one asks again. */
+  async forgetProject(project: string): Promise<AgentStartChoices> {
+    await this.#edits.run(async () => {
+      const { projects } = await this.#options.settings.read();
+      const key = Object.keys(projects).find((known) => known.toLowerCase() === project.toLowerCase());
+      if (key === undefined) return;
+      const { [key]: _forgotten, ...rest } = projects;
+      await this.#options.settings.update({ projects: rest });
+    });
+    return this.choices();
+  }
+
+  async #editProject(project: string, change: (home: ProjectHome) => ProjectHome): Promise<void> {
+    await this.#edits.run(async () => {
+      const { projects } = await this.#options.settings.read();
+      await this.#options.settings.update({ projects: withHome(projects, project, change) });
+    });
   }
 
   /** Asks the person for the folder to start an agent in, and remembers it as one they chose. */

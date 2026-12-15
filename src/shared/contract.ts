@@ -3,6 +3,7 @@ import type {
   AgentChatSnapshot,
   AgentStartChoices,
   AgentStartRequest,
+  AgentWorkspaceDraft,
   AgentStartResult,
   AgentPromptDraft,
   AgentPromptId,
@@ -45,6 +46,7 @@ export type {
   AgentConfigChoice,
   AgentStartChoices,
   AgentStartRequest,
+  AgentWorkspaceDraft,
   AgentStartResult,
   ChatCommand,
   ChatEntry,
@@ -325,6 +327,17 @@ export interface MboardInvokeApi {
   /** Forgets the active profile's default folder for new agents. */
   clearAgentStartFolder(): Promise<void>;
   /**
+   * Keeps the active profile's workspaces as listed (ADR 0051): a draft with `id: null` is a new one. Rejects one with
+   * no name, a name two share, or a config folder mboard doesn't read.
+   */
+  saveAgentWorkspaces(drafts: AgentWorkspaceDraft[]): Promise<AgentStartChoices>;
+  /** Asks for the folder `project`'s agents start in with the system's folder picker, and keeps it. */
+  chooseProjectFolder(project: string): Promise<AgentStartChoices>;
+  /** Keeps the workspace `project`'s agents start in, or none. */
+  setProjectWorkspace(project: string, workspaceId: string | null): Promise<AgentStartChoices>;
+  /** Forgets where `project`'s agents start. */
+  forgetProjectHome(project: string): Promise<AgentStartChoices>;
+  /**
    * Starts Claude in a new Herdr workspace in the default folder or one `pickAgentFolder` returned, under one of the
    * config folders, and sends it the first message. Rejects with what to fix when it can't.
    */
@@ -482,6 +495,10 @@ export const IPC = {
     pickAgentFolder: 'agents:pickAgentFolder',
     chooseAgentStartFolder: 'agents:chooseAgentStartFolder',
     clearAgentStartFolder: 'agents:clearAgentStartFolder',
+    saveAgentWorkspaces: 'agents:saveAgentWorkspaces',
+    chooseProjectFolder: 'agents:chooseProjectFolder',
+    setProjectWorkspace: 'agents:setProjectWorkspace',
+    forgetProjectHome: 'agents:forgetProjectHome',
     startAgent: 'agents:startAgent',
     getAppUpdateStatus: 'app:getAppUpdateStatus',
     checkForAppUpdate: 'app:checkForAppUpdate',

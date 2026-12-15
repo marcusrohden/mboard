@@ -59,6 +59,8 @@ async function renderWithStartFolder(options: Parameters<typeof renderBoard>[0] 
     ],
     folder: PROJECTS,
     configDir: '/Users/me/.claude-work',
+    workspaces: [],
+    projects: {},
   });
   return rendered;
 }
@@ -242,5 +244,41 @@ describe('the default folder for new agents in Settings', () => {
     await user.click(section.getByRole('button', { name: /^Clear/ }));
     expect(fake.api.clearAgentStartFolder).toHaveBeenCalled();
     expect(await section.findByText('None: each new agent asks for a folder')).toBeTruthy();
+  });
+});
+
+describe('projects and workspaces in Settings', () => {
+  it('edits the workspaces, and keeps each board project’s folder and workspace', async () => {
+    const { fake, user } = await renderBoard({ tasks: [buildTask({ title: 'Ship', project: 'mboard' })] });
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(await screen.findByRole('tab', { name: /^Agent/ }));
+    const section = within(await screen.findByRole('region', { name: 'Projects and workspaces' }));
+    const workspaces = within(await section.findByRole('list', { name: 'Workspaces' }));
+    expect(workspaces.getAllByRole('listitem')).toHaveLength(2);
+
+    await user.click(section.getByRole('button', { name: /^Add workspace/ }));
+    await user.type(section.getByRole('textbox', { name: 'Name of workspace 3' }), 'April9');
+    await user.selectOptions(
+      section.getByRole('combobox', { name: 'Claude config folder of April9' }),
+      '/Users/me/.claude-work',
+    );
+    await user.click(section.getByRole('button', { name: /^Save workspaces/ }));
+    expect(fake.api.saveAgentWorkspaces).toHaveBeenCalledWith([
+      { id: 'workspace-1', name: 'Default', configDir: '/Users/me/.claude' },
+      { id: 'workspace-2', name: 'Work', configDir: '/Users/me/.claude-work' },
+      { id: null, name: 'April9', configDir: '/Users/me/.claude-work' },
+    ]);
+    expect(section.queryByRole('button', { name: /^Save workspaces/ })).toBeNull();
+
+    const projects = within(section.getByRole('list', { name: 'Project folders' }));
+    expect(projects.getByText('No folder yet')).toBeTruthy();
+    await user.click(projects.getByRole('button', { name: 'Choose the folder of mboard' }));
+    expect(fake.api.chooseProjectFolder).toHaveBeenCalledWith('mboard');
+    expect(await projects.findByText('/Users/me/Projects/mboard')).toBeTruthy();
+    await user.selectOptions(projects.getByRole('combobox', { name: 'Workspace of mboard' }), 'workspace-2');
+    expect(fake.api.setProjectWorkspace).toHaveBeenCalledWith('mboard', 'workspace-2');
+    await user.click(projects.getByRole('button', { name: "Forget where mboard's agents start" }));
+    expect(fake.api.forgetProjectHome).toHaveBeenCalledWith('mboard');
+    expect(await projects.findByText('No folder yet')).toBeTruthy();
   });
 });

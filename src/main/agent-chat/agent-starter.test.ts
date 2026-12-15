@@ -53,7 +53,7 @@ function fakeHerdr({
 
 /** Agent start settings kept in memory, as the active profile would keep them. */
 function memorySettings(initial: Partial<AgentStartSettings> = {}) {
-  let saved: AgentStartSettings = { folder: null, configDir: null, ...initial };
+  let saved: AgentStartSettings = { folder: null, configDir: null, workspaces: null, projects: {}, ...initial };
   return {
     read: async () => saved,
     update: async (patch: Partial<AgentStartSettings>) => {
@@ -107,7 +107,58 @@ describe('AgentStarter', () => {
       ],
       folder: PROJECTS,
       configDir: PERSONAL,
+      workspaces: [
+        { id: 'workspace-1', name: 'Default', configDir: DEFAULT },
+        { id: 'workspace-2', name: 'Personal', configDir: PERSONAL },
+      ],
+      projects: {},
     });
+  });
+
+  it('keeps the workspaces the person edits, refusing a name two share, none, or a config folder it doesn’t read', async () => {
+    const { starter, settings } = createStarter(fakeHerdr());
+    const choices = await starter.saveWorkspaces([
+      { id: null, name: '  April9 ', configDir: DEFAULT },
+      { id: 'workspace-2', name: 'Personal', configDir: PERSONAL },
+    ]);
+    expect(choices.workspaces).toEqual([
+      { id: 'workspace-ab12', name: 'April9', configDir: DEFAULT },
+      { id: 'workspace-2', name: 'Personal', configDir: PERSONAL },
+    ]);
+    expect(settings.saved.workspaces).toEqual(choices.workspaces);
+    await expect(
+      starter.saveWorkspaces([
+        { id: null, name: 'Same', configDir: DEFAULT },
+        { id: 'workspace-2', name: 'same', configDir: PERSONAL },
+      ]),
+    ).rejects.toThrow(AgentStartMessage.workspaceNameTaken);
+    await expect(starter.saveWorkspaces([{ id: null, name: '  ', configDir: DEFAULT }])).rejects.toThrow(
+      AgentStartMessage.workspaceUnnamed,
+    );
+    await expect(
+      starter.saveWorkspaces([{ id: null, name: 'Gone', configDir: '/Users/me/.claude-gone' }]),
+    ).rejects.toThrow(AgentStartMessage.unknownConfig);
+  });
+
+  it('keeps each project’s folder and workspace, keeping suggested workspaces once one is chosen, and forgets them', async () => {
+    const { starter, settings } = createStarter(fakeHerdr());
+    await starter.chooseProjectFolder('mboard');
+    let choices = await starter.setProjectWorkspace('MBOARD', 'workspace-2');
+    expect(choices.projects).toEqual({ mboard: { folder: FOLDER, workspaceId: 'workspace-2' } });
+    expect(settings.saved.workspaces?.map((workspace) => workspace.id)).toEqual(['workspace-1', 'workspace-2']);
+    await expect(starter.setProjectWorkspace('mboard', 'workspace-9')).rejects.toThrow(
+      AgentStartMessage.workspaceUnknown,
+    );
+    choices = await starter.saveWorkspaces([{ id: 'workspace-1', name: 'Default', configDir: DEFAULT }]);
+    expect(choices.projects).toEqual({ mboard: { folder: FOLDER, workspaceId: null } });
+    choices = await starter.forgetProject('Mboard');
+    expect(choices.projects).toEqual({});
+  });
+
+  it('keeps nothing for a project when the person cancels the folder picker', async () => {
+    const { starter, settings } = createStarter(fakeHerdr(), { pickFolder: async () => null });
+    await starter.chooseProjectFolder('mboard');
+    expect(settings.saved.projects).toEqual({});
   });
 
   it('forgets a last config folder mboard no longer reads', async () => {
