@@ -18,5 +18,7 @@ macOS keeps ⌘` to switch between an app's windows. Chromium, and so Electron, 
 ## Consequences
 
 - ⌘` no longer switches between mboard's windows. mboard shows one main window, so little is lost.
-- The Agents menu's item shows and works on every screen, but does nothing outside the Agents view.
+- The Agents menu's item is on every screen, but does nothing outside the Agents view.
+- macOS repeats a menu's key while it is held, so the page takes a shortcut from the menu at most every 250 ms: holding ⌘` flicks through the agents about four a second.
+- That a menu item wins ⌘` over the system's window switching is how AppKit handles key equivalents, but no Electron or Apple document says so and tests can't press a key through the menu bar. If ⌘` ever does nothing in the built app, Next agent and the menu item still work, and the item needs another key.
 - A key macOS keeps can be added the same way: a menu item and a `MenuShortcut`.

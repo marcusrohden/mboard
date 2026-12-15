@@ -48,6 +48,7 @@ const RESERVED: ReadonlyArray<[string, Chord]> = [
   ['Enter full screen', { code: 'KeyF', ctrl: true }],
   ['Lock screen', { code: 'KeyQ', ctrl: true }],
   ['Switch apps', { code: 'Tab' }],
+  ['Switch windows backwards', { code: 'Backquote', shift: true }],
   ['Line start', { code: 'ArrowLeft' }],
   ['Line end', { code: 'ArrowRight' }],
   ['Text start', { code: 'ArrowUp' }],

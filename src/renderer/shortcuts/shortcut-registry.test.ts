@@ -65,8 +65,10 @@ describe('ShortcutRegistry', () => {
 
     const closeDialog = registry.activateLayer(registry.allocateLayer());
     expect(registry.trigger('nextAgent')).toBe(false);
-    closeDialog();
-    expect(registry.trigger('newTask')).toBe(false);
     expect(next).toHaveBeenCalledOnce();
+    closeDialog();
+    expect(registry.trigger('nextAgent')).toBe(true);
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(registry.trigger('newTask')).toBe(false);
   });
 });

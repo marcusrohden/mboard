@@ -271,6 +271,28 @@ describe('the Agents view', () => {
     }
   });
 
+  it('ignores Next Agent from the menu on the board', async () => {
+    const { fake } = await renderBoard({ agentSessions: SESSIONS });
+    act(() => fake.pressMenuShortcut('nextAgent'));
+    expect(screen.queryByRole('complementary', { name: /^Chat with/ })).toBeNull();
+  });
+
+  it('takes Next Agent from the menu only with nothing open over the Agents view, once per press', async () => {
+    const { user, fake } = await openAgentsView();
+    await user.click(screen.getByRole('button', { name: 'Stop Deploy the API' }));
+    await screen.findByRole('alertdialog', { name: 'Stop Deploy the API?' });
+    act(() => fake.pressMenuShortcut('nextAgent'));
+    expect(screen.queryByRole('complementary', { name: /^Chat with/ })).toBeNull();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+    act(() => {
+      fake.pressMenuShortcut('nextAgent');
+      fake.pressMenuShortcut('nextAgent');
+    });
+    expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+  });
+
   it('opens an agent’s chat with ⌘ and its number, and steps to the next with ⌘`, Next agent or the menu', async () => {
     const { user, fake } = await openAgentsView();
     expect(within(card('Plan the release')).getByText('⌘2')).toBeTruthy();

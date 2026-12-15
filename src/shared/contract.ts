@@ -386,6 +386,9 @@ export interface MboardEventPayloads {
  */
 export type MenuShortcut = 'nextAgent';
 
+/** Every `MenuShortcut`, for checking what main sends. */
+export const MENU_SHORTCUTS: readonly MenuShortcut[] = ['nextAgent'];
+
 export type EventName = keyof MboardEventPayloads;
 
 /** The listener-subscribing method for each push event. */
