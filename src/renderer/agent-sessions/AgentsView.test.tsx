@@ -234,11 +234,11 @@ describe('the Agents view', () => {
     const deploy = card('Deploy the API');
     await user.click(within(deploy).getByRole('button', { name: 'Chat with Deploy the API' }));
     expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
-    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Close chat' }));
 
     await user.click(within(deploy).getByText('~/Projects/api'));
     expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
-    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Close chat' }));
     await waitFor(() =>
       expect(document.activeElement).toBe(within(deploy).getByRole('button', { name: 'Chat with Deploy the API' })),
     );
@@ -254,7 +254,7 @@ describe('the Agents view', () => {
     try {
       await user.click(within(deploy).getByText('~/Projects/api'));
       expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
-      await user.keyboard('{Escape}');
+      await user.click(screen.getByRole('button', { name: 'Close chat' }));
     } finally {
       outside.mockRestore();
     }
@@ -422,7 +422,7 @@ describe('the agents city', () => {
     expect(fake.api.stopAgentSession).toHaveBeenCalledWith('/Users/me/.claude:Deploy the API', 4242, false);
   });
 
-  it("shows a subagent's details, then its session's, above the session's chat, and closes it on Escape", async () => {
+  it("shows a subagent's details, then its session's, above the session's chat, and keeps it open on Escape", async () => {
     const { user } = await openAgentsView(SESSIONS, 'city');
     await user.click(cityEntry(/^Explore of Deploy the API,/));
     const details = await aboutAgent('Deploy the API');
@@ -432,6 +432,8 @@ describe('the agents city', () => {
     expect(within(details).getByRole('article', { name: /^Deploy the API,/ })).toBeTruthy();
 
     await user.keyboard('{Escape}');
+    expect(screen.getByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Close chat' }));
     expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
   });
 
@@ -447,7 +449,7 @@ describe('the agents city', () => {
     const replyBox = await chat.findByRole('textbox', { name: 'Message' });
     await waitFor(() => expect(document.activeElement).toBe(replyBox));
 
-    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Close chat' }));
     expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
     expect(document.activeElement).toBe(entry);
     expect(entry.getAttribute('aria-current')).toBeNull();

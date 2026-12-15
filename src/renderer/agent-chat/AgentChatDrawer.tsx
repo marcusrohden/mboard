@@ -69,8 +69,8 @@ const HANDOFF_LABELS: Readonly<Record<NonNullable<AgentChatSnapshot['handoff']>,
 /** How long a sent message shows as sending when the transcript doesn't show it, as when Claude queues it. */
 export const PENDING_MESSAGE_MS = 60_000;
 /**
- * How long a question card stays settled after the drawer answers or declines it, while the terminal moves on, so Esc
- * then closes the drawer rather than reaching the terminal again.
+ * How long a question card stays settled after the drawer answers or declines it, while the terminal moves on, so a
+ * second press, or Esc, can't reach the terminal again.
  */
 export const SETTLED_QUESTION_MS = 3_000;
 
@@ -169,8 +169,10 @@ function questionHookSetupNotice({ added, failed }: QuestionHookSetup): string {
  * agent's `details` on top and its bubbles in its colour. Mount it
  * keyed by `chatKey`, so nothing typed for one session is sent to another. When the person opens it, focus moves to
  * the reply box, or to the title until there is one; when focus falls out after following a pane, confirming a
- * command or the details going, as when the session ends, it moves to the title. Esc closes it unless they are typing,
- * or, while it shows a question Claude asked as a card, declines the question as Esc does in the terminal.
+ * command or the details going, as when the session ends, it moves to the title. Esc never closes it, only ✕ does:
+ * while it shows a question Claude asked as a card, Esc declines the question as Esc does in the terminal, and
+ * otherwise it is left to the chat's own controls, such as the skills list, and never reaches the rest of the window
+ * (ADR 0045).
  */
 export function AgentChatDrawer({
   chatKey,
@@ -292,7 +294,7 @@ export function AgentChatDrawer({
 
   /**
    * Answers or declines the question the card shows. Once main has, the card is settled for a few seconds while the
-   * terminal moves on, so a second press, or Esc meant to close the drawer, can't reach the terminal. If the button
+   * terminal moves on, so a second press, or Esc, can't reach the terminal. If the button
    * pressed lost focus while it was disabled, focus goes back to it when main refused, or else to the card.
    */
   async function answerQuestion(request: Parameters<MboardApi['answerAgentQuestion']>[1]): Promise<boolean> {
@@ -325,14 +327,14 @@ export function AgentChatDrawer({
   function onKeyDown(event: KeyboardEvent<HTMLElement>): void {
     if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
     if (confirming !== null || isConfirmingHook) return;
+    event.preventDefault();
     const target = event.target;
     const isTextField = target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement;
     if (isTextField && target.value !== '') return;
     if (target === inputRef.current && attachments.length > 0) return;
-    event.preventDefault();
-    if (shownQuestion !== null && event.repeat) return;
-    if (shownQuestion === null || isQuestionSettled || isReviewAfterSettledAnswer) onClose();
-    else if (inFlight === null) void cancelQuestion(shownQuestion);
+    const isCancellable =
+      shownQuestion !== null && !event.repeat && !isQuestionSettled && !isReviewAfterSettledAnswer && inFlight === null;
+    if (isCancellable) void cancelQuestion(shownQuestion);
   }
 
   const isHandingOff = chat?.handoff != null;
