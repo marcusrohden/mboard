@@ -20,15 +20,12 @@ import {
   MAX_CHAT_ATTACHMENTS,
   isQuestionPickable,
   messageWithAttachments,
-  openQuestionOf,
   promptDigitKeys,
-  questionShownOn,
-  reviewShownOn,
-  type ChatQuestion,
+  shownQuestionOf,
   type ChatQuestionEntry,
   type QuestionChoice,
-  type QuestionReview,
   type QuestionHookStatus,
+  type ShownQuestion,
 } from '../../domain';
 import type {
   AgentChatSnapshot,
@@ -647,36 +644,9 @@ function QuestionLine({ entry }: { entry: ChatQuestionEntry }) {
 }
 
 /** The question Claude asked that the drawer shows as a card while Claude waits at a prompt. */
-interface ShownQuestion {
-  entry: ChatQuestionEntry;
-  toolUseId: string;
-  /** Which of the entry's questions the terminal shows now, or the entry's question count at its review step. */
-  activeIndex: number;
-  /** What the terminal shows: one of the questions, or the review step listing their answers (ADR 0044). */
-  step: { kind: 'question'; question: ChatQuestion } | { kind: 'review'; review: QuestionReview };
-}
-
 /** Which question of which question call, as a key: to tell whether the drawer has just answered it, or for React. */
 function questionKey(toolUseId: string, questionIndex: number): string {
   return `${toolUseId}:${questionIndex}`;
-}
-
-/**
- * The question to show as a card while Claude waits at the prompt on `screen`: the open question of `entries`, while
- * the terminal shows one of its questions or its review step, or `null` when the drawer shows the terminal instead.
- */
-function shownQuestionOf(entries: readonly ChatEntry[], screen: string): ShownQuestion | null {
-  const entry = openQuestionOf(entries);
-  if (entry === null || entry.toolUseId === null) return null;
-  const { questions, toolUseId } = entry;
-  const activeIndex = questionShownOn(questions, screen);
-  const question = activeIndex === null ? undefined : questions[activeIndex];
-  if (activeIndex !== null && question !== undefined) {
-    return { entry, toolUseId, activeIndex, step: { kind: 'question', question } };
-  }
-  const review = reviewShownOn(questions, screen);
-  if (review === null) return null;
-  return { entry, toolUseId, activeIndex: questions.length, step: { kind: 'review', review } };
 }
 
 /**

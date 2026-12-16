@@ -1,7 +1,7 @@
 import { appendFile, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  openQuestionOf,
+  openQuestionsOf,
   type AgentChatSnapshot,
   type AskedQuestion,
   type QuestionChoice,
@@ -717,8 +717,119 @@ describe('AgentChatService', () => {
     await chat.poll();
     const blocked = seen.filter((snapshot) => snapshot.status === 'blocked');
     expect(blocked.length).toBeGreaterThan(0);
-    for (const snapshot of blocked) expect(openQuestionOf(snapshot.entries)?.toolUseId).toBe('toolu_q');
+    for (const snapshot of blocked) expect(openQuestionsOf(snapshot.entries).at(-1)?.toolUseId).toBe('toolu_q');
     chat.close();
+  });
+
+  describe('several question calls in one message (ADR 0063)', () => {
+    const CALL_A_SCREEN =
+      ' Ask  Colour   Size   Submit\n\n Which colour do you prefer?\n❯ 1. Red\n  2. Blue\n  3. Type something else\n\n↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel';
+    const CALL_B_SCREEN = 'Which fruit?\n❯ 1. Apple\n  2. Pear\n  3. Type something else';
+
+    /** Claude asking `TWO_QUESTIONS` as call A and one question as call B, in the same message. */
+    function askBothLine(): string {
+      const askTwo = JSON.parse(askTwoLine());
+      const call = (id: string, questions: unknown[]) => ({
+        type: 'tool_use',
+        id,
+        name: 'AskUserQuestion',
+        input: { questions },
+      });
+      askTwo.message.content = [
+        call('toolu_a', askTwo.message.content[0].input.questions),
+        call('toolu_b', [
+          {
+            header: 'Fruit',
+            question: 'Which fruit?',
+            multiSelect: false,
+            options: [{ label: 'Apple' }, { label: 'Pear' }],
+          },
+        ]),
+      ];
+      return line(askTwo);
+    }
+
+    const answeredLine = (toolUseId: string) =>
+      line({
+        type: 'user',
+        uuid: `u-${toolUseId}`,
+        timestamp: new Date().toISOString(),
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'answered' }] },
+        toolUseResult: { questions: [], answers: {} },
+      });
+
+    it('answers the first call while the terminal shows it, and refuses the second until it does', async () => {
+      const fake = fakeHerdr('blocked');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = CALL_A_SCREEN;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+      const pick = (toolUseId: string) =>
+        chat.answerQuestion(KEY(), { toolUseId, questionIndex: 0, choice: { kind: 'option', index: 1 } });
+
+      await pick('toolu_a');
+      await expect(pick('toolu_b')).rejects.toThrow(ChatMessage.questionNotShown);
+
+      await appendFile(transcript, answeredLine('toolu_a'));
+      fake.terminal.screen = CALL_B_SCREEN;
+      await pick('toolu_b');
+      await expect(pick('toolu_a')).rejects.toThrow(ChatMessage.questionGone);
+      expect(fake.pressed).toEqual([['2'], ['2']]);
+      chat.close();
+    });
+
+    it('submits the first call at its review step while the second waits behind it', async () => {
+      const fake = fakeHerdr('blocked');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = TWO_QUESTIONS_REVIEW;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+
+      await chat.answerQuestion(KEY(), { toolUseId: 'toolu_a', questionIndex: 2, choice: SUBMIT_SEEN });
+
+      expect(fake.pressed).toEqual([['1']]);
+      chat.close();
+    });
+
+    it('counts the session as waiting while the terminal shows an open question, though Herdr says it is working', async () => {
+      const fake = fakeHerdr('blocked');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = CALL_A_SCREEN;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+      await appendFile(transcript, answeredLine('toolu_a'));
+      fake.pane.status = 'working';
+      fake.terminal.screen = CALL_B_SCREEN;
+
+      await chat.poll();
+      const snapshot = await chat.watch(KEY());
+
+      expect(snapshot).toMatchObject({ status: 'blocked', screen: CALL_B_SCREEN });
+      await expect(chat.send(KEY(), 'hello')).rejects.toThrow(ChatMessage.blocked);
+      await chat.answerQuestion(KEY(), {
+        toolUseId: 'toolu_b',
+        questionIndex: 0,
+        choice: { kind: 'option', index: 0 },
+      });
+      await chat.answer(KEY(), ['down'], CALL_B_SCREEN);
+      expect(fake.pressed).toEqual([['1'], ['down']]);
+      expect(fake.typed).toEqual([]);
+      chat.close();
+    });
+
+    it('goes by Herdr again once the terminal shows none of the open questions', async () => {
+      const fake = fakeHerdr('working');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = '✻ Thinking…';
+      const chat = createService(fake);
+
+      const snapshot = await chat.watch(KEY());
+      await chat.poll();
+
+      expect((await chat.watch(KEY())).status).toBe('working');
+      expect(snapshot.status).toBe('working');
+      chat.close();
+    });
   });
 
   it('answers a long question whose start has scrolled off the top of the terminal', async () => {
@@ -749,7 +860,7 @@ describe('AgentChatService', () => {
         elapsed: () => elapsed,
         askedQuestionsSweepMs: 1000,
         askedQuestions: {
-          latest: async () => null,
+          open: async () => [],
           sweep: async () => {
             sweeps += 1;
           },
@@ -787,9 +898,9 @@ describe('AgentChatService', () => {
     const lookedUp: string[] = [];
     const chat = createService(fake, undefined, {
       askedQuestions: {
-        latest: async (sessionId, isInTranscript) => {
+        open: async (sessionId, isInTranscript) => {
           lookedUp.push(sessionId);
-          return isInTranscript(asked.toolUseId) ? null : asked;
+          return isInTranscript(asked.toolUseId) ? [] : [asked];
         },
         sweep: async () => undefined,
       },
@@ -798,7 +909,7 @@ describe('AgentChatService', () => {
     const snapshot = await chat.watch(KEY());
 
     expect(lookedUp).toEqual([SESSION_ID]);
-    expect(openQuestionOf(snapshot.entries)).toMatchObject({ toolUseId: 'toolu_q', questions: asked.questions });
+    expect(openQuestionsOf(snapshot.entries)).toMatchObject([{ toolUseId: 'toolu_q', questions: asked.questions }]);
     await chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'option', index: 1 } });
     expect(fake.pressed).toEqual([['2']]);
 
@@ -817,14 +928,14 @@ describe('AgentChatService', () => {
     const asked: AskedQuestion = { sessionId: SESSION_ID, toolUseId: 'toolu_q', questions: TWO_QUESTIONS };
     const chat = createService(fake, undefined, {
       askedQuestions: {
-        latest: async (_sessionId, isInTranscript) => (isInTranscript(asked.toolUseId) ? null : asked),
+        open: async (_sessionId, isInTranscript) => (isInTranscript(asked.toolUseId) ? [] : [asked]),
         sweep: async () => undefined,
       },
     });
 
     const snapshot = await chat.watch(KEY());
 
-    expect(openQuestionOf(snapshot.entries)).toMatchObject({ toolUseId: 'toolu_q', questions: TWO_QUESTIONS });
+    expect(openQuestionsOf(snapshot.entries)).toMatchObject([{ toolUseId: 'toolu_q', questions: TWO_QUESTIONS }]);
     await chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 2, choice: SUBMIT_SEEN });
     expect(fake.pressed).toEqual([['1']]);
     chat.close();
@@ -848,12 +959,12 @@ describe('AgentChatService', () => {
       ],
     };
     const chat = createService(fake, undefined, {
-      askedQuestions: { latest: async () => leftOver, sweep: async () => undefined },
+      askedQuestions: { open: async () => [leftOver], sweep: async () => undefined },
     });
 
     const snapshot = await chat.watch(KEY());
 
-    expect(openQuestionOf(snapshot.entries)).toBeNull();
+    expect(openQuestionsOf(snapshot.entries)).toEqual([]);
     await expect(
       chat.answerQuestion(KEY(), { toolUseId: 'toolu_old', questionIndex: 0, choice: { kind: 'option', index: 0 } }),
     ).rejects.toThrow(ChatMessage.questionGone);
@@ -861,23 +972,31 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
-  it('asks the question hook only while blocked with no open question in the transcript', async () => {
+  it('asks the question hook only while the terminal shows a prompt no open question in the transcript accounts for', async () => {
     const fake = fakeHerdr('working');
     const lookedUp: string[] = [];
     const chat = createService(fake, undefined, {
       askedQuestions: {
-        latest: async (sessionId) => {
+        open: async (sessionId) => {
           lookedUp.push(sessionId);
-          return null;
+          return [];
         },
         sweep: async () => undefined,
       },
     });
     await chat.watch(KEY());
+    expect(lookedUp).toEqual([]);
+
     fake.pane.status = 'blocked';
+    fake.terminal.screen = 'Which layout?\n❯ 1. City\n  2. HQ\n  3. Type something else';
     await appendFile(transcript, askLine('Which layout?', ['City', 'HQ']));
     await chat.poll();
+    await chat.poll();
     expect(lookedUp).toEqual([]);
+
+    fake.terminal.screen = 'Do you want to proceed?\n❯ 1. Yes\n  2. No';
+    await chat.poll();
+    expect(lookedUp).toEqual([SESSION_ID]);
     chat.close();
   });
 

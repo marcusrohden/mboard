@@ -7,9 +7,9 @@ import {
   isInConversation,
   isQuestionPickable,
   isQuestionTickable,
-  openQuestionOf,
+  openQuestionsOf,
   questionShownOn,
-  reviewShownOn,
+  shownQuestionOf,
   ticksShownOn,
   withAskedQuestion,
   type AgentChatSnapshot,
@@ -19,8 +19,10 @@ import {
   type ChatEntry,
   type ChatKey,
   type ChatQuestion,
+  type HerdrAgentStatus,
   type QuestionAnswerRequest,
   type QuestionHookSetup,
+  type QuestionReview,
   type QuestionHookStatus,
   type SlashCommand,
   type TicksShown,
@@ -59,7 +61,7 @@ export interface AgentChatServiceOptions {
    * given.
    */
   askedQuestions?: {
-    latest(sessionId: string, isInTranscript: (toolUseId: string) => boolean): Promise<AskedQuestion | null>;
+    open(sessionId: string, isInTranscript: (toolUseId: string) => boolean): Promise<AskedQuestion[]>;
     /** Removes saved questions older than a day, and files that aren't questions, whichever session saved them. */
     sweep(): Promise<void>;
   };
@@ -74,7 +76,7 @@ const DEFAULTS = {
   answerStepMs: 150,
   slashCommandsOf: async (): Promise<SlashCommand[]> => [],
   askedQuestions: {
-    latest: async (): Promise<AskedQuestion | null> => null,
+    open: async (): Promise<AskedQuestion[]> => [],
     sweep: async (): Promise<void> => undefined,
   },
   askedQuestionsSweepMs: 60 * 60 * 1000,
@@ -271,7 +273,7 @@ export class AgentChatService {
     if (hasControlCharacters(trimmed)) throw new Error(ChatMessage.controlCharacters);
     await this.#act(key, async (agent) => {
       this.#refuseDuringHandoff(agent);
-      if (agent.status === 'blocked') throw new Error(ChatMessage.blocked);
+      if (this.#isWaitingOnYou(key, agent)) throw new Error(ChatMessage.blocked);
       await this.#prompt(agent, trimmed);
       this.#handoffs.forgetUnsentNote(agent.paneId, agent.sessionId);
     });
@@ -299,7 +301,7 @@ export class AgentChatService {
   async answer(key: string, keys: readonly ChatKey[], shown: string): Promise<void> {
     if (keys.length !== 1) throw new Error(ChatMessage.oneKey);
     await this.#act(key, async (agent) => {
-      if (agent.status !== 'blocked') throw new Error(ChatMessage.notBlocked);
+      if (!this.#isWaitingOnYou(key, agent)) throw new Error(ChatMessage.notBlocked);
       if (keys[0] === 'esc') {
         this.#handoffs.cancel(agent.paneId);
       } else {
@@ -315,20 +317,29 @@ export class AgentChatService {
    * Answers the question Claude is waiting on, as the person would at the terminal: the answer's number picks it, and
    * the number of the row after Claude's answers, the person's own, then their words and Enter, write one, and Esc
    * declines it (ADR 0042). At the review step of a call of several questions, the Submit row's number submits the
-   * answers and Esc declines the call (ADR 0044). Only while the followed session waits on that very question call,
-   * the question can be picked by number, unless declined, and the terminal shows that question or step, so an answer
-   * can't land on a prompt the person never saw, and a decline pressed after the question went can't stop Claude's
-   * turn.
+   * answers and Esc declines the call (ADR 0044). Only while that very question call is open, the question can be
+   * picked by number, unless declined, and the terminal shows that question or step, whichever other calls are open
+   * (ADR 0063), so an answer can't land on a prompt the person never saw, and a decline pressed after the question
+   * went can't stop Claude's turn.
    */
   async answerQuestion(key: string, request: QuestionAnswerRequest): Promise<void> {
     await this.#act(key, async (agent) => {
-      if (agent.status !== 'blocked') throw new Error(ChatMessage.notBlocked);
       await this.poll();
       const watched = this.#watched?.key === key ? this.#watched : null;
-      const open = watched === null ? null : openQuestionOf(this.#entriesOf(watched));
-      if (open === null || open.toolUseId !== request.toolUseId) throw new Error(ChatMessage.questionGone);
-      if (request.questionIndex === open.questions.length) {
-        await this.#answerReview(agent, open.questions, request.choice);
+      const entries = watched === null ? [] : this.#entriesOf(watched);
+      const open = openQuestionsOf(entries).find((entry) => entry.toolUseId === request.toolUseId);
+      if (open === undefined) {
+        if (agent.status !== 'blocked') throw new Error(ChatMessage.notBlocked);
+        throw new Error(ChatMessage.questionGone);
+      }
+      const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+      const shown = screen === null ? null : shownQuestionOf(entries, screen);
+      const isShownCall = shown?.toolUseId === request.toolUseId;
+      if (agent.status !== 'blocked' && !isShownCall) throw new Error(ChatMessage.notBlocked);
+      const isAtReview = request.questionIndex === open.questions.length;
+      if (isAtReview) {
+        const review = isShownCall && shown?.step.kind === 'review' ? shown.step.review : null;
+        await this.#answerReview(agent, review, request.choice);
         return;
       }
       const question = open.questions[request.questionIndex];
@@ -342,8 +353,7 @@ export class AgentChatService {
       ) {
         throw new Error(ChatMessage.questionNotPickable);
       }
-      const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
-      if (screen === null || questionShownOn(open.questions, screen) !== request.questionIndex) {
+      if (!isShownCall || shown?.activeIndex !== request.questionIndex) {
         throw new Error(ChatMessage.questionNotShown);
       }
       if (choice.kind === 'decline') {
@@ -433,17 +443,16 @@ export class AgentChatService {
   }
 
   /**
-   * Submits a call's answers, or declines the call, at its review step, only while the terminal shows that step for
-   * these questions, and, to submit, lists the very answers the person saw (ADR 0044).
+   * Submits a call's answers, or declines the call, at its review step, `review`, as the terminal shows it now for
+   * these questions, or `null` when it doesn't, and, to submit, only when it lists the very answers the person saw
+   * (ADR 0044).
    */
   async #answerReview(
     agent: HerdrAgent,
-    questions: readonly ChatQuestion[],
+    review: QuestionReview | null,
     choice: QuestionAnswerRequest['choice'],
   ): Promise<void> {
     if (choice.kind !== 'submit' && choice.kind !== 'decline') throw new Error(ChatMessage.noSuchAnswer);
-    const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
-    const review = screen === null ? null : reviewShownOn(questions, screen);
     if (review === null) throw new Error(ChatMessage.reviewNotShown);
     if (choice.kind === 'decline') {
       this.#handoffs.cancel(agent.paneId);
@@ -461,7 +470,7 @@ export class AgentChatService {
   async command(key: string, command: ChatCommand): Promise<void> {
     await this.#act(key, async (agent) => {
       this.#refuseDuringHandoff(agent);
-      if (agent.status === 'blocked') throw new Error(ChatMessage.blocked);
+      if (this.#isWaitingOnYou(key, agent)) throw new Error(ChatMessage.blocked);
       if (agent.status !== 'idle' && agent.status !== 'done') throw new Error(ChatMessage.busy);
       if (command === 'compact') await this.#prompt(agent, '/compact');
       if (command === 'clear') await this.#prompt(agent, '/clear');
@@ -584,25 +593,24 @@ export class AgentChatService {
   }
 
   /**
-   * Reads the question the hook saw the session ask, while it waits at a prompt the transcript holds no open question
-   * for: Claude Code writes a question asked on its own to the transcript only once it is answered (ADR 0040). It
-   * counts only while the terminal shows it, or its review step (ADR 0044), so a question left over from a session
-   * that ended mid-question never stands in for another prompt.
+   * Reads the question the hook saw the session ask, while the terminal shows a prompt that none of the transcript's
+   * open questions accounts for: Claude Code writes a question asked on its own to the transcript only once it is
+   * answered (ADR 0040). Of the questions the hook saw (ADR 0063), only the latest the terminal shows, or whose review
+   * step it shows (ADR 0044), counts, so a question left over from a session that ended mid-question never stands in
+   * for another prompt.
    */
   async #readAskedQuestion(watched: Watched): Promise<void> {
     const { screen } = watched;
-    const isWaitingUnseen =
-      watched.agent?.status === 'blocked' && screen !== null && openQuestionOf(watched.entries) === null;
-    const asked = isWaitingUnseen
+    const isUnaccounted = screen !== null && shownQuestionOf(watched.entries, screen) === null;
+    const saved = isUnaccounted
       ? await this.#options.askedQuestions
-          .latest(watched.record.sessionId, (toolUseId) => isInConversation(watched.entries, toolUseId))
-          .catch(() => null)
-      : null;
-    const isShown =
-      asked !== null &&
-      screen !== null &&
-      (questionShownOn(asked.questions, screen) !== null || reviewShownOn(asked.questions, screen) !== null);
-    watched.asked = isShown ? asked : null;
+          .open(watched.record.sessionId, (toolUseId) => isInConversation(watched.entries, toolUseId))
+          .catch((): AskedQuestion[] => [])
+      : [];
+    const shown = saved.filter(
+      (asked) => screen !== null && shownQuestionOf(withAskedQuestion([], asked), screen) !== null,
+    );
+    watched.asked = shown.at(-1) ?? null;
   }
 
   async #readQuestionHook(watched: Watched): Promise<void> {
@@ -617,6 +625,23 @@ export class AgentChatService {
   /** The conversation as the drawer shows it: the transcript's, with the question the hook saw Claude ask. */
   #entriesOf(watched: Watched): ChatEntry[] {
     return withAskedQuestion(watched.entries, watched.asked);
+  }
+
+  /**
+   * What the session is doing as the drawer tells it: blocked while the terminal shows one of its open questions,
+   * whatever Herdr says, as Herdr may not say so again for a second question call in the same turn (ADR 0063).
+   */
+  #statusOf(watched: Watched): HerdrAgentStatus | null {
+    const status = watched.agent?.status ?? null;
+    if (status === null || status === 'blocked' || watched.screen === null) return status;
+    return shownQuestionOf(this.#entriesOf(watched), watched.screen) === null ? status : 'blocked';
+  }
+
+  /** Whether the session with `key`, run by `agent`, waits on the person: Herdr says so, or the screen does. */
+  #isWaitingOnYou(key: string, agent: HerdrAgent): boolean {
+    if (agent.status === 'blocked') return true;
+    const watched = this.#watched?.key === key ? this.#watched : null;
+    return watched !== null && this.#statusOf(watched) === 'blocked';
   }
 
   async #readTranscript(watched: Watched): Promise<void> {
@@ -655,7 +680,8 @@ export class AgentChatService {
       if (agent !== null) this.#noteContinuation(watched, agent);
       watched.agent = agent;
       watched.isHerdrAnswering = true;
-      const screen = agent?.status === 'blocked' ? await herdr.screen(agent.paneId).catch(() => null) : null;
+      const isScreenWanted = agent?.status === 'blocked' || openQuestionsOf(this.#entriesOf(watched)).length > 0;
+      const screen = agent !== null && isScreenWanted ? await herdr.screen(agent.paneId).catch(() => null) : null;
       watched.screen = screen?.trim() ? screen : null;
     } catch (error) {
       watched.agent = null;
@@ -779,7 +805,7 @@ export class AgentChatService {
     return {
       key: watched.key,
       entries: this.#entriesOf(watched),
-      status: watched.agent?.status ?? null,
+      status: this.#statusOf(watched),
       screen: watched.screen,
       handoff: this.#handoffs.stageOf(watched.paneId),
       continuedAs: watched.continuedAs,

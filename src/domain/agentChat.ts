@@ -2,7 +2,15 @@
  * The conversation of an agent session as the chat drawer shows it (ADR 0027): the person's messages, Claude's
  * replies, and a line per tool call, read from the session's transcript. These are the pure rules.
  */
-import { QUESTION_TOOL_NAME, readAnswers, readQuestions, type ChatQuestion } from './agentQuestions';
+import {
+  QUESTION_TOOL_NAME,
+  questionShownOn,
+  readAnswers,
+  readQuestions,
+  reviewShownOn,
+  type ChatQuestion,
+  type QuestionReview,
+} from './agentQuestions';
 import type { QuestionHookStatus } from './questionHook';
 import { summariseToolInput, withoutHarnessBlocks, withoutPastedText } from './agentSessions';
 
@@ -201,10 +209,54 @@ export function foldChat(previous: readonly ChatEntry[], entries: readonly unkno
   return lines.slice(-MAX_CHAT_ENTRIES);
 }
 
-/** The questions Claude is waiting on the person to answer: the latest it asked, while it has no answer. */
-export function openQuestionOf(entries: readonly ChatEntry[]): ChatQuestionEntry | null {
-  const latest = entries.findLast((entry): entry is ChatQuestionEntry => entry.kind === 'question');
-  return latest !== undefined && latest.answer === null ? latest : null;
+/**
+ * The question calls Claude is waiting on the person to answer, oldest first: each it made since the person last
+ * wrote that has no answer yet. Claude can make several in one message, and Claude Code shows them one at a time
+ * (ADR 0063).
+ */
+export function openQuestionsOf(entries: readonly ChatEntry[]): ChatQuestionEntry[] {
+  const lastWritten = entries.findLastIndex((entry) => entry.kind === 'you');
+  return entries
+    .slice(lastWritten + 1)
+    .filter(
+      (entry): entry is ChatQuestionEntry =>
+        entry.kind === 'question' && entry.answer === null && entry.toolUseId !== null,
+    );
+}
+
+/** An open question call the terminal shows now, at one of its questions or at its review step. */
+export interface ShownQuestion {
+  entry: ChatQuestionEntry;
+  toolUseId: string;
+  /** Which of the entry's questions the terminal shows now, or the entry's question count at its review step. */
+  activeIndex: number;
+  /** What the terminal shows: one of the questions, or the review step listing their answers (ADR 0044). */
+  step: { kind: 'question'; question: ChatQuestion } | { kind: 'review'; review: QuestionReview };
+}
+
+/** Where the terminal shows `entry`'s questions on `screen`: one of them, its review step, or `null` for neither. */
+function shownStepOf(entry: ChatQuestionEntry, toolUseId: string, screen: string): ShownQuestion | null {
+  const { questions } = entry;
+  const activeIndex = questionShownOn(questions, screen);
+  const question = activeIndex === null ? undefined : questions[activeIndex];
+  if (activeIndex !== null && question !== undefined) {
+    return { entry, toolUseId, activeIndex, step: { kind: 'question', question } };
+  }
+  const review = reviewShownOn(questions, screen);
+  return review === null ? null : { entry, toolUseId, activeIndex: questions.length, step: { kind: 'review', review } };
+}
+
+/**
+ * The open question call the terminal shows on `screen`, at one of its questions or its review step, by the rules
+ * of ADR 0034 and ADR 0044, whichever order the calls were made in (ADR 0063). `null` when it shows none of them, or
+ * when more than one could be it, so an answer never lands on a call the person didn't see.
+ */
+export function shownQuestionOf(entries: readonly ChatEntry[], screen: string): ShownQuestion | null {
+  const shown = openQuestionsOf(entries).flatMap((entry) => {
+    const step = entry.toolUseId === null ? null : shownStepOf(entry, entry.toolUseId, screen);
+    return step === null ? [] : [step];
+  });
+  return shown.length === 1 ? (shown[0] ?? null) : null;
 }
 
 /**

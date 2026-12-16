@@ -5,7 +5,8 @@ import {
   foldChat,
   handoffNoteOf,
   hasControlCharacters,
-  openQuestionOf,
+  openQuestionsOf,
+  shownQuestionOf,
   readHandoffNote,
   withoutControlCharacters,
   promptDigitKeys,
@@ -118,7 +119,7 @@ describe('foldChat', () => {
         questions: [{ header: 'Layout', question: 'Which layout?', isMultiSelect: false }],
       },
     ]);
-    expect(openQuestionOf(asked)?.toolUseId).toBe('q1');
+    expect(openQuestionsOf(asked).map((entry) => entry.toolUseId)).toEqual(['q1']);
 
     const answered = foldChat(asked, [
       typed('u1', [{ type: 'tool_result', tool_use_id: 'q1', content: 'The user answered' }], {
@@ -128,7 +129,7 @@ describe('foldChat', () => {
     expect(answered).toMatchObject([
       { kind: 'question', answer: { kind: 'answered', answers: { 'Which layout?': 'HQ' } } },
     ]);
-    expect(openQuestionOf(answered)).toBeNull();
+    expect(openQuestionsOf(answered)).toEqual([]);
   });
 
   it('marks a question declined when its result is an error', () => {
@@ -214,6 +215,116 @@ describe('foldChat', () => {
         ],
       ),
     ).toEqual([]);
+  });
+});
+
+/** A question tool call, as Claude Code writes it to the transcript, asking `questions` by their tag. */
+function askBlock(id: string, questions: readonly { header: string; question: string; labels: readonly string[] }[]) {
+  return {
+    type: 'tool_use',
+    id,
+    name: 'AskUserQuestion',
+    input: {
+      questions: questions.map(({ header, question, labels }) => ({
+        header,
+        question,
+        multiSelect: false,
+        options: labels.map((label) => ({ label, description: 'Test answer.' })),
+      })),
+    },
+  };
+}
+
+const CALL_A = askBlock('call-a', [
+  { header: 'Colour', question: 'Test call A, question 1 of 2: pick any colour.', labels: ['Red', 'Blue'] },
+  { header: 'Size', question: 'Test call A, question 2 of 2: pick any size.', labels: ['Small', 'Large'] },
+]);
+const CALL_B = askBlock('call-b', [
+  {
+    header: 'Fruit',
+    question: 'Test call B (a separate call right after A): pick any fruit.',
+    labels: ['Apple', 'Pear'],
+  },
+]);
+
+/** What Claude Code 2.1 showed for call A while call B, made in the same message, waited behind it. */
+const CALL_A_SCREEN = [
+  ' Ask  Colour   Size   Submit',
+  '',
+  ' Test call A, question 1 of 2: pick any colour.',
+  '❯ 1. Red',
+  '     Test answer.',
+  '  2. Blue',
+  '     Test answer.',
+  '  3. Type something else',
+  '',
+  '↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel',
+].join('\n');
+
+const CALL_A_REVIEW = [
+  ' Ask  Colour ✔   Size ✔   Submit',
+  '',
+  ' Colour:  Red',
+  ' Size:    Large',
+  '',
+  ' ❯ 1. Submit answers',
+  '   2. Cancel',
+  '',
+  ' ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel',
+].join('\n');
+
+const CALL_B_SCREEN = [
+  ' Test call B (a separate call right after A): pick any fruit.',
+  '❯ 1. Apple',
+  '     Test answer.',
+  '  2. Pear',
+  '     Test answer.',
+  '  3. Type something else',
+  '',
+  '↑/↓ to navigate · enter to select · esc to cancel',
+].join('\n');
+
+const answered = (toolUseId: string) =>
+  typed(`u-${toolUseId}`, [{ type: 'tool_result', tool_use_id: toolUseId, content: 'The user answered' }], {
+    toolUseResult: { questions: [], answers: {} },
+  });
+
+describe('open questions', () => {
+  const bothAsked = foldChat([], [typed('u0', 'ask me'), reply('a1', [CALL_A, CALL_B])]);
+
+  it('counts every question call Claude made that has no answer yet, oldest first', () => {
+    expect(openQuestionsOf(bothAsked).map((entry) => entry.toolUseId)).toEqual(['call-a', 'call-b']);
+    const afterA = foldChat(bothAsked, [answered('call-a')]);
+    expect(openQuestionsOf(afterA).map((entry) => entry.toolUseId)).toEqual(['call-b']);
+    expect(openQuestionsOf(foldChat(afterA, [answered('call-b')]))).toEqual([]);
+  });
+
+  it('stops counting a question call left unanswered once the person writes again', () => {
+    const movedOn = foldChat(bothAsked, [typed('u2', 'never mind')]);
+    expect(openQuestionsOf(movedOn)).toEqual([]);
+  });
+
+  it('shows whichever open call the terminal shows, whatever order the calls were made in', () => {
+    expect(shownQuestionOf(bothAsked, CALL_A_SCREEN)).toMatchObject({
+      toolUseId: 'call-a',
+      activeIndex: 0,
+      step: { kind: 'question' },
+    });
+    expect(shownQuestionOf(bothAsked, CALL_A_REVIEW)).toMatchObject({
+      toolUseId: 'call-a',
+      activeIndex: 2,
+      step: { kind: 'review', review: { answers: ['Red', 'Large'] } },
+    });
+    expect(shownQuestionOf(bothAsked, CALL_B_SCREEN)).toMatchObject({ toolUseId: 'call-b', activeIndex: 0 });
+    const afterA = foldChat(bothAsked, [answered('call-a')]);
+    expect(shownQuestionOf(afterA, CALL_B_SCREEN)).toMatchObject({ toolUseId: 'call-b' });
+    expect(shownQuestionOf(afterA, CALL_A_SCREEN)).toBeNull();
+  });
+
+  it('shows no card when the terminal shows none of the open calls, or more than one could be it', () => {
+    expect(shownQuestionOf(bothAsked, 'Do you want to proceed?\n❯ 1. Yes\n  2. No')).toBeNull();
+    const twice = foldChat([], [reply('a1', [CALL_B, { ...CALL_B, id: 'call-b-again' }])]);
+    expect(shownQuestionOf(twice, CALL_B_SCREEN)).toBeNull();
   });
 });
 
