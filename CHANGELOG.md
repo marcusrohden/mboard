@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.47.0](https://github.com/marcusrohden/mboard/compare/v0.46.0...v0.47.0) (2026-12-16)
+
+### Features
+
+* make each profile its agents' workspace ([#93](https://github.com/marcusrohden/mboard/pull/93)) ([091c614](https://github.com/marcusrohden/mboard/commit/091c614d105e49546018dc079a58f5a9dc0f0c1f))
+
 ## [0.46.0](https://github.com/marcusrohden/mboard/compare/v0.45.0...v0.46.0) (2026-12-15)
 
 ### Features
