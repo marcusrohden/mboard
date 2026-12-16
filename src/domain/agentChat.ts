@@ -2,7 +2,15 @@
  * The conversation of an agent session as the chat drawer shows it (ADR 0027): the person's messages, Claude's
  * replies, and a line per tool call, read from the session's transcript. These are the pure rules.
  */
-import { QUESTION_TOOL_NAME, readAnswers, readQuestions, type ChatQuestion } from './agentQuestions';
+import {
+  QUESTION_TOOL_NAME,
+  questionShownOn,
+  readAnswers,
+  readQuestions,
+  reviewShownOn,
+  type ChatQuestion,
+  type QuestionReview,
+} from './agentQuestions';
 import type { QuestionHookStatus } from './questionHook';
 import { summariseToolInput, withoutHarnessBlocks, withoutPastedText } from './agentSessions';
 
@@ -201,10 +209,54 @@ export function foldChat(previous: readonly ChatEntry[], entries: readonly unkno
   return lines.slice(-MAX_CHAT_ENTRIES);
 }
 
-/** The questions Claude is waiting on the person to answer: the latest it asked, while it has no answer. */
-export function openQuestionOf(entries: readonly ChatEntry[]): ChatQuestionEntry | null {
-  const latest = entries.findLast((entry): entry is ChatQuestionEntry => entry.kind === 'question');
-  return latest !== undefined && latest.answer === null ? latest : null;
+/**
+ * The question calls Claude is waiting on the person to answer, oldest first: each with no answer yet that Claude
+ * made since it last wrote to the person, as it writes nothing more until they are answered. Claude can make several
+ * in one message, and Claude Code shows them one at a time (ADR 0063).
+ */
+export function openQuestionsOf(entries: readonly ChatEntry[]): ChatQuestionEntry[] {
+  const lastWritten = entries.findLastIndex((entry) => entry.kind === 'claude' || entry.kind === 'compacted');
+  return entries
+    .slice(lastWritten + 1)
+    .filter(
+      (entry): entry is ChatQuestionEntry =>
+        entry.kind === 'question' && entry.answer === null && entry.toolUseId !== null,
+    );
+}
+
+/** An open question call the terminal shows now, at one of its questions or at its review step. */
+export interface ShownQuestion {
+  entry: ChatQuestionEntry;
+  toolUseId: string;
+  /** Which of the entry's questions the terminal shows now, or the entry's question count at its review step. */
+  activeIndex: number;
+  /** What the terminal shows: one of the questions, or the review step listing their answers (ADR 0044). */
+  step: { kind: 'question'; question: ChatQuestion } | { kind: 'review'; review: QuestionReview };
+}
+
+/** Where the terminal shows `entry`'s questions on `screen`: one of them, its review step, or `null` for neither. */
+function shownStepOf(entry: ChatQuestionEntry, toolUseId: string, screen: string): ShownQuestion | null {
+  const { questions } = entry;
+  const activeIndex = questionShownOn(questions, screen);
+  const question = activeIndex === null ? undefined : questions[activeIndex];
+  if (activeIndex !== null && question !== undefined) {
+    return { entry, toolUseId, activeIndex, step: { kind: 'question', question } };
+  }
+  const review = reviewShownOn(questions, screen);
+  return review === null ? null : { entry, toolUseId, activeIndex: questions.length, step: { kind: 'review', review } };
+}
+
+/**
+ * The open question call the terminal shows on `screen`, at one of its questions or its review step, by the rules
+ * of ADR 0034 and ADR 0044, whichever order the calls were made in (ADR 0063). `null` when it shows none of them, or
+ * when more than one could be it, so an answer never lands on a call the person didn't see.
+ */
+export function shownQuestionOf(entries: readonly ChatEntry[], screen: string): ShownQuestion | null {
+  const shown = openQuestionsOf(entries).flatMap((entry) => {
+    const step = entry.toolUseId === null ? null : shownStepOf(entry, entry.toolUseId, screen);
+    return step === null ? [] : [step];
+  });
+  return shown.length === 1 ? (shown[0] ?? null) : null;
 }
 
 /**
@@ -382,6 +434,45 @@ export function promptRowCount(screen: string): number {
     else if (number !== 0) break;
   }
   return Math.min(count, MAX_ROW_COUNT);
+}
+
+const PROMPT_FOOTER = /esc to\s+cancel\s*$/i;
+const WORKING_HINT = /to interrupt/i;
+const RULE = /^\s*─{8,}\s*$/u;
+const CURSOR = '❯';
+
+/** The screen's lines that hold something, trailing spaces trimmed. */
+function filledLines(screen: string): string[] {
+  return screen
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== '');
+}
+
+/**
+ * Whether `screen` shows one of Claude Code's prompts waiting on the person, by its own evidence at the bottom of the
+ * screen, where Claude Code draws its prompts: the screen ends with a prompt's keys hint, ending in "esc to cancel",
+ * which a narrow pane may wrap onto two lines, with the cursor on a row above it, below the last rule Claude Code draws. Claude Code's input box, whose cursor is the
+ * same glyph, ends with its mode line instead, as does a turn under way, which says "esc to interrupt"; and a prompt
+ * quoted higher up, in Claude's text or a tool's output, isn't at the bottom (ADR 0064).
+ */
+export function isPromptShownOn(screen: string): boolean {
+  const lines = filledLines(screen);
+  const last = lines.at(-1);
+  const footer = lines.slice(-2).join(' ');
+  if (last === undefined || WORKING_HINT.test(last) || !PROMPT_FOOTER.test(footer)) return false;
+  const lastRule = lines.findLastIndex((line) => RULE.test(line));
+  return lines.slice(lastRule + 1).some((line) => line.trimStart().startsWith(CURSOR));
+}
+
+/**
+ * The part of `screen` a prompt is drawn in: the lines below the last rule Claude Code draws, so two prompts can be
+ * told apart by what they ask, whatever else the screen shows (ADR 0064).
+ */
+export function promptPartOf(screen: string): string {
+  const lines = filledLines(screen);
+  const lastRule = lines.findLastIndex((line) => RULE.test(line));
+  return lines.slice(lastRule + 1).join('\n');
 }
 
 /** The digit keys that pick each of a prompt's rows, one per row the `screen` shows. */

@@ -26,9 +26,8 @@ interface Parsed {
 }
 
 /**
- * The folder the question hook saves each question Claude asks to (ADR 0040), read for the chat drawer. A session
- * waits on one question at a time, so only its latest counts: an earlier one, or one the transcript already holds,
- * has been answered, and its file is removed. So is any file older than a day, and any that isn't a question mboard
+ * The folder the question hook saves each question Claude asks to (ADR 0040), read for the chat drawer. A question
+ * the transcript holds has its file removed, as has any file older than a day, and any that isn't a question mboard
  * can show. A file is parsed once, and again only if it changes, since the drawer reads the folder every second while
  * a session waits at a prompt. `now` is the wall clock the files' times are written by.
  */
@@ -43,21 +42,18 @@ export class AskedQuestionInbox {
   }
 
   /**
-   * The latest question the session `sessionId` asked, unless the transcript holds it already by `isInTranscript`, or
-   * `null` when there is none.
+   * The questions the session `sessionId` asked that the transcript doesn't hold yet by `isInTranscript`, oldest
+   * first. Claude can ask several at once (ADR 0063), so each is kept until the transcript holds it, then removed.
    */
-  async latest(sessionId: string, isInTranscript: (toolUseId: string) => boolean): Promise<AskedQuestion | null> {
+  async open(sessionId: string, isInTranscript: (toolUseId: string) => boolean): Promise<AskedQuestion[]> {
     const kept = await this.#withoutStale();
     const ofSession = kept.filter((saved) => saved.asked?.sessionId === sessionId);
-    const newest = ofSession.reduce<Saved | null>(
-      (latest, saved) => (latest === null || saved.modifiedAt >= latest.modifiedAt ? saved : latest),
-      null,
-    );
-    const answered = ofSession.filter(
-      (saved) => saved !== newest || (saved.asked !== null && isInTranscript(saved.asked.toolUseId)),
-    );
-    await removeAll(answered);
-    return newest === null || answered.includes(newest) ? null : newest.asked;
+    const held = ofSession.filter((saved) => saved.asked !== null && isInTranscript(saved.asked.toolUseId));
+    await removeAll(held);
+    return ofSession
+      .filter((saved) => !held.includes(saved))
+      .sort((one, other) => one.modifiedAt - other.modifiedAt)
+      .flatMap((saved) => (saved.asked === null ? [] : [saved.asked]));
   }
 
   /** Removes the files older than a day and those that aren't questions, whichever session asked them. */

@@ -5,7 +5,10 @@ import {
   foldChat,
   handoffNoteOf,
   hasControlCharacters,
-  openQuestionOf,
+  isPromptShownOn,
+  openQuestionsOf,
+  promptPartOf,
+  shownQuestionOf,
   readHandoffNote,
   withoutControlCharacters,
   promptDigitKeys,
@@ -118,7 +121,7 @@ describe('foldChat', () => {
         questions: [{ header: 'Layout', question: 'Which layout?', isMultiSelect: false }],
       },
     ]);
-    expect(openQuestionOf(asked)?.toolUseId).toBe('q1');
+    expect(openQuestionsOf(asked).map((entry) => entry.toolUseId)).toEqual(['q1']);
 
     const answered = foldChat(asked, [
       typed('u1', [{ type: 'tool_result', tool_use_id: 'q1', content: 'The user answered' }], {
@@ -128,7 +131,7 @@ describe('foldChat', () => {
     expect(answered).toMatchObject([
       { kind: 'question', answer: { kind: 'answered', answers: { 'Which layout?': 'HQ' } } },
     ]);
-    expect(openQuestionOf(answered)).toBeNull();
+    expect(openQuestionsOf(answered)).toEqual([]);
   });
 
   it('marks a question declined when its result is an error', () => {
@@ -214,6 +217,123 @@ describe('foldChat', () => {
         ],
       ),
     ).toEqual([]);
+  });
+});
+
+/** A question tool call, as Claude Code writes it to the transcript, asking `questions` by their tag. */
+function askBlock(id: string, questions: readonly { header: string; question: string; labels: readonly string[] }[]) {
+  return {
+    type: 'tool_use',
+    id,
+    name: 'AskUserQuestion',
+    input: {
+      questions: questions.map(({ header, question, labels }) => ({
+        header,
+        question,
+        multiSelect: false,
+        options: labels.map((label) => ({ label, description: 'Test answer.' })),
+      })),
+    },
+  };
+}
+
+const CALL_A = askBlock('call-a', [
+  { header: 'Colour', question: 'Test call A, question 1 of 2: pick any colour.', labels: ['Red', 'Blue'] },
+  { header: 'Size', question: 'Test call A, question 2 of 2: pick any size.', labels: ['Small', 'Large'] },
+]);
+const CALL_B = askBlock('call-b', [
+  {
+    header: 'Fruit',
+    question: 'Test call B (a separate call right after A): pick any fruit.',
+    labels: ['Apple', 'Pear'],
+  },
+]);
+
+/** What Claude Code 2.1 showed for call A while call B, made in the same message, waited behind it. */
+const CALL_A_SCREEN = [
+  ' Ask  Colour   Size   Submit',
+  '',
+  ' Test call A, question 1 of 2: pick any colour.',
+  '❯ 1. Red',
+  '     Test answer.',
+  '  2. Blue',
+  '     Test answer.',
+  '  3. Type something else',
+  '',
+  '↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel',
+].join('\n');
+
+const CALL_A_REVIEW = [
+  ' Ask  Colour ✔   Size ✔   Submit',
+  '',
+  ' Colour:  Red',
+  ' Size:    Large',
+  '',
+  ' ❯ 1. Submit answers',
+  '   2. Cancel',
+  '',
+  ' ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel',
+].join('\n');
+
+const CALL_B_SCREEN = [
+  ' Test call B (a separate call right after A): pick any fruit.',
+  '❯ 1. Apple',
+  '     Test answer.',
+  '  2. Pear',
+  '     Test answer.',
+  '  3. Type something else',
+  '',
+  '↑/↓ to navigate · enter to select · esc to cancel',
+].join('\n');
+
+const answered = (toolUseId: string) =>
+  typed(`u-${toolUseId}`, [{ type: 'tool_result', tool_use_id: toolUseId, content: 'The user answered' }], {
+    toolUseResult: { questions: [], answers: {} },
+  });
+
+describe('open questions', () => {
+  const bothAsked = foldChat(
+    [],
+    [reply('a0', [{ type: 'text', text: 'Two calls coming.' }]), reply('a1', [CALL_A, CALL_B])],
+  );
+
+  it('counts every question call Claude made that has no answer yet, oldest first', () => {
+    expect(openQuestionsOf(bothAsked).map((entry) => entry.toolUseId)).toEqual(['call-a', 'call-b']);
+    const afterA = foldChat(bothAsked, [answered('call-a')]);
+    expect(openQuestionsOf(afterA).map((entry) => entry.toolUseId)).toEqual(['call-b']);
+    expect(openQuestionsOf(foldChat(afterA, [answered('call-b')]))).toEqual([]);
+  });
+
+  it('stops counting a question call left unanswered once Claude writes again, but not for a message the person queued', () => {
+    const queued = foldChat(bothAsked, [typed('u2', 'and also this')]);
+    expect(openQuestionsOf(queued).map((entry) => entry.toolUseId)).toEqual(['call-a', 'call-b']);
+    const movedOn = foldChat(queued, [reply('a2', [{ type: 'text', text: 'Carrying on without them.' }])]);
+    expect(openQuestionsOf(movedOn)).toEqual([]);
+    const compacted = foldChat(bothAsked, [{ type: 'system', subtype: 'compact_boundary', uuid: 'c1' }]);
+    expect(openQuestionsOf(compacted)).toEqual([]);
+  });
+
+  it('shows whichever open call the terminal shows, whatever order the calls were made in', () => {
+    expect(shownQuestionOf(bothAsked, CALL_A_SCREEN)).toMatchObject({
+      toolUseId: 'call-a',
+      activeIndex: 0,
+      step: { kind: 'question' },
+    });
+    expect(shownQuestionOf(bothAsked, CALL_A_REVIEW)).toMatchObject({
+      toolUseId: 'call-a',
+      activeIndex: 2,
+      step: { kind: 'review', review: { answers: ['Red', 'Large'] } },
+    });
+    expect(shownQuestionOf(bothAsked, CALL_B_SCREEN)).toMatchObject({ toolUseId: 'call-b', activeIndex: 0 });
+    const afterA = foldChat(bothAsked, [answered('call-a')]);
+    expect(shownQuestionOf(afterA, CALL_B_SCREEN)).toMatchObject({ toolUseId: 'call-b' });
+    expect(shownQuestionOf(afterA, CALL_A_SCREEN)).toBeNull();
+  });
+
+  it('shows no card when the terminal shows none of the open calls, or more than one could be it', () => {
+    expect(shownQuestionOf(bothAsked, 'Do you want to proceed?\n❯ 1. Yes\n  2. No')).toBeNull();
+    const twice = foldChat([], [reply('a1', [CALL_B, { ...CALL_B, id: 'call-b-again' }])]);
+    expect(shownQuestionOf(twice, CALL_B_SCREEN)).toBeNull();
   });
 });
 
@@ -407,5 +527,73 @@ describe('promptRowCount', () => {
 
   it('gives the digit keys for those rows', () => {
     expect(promptDigitKeys('❯ 1. Yes\n  2. No')).toEqual(['1', '2']);
+  });
+});
+
+/** The bottom of a Claude Code 2.1 pane while Claude works, as Herdr read it. */
+const WORKING_PANE = [
+  '· Bootstrapping… (38s · ↓ 3.3k tokens)',
+  '  ⎿  Tip: Use /btw to ask a side question without interrupting Claude',
+  '─'.repeat(60),
+  '❯',
+  '─'.repeat(60),
+  '  Opus 5.5 | [█████░░░░░░░░░░░░░░░] 28% | 5h: 18% / 7d: 10%',
+  '  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← 1 agent',
+].join('\n');
+
+/** The bottom of an idle Claude Code 2.1 pane, as Herdr read it, with a draft in its input box. */
+const IDLE_PANE_WITH_DRAFT = [
+  '⏺ Declined to answer Claude’s questions:',
+  '  ⎿  · Which layout? (City / HQ)',
+  '─'.repeat(60),
+  '❯ 1. Read the file',
+  '─'.repeat(60),
+  '  Opus 5.5 | [█░░░░░░░░░░░░░░░░░░░] 9% | 5h: 2% / 7d: 8%',
+  '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent',
+].join('\n');
+
+/** A question at the bottom of a Claude Code 2.1 pane, as Herdr read it. */
+const QUESTION_PANE = [
+  '⏺ Asking about the ties.',
+  '─'.repeat(60),
+  '  Ask · Tie shape',
+  '  │ Should the tie bars stay flat?',
+  '  ❯ 1. 45° struts (Recommended)',
+  '       Each bar climbs at 45°.',
+  '    2. Keep flat bars',
+  '       Test-print as is.',
+  '    3. Type something else',
+  '  ↑/↓ to navigate · enter to select · esc to cancel',
+].join('\n');
+
+describe('isPromptShownOn', () => {
+  it('sees a prompt drawn at the bottom of the screen, above its keys hint', () => {
+    expect(isPromptShownOn(QUESTION_PANE)).toBe(true);
+    expect(isPromptShownOn(CALL_A_SCREEN)).toBe(true);
+    expect(isPromptShownOn(CALL_A_REVIEW)).toBe(true);
+    expect(isPromptShownOn(`${QUESTION_PANE}\n\n   `)).toBe(true);
+    const wrapped = QUESTION_PANE.replace(' · esc to cancel', ' · esc to\n  cancel');
+    expect(isPromptShownOn(wrapped)).toBe(true);
+    expect(isPromptShownOn(QUESTION_PANE.replace('esc to cancel', 'esc to cancel · more'))).toBe(false);
+  });
+
+  it('sees none at the input box, even with a numbered draft, nor while Claude works, nor in an empty read', () => {
+    expect(isPromptShownOn(IDLE_PANE_WITH_DRAFT)).toBe(false);
+    expect(isPromptShownOn(WORKING_PANE)).toBe(false);
+    expect(isPromptShownOn('')).toBe(false);
+  });
+
+  it('sees none in a prompt quoted above the input box, in Claude’s text or a tool’s output', () => {
+    const quoted = `${QUESTION_PANE}\n${IDLE_PANE_WITH_DRAFT}`;
+    expect(isPromptShownOn(quoted)).toBe(false);
+    expect(isPromptShownOn(`${QUESTION_PANE}\n${WORKING_PANE}`)).toBe(false);
+  });
+});
+
+describe('promptPartOf', () => {
+  it('keeps what a prompt asks, below the last rule, whatever the screen shows above it', () => {
+    expect(promptPartOf(QUESTION_PANE)).toContain('Should the tie bars stay flat?');
+    expect(promptPartOf(QUESTION_PANE)).not.toContain('Asking about the ties');
+    expect(promptPartOf(`Other text\n${QUESTION_PANE}`)).toBe(promptPartOf(QUESTION_PANE));
   });
 });

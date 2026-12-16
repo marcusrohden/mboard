@@ -41,7 +41,7 @@ describe('AskedQuestionInbox', () => {
     await save('q.large', asked('s1', 'toolu_1', 'x'.repeat(MAX_ASKED_QUESTION_BYTES)));
     await mkdir(path.join(folder, 'q.folder'));
 
-    expect(await inbox().latest('s1', never)).toBeNull();
+    expect(await inbox().open('s1', never)).toEqual([]);
 
     expect((await readdir(folder)).sort()).toEqual(['q.folder']);
   });
@@ -49,28 +49,31 @@ describe('AskedQuestionInbox', () => {
   it('reads a file again once it changes, not before', async () => {
     const reader = inbox();
     await save('q.one', asked('s1', 'toolu_1', 'First?'), 1000);
-    expect((await reader.latest('s1', never))?.questions[0]?.question).toBe('First?');
+    expect((await reader.open('s1', never))[0]?.questions[0]?.question).toBe('First?');
 
     await save('q.one', asked('s1', 'toolu_1', 'Second?'));
-    expect((await reader.latest('s1', never))?.questions[0]?.question).toBe('Second?');
+    expect((await reader.open('s1', never))[0]?.questions[0]?.question).toBe('Second?');
   });
 
-  it('gives the session’s latest question the transcript doesn’t hold, leaving other sessions’ alone', async () => {
-    await save('q.older', asked('s1', 'toolu_1', 'First?'), 2000);
+  it('gives the session’s questions the transcript doesn’t hold, oldest first, leaving other sessions’ alone', async () => {
     await save('q.newer', asked('s1', 'toolu_2', 'Second?'), 1000);
+    await save('q.older', asked('s1', 'toolu_1', 'First?'), 2000);
     await save('q.other', asked('s2', 'toolu_3', 'Other?'));
 
-    expect(await inbox().latest('s1', never)).toMatchObject({ sessionId: 's1', toolUseId: 'toolu_2' });
-    expect(await inbox().latest('s1', never)).toMatchObject({ toolUseId: 'toolu_2' });
-    expect((await inbox().latest('s2', never))?.questions[0]?.question).toBe('Other?');
-    expect(await inbox().latest('s3', never)).toBeNull();
+    expect(await inbox().open('s1', never)).toMatchObject([
+      { sessionId: 's1', toolUseId: 'toolu_1' },
+      { sessionId: 's1', toolUseId: 'toolu_2' },
+    ]);
+    expect((await inbox().open('s2', never))[0]?.questions[0]?.question).toBe('Other?');
+    expect(await inbox().open('s3', never)).toEqual([]);
   });
 
-  it('keeps only a session’s latest question, since it waits on one at a time', async () => {
+  it('keeps every question a session asked until the transcript holds it, as Claude can ask several at once', async () => {
     await save('q.older', asked('s1', 'toolu_1'), 2000);
     await save('q.newer', asked('s1', 'toolu_2'), 1000);
 
-    expect(await inbox().latest('s1', never)).toMatchObject({ toolUseId: 'toolu_2' });
+    expect(await inbox().open('s1', never)).toHaveLength(2);
+    expect(await inbox().open('s1', (toolUseId) => toolUseId === 'toolu_1')).toMatchObject([{ toolUseId: 'toolu_2' }]);
 
     expect(await readdir(folder)).toEqual(['q.newer']);
   });
@@ -89,7 +92,7 @@ describe('AskedQuestionInbox', () => {
     await save('q.answered', asked('s1', 'toolu_1'));
     await save('q.other', asked('s2', 'toolu_1'));
 
-    expect(await inbox().latest('s1', (toolUseId) => toolUseId === 'toolu_1')).toBeNull();
+    expect(await inbox().open('s1', (toolUseId) => toolUseId === 'toolu_1')).toEqual([]);
 
     expect(await readdir(folder)).toEqual(['q.other']);
   });
@@ -100,7 +103,7 @@ describe('AskedQuestionInbox', () => {
     await save('q.broken', '{"session_id":', 60_000);
     await save('notes.txt', 'not the hook’s');
 
-    expect(await inbox().latest('s1', never)).toBeNull();
+    expect(await inbox().open('s1', never)).toEqual([]);
 
     expect(await readdir(folder)).toEqual(['notes.txt']);
   });
@@ -108,13 +111,13 @@ describe('AskedQuestionInbox', () => {
   it('leaves a file the hook is still writing for the next read', async () => {
     await save('q.writing', '{"session_id":"s1"');
 
-    expect(await inbox().latest('s1', never)).toBeNull();
+    expect(await inbox().open('s1', never)).toEqual([]);
 
     expect(await readdir(folder)).toEqual(['q.writing']);
   });
 
   it('gives nothing while the hook hasn’t made its folder', async () => {
     const missing = new AskedQuestionInbox({ folder: path.join(folder, 'missing'), now: () => now });
-    expect(await missing.latest('s1', never)).toBeNull();
+    expect(await missing.open('s1', never)).toEqual([]);
   });
 });

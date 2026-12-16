@@ -5,11 +5,12 @@ import {
   foldChat,
   hasControlCharacters,
   isInConversation,
+  isPromptShownOn,
+  promptPartOf,
   isQuestionPickable,
   isQuestionTickable,
-  openQuestionOf,
-  questionShownOn,
-  reviewShownOn,
+  openQuestionsOf,
+  shownQuestionOf,
   ticksShownOn,
   withAskedQuestion,
   type AgentChatSnapshot,
@@ -18,9 +19,11 @@ import {
   type ChatCommand,
   type ChatEntry,
   type ChatKey,
-  type ChatQuestion,
+  type ChatQuestionEntry,
+  type HerdrAgentStatus,
   type QuestionAnswerRequest,
   type QuestionHookSetup,
+  type QuestionReview,
   type QuestionHookStatus,
   type SlashCommand,
   type TicksShown,
@@ -47,6 +50,11 @@ export interface AgentChatServiceOptions {
   handoffClearTimeoutMs?: number;
   /** How long to give the terminal to draw between the steps of writing an answer: picking the row, typing, Enter. */
   answerStepMs?: number;
+  /**
+   * How long to wait before pressing Esc again for the next prompt, in milliseconds: longer than Claude Code takes two
+   * presses for a double Esc, which opens its rewind menu (ADR 0064).
+   */
+  escapeGapMs?: number;
   /** How often to sweep away saved questions no session will ask about again (ADR 0040). */
   askedQuestionsSweepMs?: number;
   /**
@@ -59,7 +67,7 @@ export interface AgentChatServiceOptions {
    * given.
    */
   askedQuestions?: {
-    latest(sessionId: string, isInTranscript: (toolUseId: string) => boolean): Promise<AskedQuestion | null>;
+    open(sessionId: string, isInTranscript: (toolUseId: string) => boolean): Promise<AskedQuestion[]>;
     /** Removes saved questions older than a day, and files that aren't questions, whichever session saved them. */
     sweep(): Promise<void>;
   };
@@ -72,9 +80,10 @@ const DEFAULTS = {
   watchMs: 30_000,
   lookupMs: 10_000,
   answerStepMs: 150,
+  escapeGapMs: 1500,
   slashCommandsOf: async (): Promise<SlashCommand[]> => [],
   askedQuestions: {
-    latest: async (): Promise<AskedQuestion | null> => null,
+    open: async (): Promise<AskedQuestion[]> => [],
     sweep: async (): Promise<void> => undefined,
   },
   askedQuestionsSweepMs: 60 * 60 * 1000,
@@ -83,6 +92,16 @@ const DEFAULTS = {
     setUp: async (): Promise<QuestionHookSetup> => ({ added: [], failed: [] }),
   },
 };
+/** How many times to read the pane, a step apart, for Claude Code to stop waiting after Esc before giving up. */
+const ESCAPE_CHECKS = 40;
+/** The most times Esc is pressed to back out of prompts in turn, as each question call of a message shows after the last. */
+const MAX_ESCAPES = 8;
+/** How many reads in a row must show no prompt after Esc before anything is typed, so a gap between prompts isn't taken for the end. */
+const SETTLED_READS = 2;
+/** How many reads of the same prompt after its Esc before main stops and says Claude still waits. */
+const STAYING_READS = 8;
+/** The longest main keeps backing out of prompts before giving up, in milliseconds, however slowly Herdr answers. */
+const ESCAPE_DEADLINE_MS = 20_000;
 /** How often to read again whether the followed session's profile runs the question hook, in milliseconds. */
 const QUESTION_HOOK_CHECK_MS = 30_000;
 const MAX_CONTINUATIONS = 16;
@@ -91,6 +110,8 @@ export const ChatMessage = {
   notInHerdr: "This session doesn't run in Herdr, so mboard can only show it. Open it in its terminal to reply.",
   gone: 'That session has ended.',
   blocked: 'Claude is waiting at a prompt in the terminal. Answer it first.',
+  stillWaiting: 'Claude is still waiting at a prompt after Esc. Answer it in the terminal first.',
+  escapedNotSent: "Herdr didn't answer after Esc was pressed, so nothing was sent. Check the terminal and try again.",
   busy: 'Wait for Claude to finish its turn first.',
   notWorking: "Claude isn't mid-turn, so there's nothing to stop.",
   notBlocked: "Claude isn't waiting at a prompt any more.",
@@ -156,6 +177,17 @@ function sameScreen(one: string, other: string): boolean {
   return steady(one) === steady(other);
 }
 
+/**
+ * What a read of a pane found at its bottom: one of Claude Code's prompts, with the screen; none, whatever Herdr says;
+ * or nothing, when the screen couldn't be read.
+ */
+type PaneRead = { kind: 'prompt'; screen: string } | { kind: 'clear'; screen: string } | { kind: 'unreadable' };
+
+/** Whether Claude is at rest, so a command such as `/clear` can run: idle, or done with its turn. */
+function isAtRest(agent: HerdrAgent): boolean {
+  return agent.status === 'idle' || agent.status === 'done';
+}
+
 /** The key that types the digit `digit`, from 1 to 9: how the terminal's question prompt picks a row. */
 function numberKey(digit: number): ChatKey {
   const key = String(digit);
@@ -196,6 +228,8 @@ export class AgentChatService {
   readonly #continuations = new Map<string, Continuation>();
   /** The panes an action is under way in, so a second can't act on what the first is changing. */
   readonly #busyPanes = new Set<string>();
+  /** When mboard last pressed Esc in each pane, by `Date.now()`, so the next waits out the gap (ADR 0064). */
+  readonly #lastEscapeAt = new Map<string, number>();
   #watched: Watched | null = null;
   #watchedUntil = 0;
   #timer: ReturnType<typeof setInterval> | null = null;
@@ -263,7 +297,10 @@ export class AgentChatService {
     this.#release();
   }
 
-  /** Sends `text` as the person's next message. Claude Code queues it when Claude is mid-turn. */
+  /**
+   * Sends `text` as the person's next message. Claude Code queues it when Claude is mid-turn. While Claude waits at a
+   * prompt, Esc backs out of it first, as the person would at the terminal (ADR 0064).
+   */
   async send(key: string, text: string): Promise<void> {
     const trimmed = text.trim();
     if (trimmed === '') throw new Error(ChatMessage.empty);
@@ -271,8 +308,8 @@ export class AgentChatService {
     if (hasControlCharacters(trimmed)) throw new Error(ChatMessage.controlCharacters);
     await this.#act(key, async (agent) => {
       this.#refuseDuringHandoff(agent);
-      if (agent.status === 'blocked') throw new Error(ChatMessage.blocked);
-      await this.#prompt(agent, trimmed);
+      const ready = await this.#backOutOfPrompts(key, agent);
+      await this.#prompt(ready, trimmed);
       this.#handoffs.forgetUnsentNote(agent.paneId, agent.sessionId);
     });
   }
@@ -287,7 +324,7 @@ export class AgentChatService {
       const stage = this.#handoffs.stageOf(agent.paneId);
       if (stage === 'clearing' || stage === 'continuing') throw new Error(ChatMessage.handoffCleared);
       this.#handoffs.cancel(agent.paneId);
-      await this.#sendKeys(agent, ['esc']);
+      await this.#pressEscape(agent);
     });
   }
 
@@ -299,14 +336,15 @@ export class AgentChatService {
   async answer(key: string, keys: readonly ChatKey[], shown: string): Promise<void> {
     if (keys.length !== 1) throw new Error(ChatMessage.oneKey);
     await this.#act(key, async (agent) => {
-      if (agent.status !== 'blocked') throw new Error(ChatMessage.notBlocked);
+      if (!(await this.#isWaitingOnYou(key, agent))) throw new Error(ChatMessage.notBlocked);
       if (keys[0] === 'esc') {
         this.#handoffs.cancel(agent.paneId);
-      } else {
-        const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
-        const isSeen = screen !== null && shown.trim() !== '' && sameScreen(screen, shown);
-        if (!isSeen) throw new Error(ChatMessage.screenChanged);
+        await this.#pressEscape(agent);
+        return;
       }
+      const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+      const isSeen = screen !== null && shown.trim() !== '' && sameScreen(screen, shown);
+      if (!isSeen) throw new Error(ChatMessage.screenChanged);
       await this.#sendKeys(agent, keys);
     });
   }
@@ -315,20 +353,29 @@ export class AgentChatService {
    * Answers the question Claude is waiting on, as the person would at the terminal: the answer's number picks it, and
    * the number of the row after Claude's answers, the person's own, then their words and Enter, write one, and Esc
    * declines it (ADR 0042). At the review step of a call of several questions, the Submit row's number submits the
-   * answers and Esc declines the call (ADR 0044). Only while the followed session waits on that very question call,
-   * the question can be picked by number, unless declined, and the terminal shows that question or step, so an answer
-   * can't land on a prompt the person never saw, and a decline pressed after the question went can't stop Claude's
-   * turn.
+   * answers and Esc declines the call (ADR 0044). Only while that very question call is open, the question can be
+   * picked by number, unless declined, and the terminal shows that question or step, whichever other calls are open
+   * (ADR 0063), so an answer can't land on a prompt the person never saw, and a decline pressed after the question
+   * went can't stop Claude's turn.
    */
   async answerQuestion(key: string, request: QuestionAnswerRequest): Promise<void> {
     await this.#act(key, async (agent) => {
-      if (agent.status !== 'blocked') throw new Error(ChatMessage.notBlocked);
       await this.poll();
       const watched = this.#watched?.key === key ? this.#watched : null;
-      const open = watched === null ? null : openQuestionOf(this.#entriesOf(watched));
-      if (open === null || open.toolUseId !== request.toolUseId) throw new Error(ChatMessage.questionGone);
-      if (request.questionIndex === open.questions.length) {
-        await this.#answerReview(agent, open.questions, request.choice);
+      const entries = watched === null ? [] : this.#entriesOf(watched);
+      const open = openQuestionsOf(entries).find((entry) => entry.toolUseId === request.toolUseId);
+      if (open === undefined) {
+        if (agent.status !== 'blocked') throw new Error(ChatMessage.notBlocked);
+        throw new Error(ChatMessage.questionGone);
+      }
+      const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+      const shown = screen === null ? null : shownQuestionOf(entries, screen);
+      const isShownCall = shown?.toolUseId === request.toolUseId;
+      if (agent.status !== 'blocked' && !isShownCall) throw new Error(ChatMessage.notBlocked);
+      const isAtReview = request.questionIndex === open.questions.length;
+      if (isAtReview) {
+        const review = isShownCall && shown?.step.kind === 'review' ? shown.step.review : null;
+        await this.#answerReview(agent, review, request.choice);
         return;
       }
       const question = open.questions[request.questionIndex];
@@ -342,13 +389,12 @@ export class AgentChatService {
       ) {
         throw new Error(ChatMessage.questionNotPickable);
       }
-      const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
-      if (screen === null || questionShownOn(open.questions, screen) !== request.questionIndex) {
+      if (!isShownCall || shown?.activeIndex !== request.questionIndex) {
         throw new Error(ChatMessage.questionNotShown);
       }
       if (choice.kind === 'decline') {
         this.#handoffs.cancel(agent.paneId);
-        await this.#sendKeys(agent, ['esc']);
+        await this.#pressEscape(agent);
         return;
       }
       if (choice.kind === 'option') {
@@ -357,7 +403,7 @@ export class AgentChatService {
         return;
       }
       if (choice.kind === 'options') {
-        await this.#tickAnswers(agent, open.questions, request.questionIndex, choice.indexes);
+        await this.#tickAnswers(agent, entries, open, request.questionIndex, choice.indexes);
         return;
       }
       await this.#sendKeys(agent, [numberKey(question.options.length + 1)]);
@@ -381,19 +427,21 @@ export class AgentChatService {
    */
   async #tickAnswers(
     agent: HerdrAgent,
-    questions: readonly ChatQuestion[],
+    entries: readonly ChatEntry[],
+    open: ChatQuestionEntry,
     questionIndex: number,
     wanted: readonly number[],
   ): Promise<void> {
-    const question = questions[questionIndex];
+    const question = open.questions[questionIndex];
     if (question === undefined) throw new Error(ChatMessage.questionGone);
     if (wanted.length === 0 || wanted.some((index) => index >= question.options.length)) {
       throw new Error(ChatMessage.noSuchAnswer);
     }
     const readTicks = async (): Promise<TicksShown> => {
       const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
-      const shown =
-        screen === null || questionShownOn(questions, screen) !== questionIndex ? null : ticksShownOn(question, screen);
+      const onScreen = screen === null ? null : shownQuestionOf(entries, screen);
+      const isThisQuestion = onScreen?.toolUseId === open.toolUseId && onScreen.activeIndex === questionIndex;
+      const shown = screen !== null && isThisQuestion ? ticksShownOn(question, screen) : null;
       if (shown === null) throw new Error(ChatMessage.questionNotShown);
       return shown;
     };
@@ -433,21 +481,20 @@ export class AgentChatService {
   }
 
   /**
-   * Submits a call's answers, or declines the call, at its review step, only while the terminal shows that step for
-   * these questions, and, to submit, lists the very answers the person saw (ADR 0044).
+   * Submits a call's answers, or declines the call, at its review step, `review`, as the terminal shows it now for
+   * these questions, or `null` when it doesn't, and, to submit, only when it lists the very answers the person saw
+   * (ADR 0044).
    */
   async #answerReview(
     agent: HerdrAgent,
-    questions: readonly ChatQuestion[],
+    review: QuestionReview | null,
     choice: QuestionAnswerRequest['choice'],
   ): Promise<void> {
     if (choice.kind !== 'submit' && choice.kind !== 'decline') throw new Error(ChatMessage.noSuchAnswer);
-    const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
-    const review = screen === null ? null : reviewShownOn(questions, screen);
     if (review === null) throw new Error(ChatMessage.reviewNotShown);
     if (choice.kind === 'decline') {
       this.#handoffs.cancel(agent.paneId);
-      await this.#sendKeys(agent, ['esc']);
+      await this.#pressEscape(agent);
       return;
     }
     const isSeen =
@@ -457,15 +504,18 @@ export class AgentChatService {
     await this.#sendKeys(agent, [numberKey(review.submitNumber)]);
   }
 
-  /** Compacts or clears the session's context, or hands off to a fresh session and clears this one. */
+  /**
+   * Compacts or clears the session's context, or hands off to a fresh session and clears this one, once Claude is
+   * idle. While Claude waits at a prompt, Esc backs out of it first (ADR 0064).
+   */
   async command(key: string, command: ChatCommand): Promise<void> {
     await this.#act(key, async (agent) => {
       this.#refuseDuringHandoff(agent);
-      if (agent.status === 'blocked') throw new Error(ChatMessage.blocked);
-      if (agent.status !== 'idle' && agent.status !== 'done') throw new Error(ChatMessage.busy);
-      if (command === 'compact') await this.#prompt(agent, '/compact');
-      if (command === 'clear') await this.#prompt(agent, '/clear');
-      if (command === 'handoff') await this.#startHandoff(key, agent);
+      const ready = await this.#backOutOfPrompts(key, agent);
+      if (!isAtRest(ready)) throw new Error(ChatMessage.busy);
+      if (command === 'compact') await this.#prompt(ready, '/compact');
+      if (command === 'clear') await this.#prompt(ready, '/clear');
+      if (command === 'handoff') await this.#startHandoff(key, ready);
       this.#handoffs.forgetUnsentNote(agent.paneId, agent.sessionId);
     });
   }
@@ -479,8 +529,8 @@ export class AgentChatService {
       await action(agent);
     } finally {
       this.#busyPanes.delete(agent.paneId);
+      this.#pollSoon();
     }
-    this.#pollSoon();
   }
 
   /** Reads everything once. Polls never overlap. */
@@ -584,25 +634,25 @@ export class AgentChatService {
   }
 
   /**
-   * Reads the question the hook saw the session ask, while it waits at a prompt the transcript holds no open question
-   * for: Claude Code writes a question asked on its own to the transcript only once it is answered (ADR 0040). It
-   * counts only while the terminal shows it, or its review step (ADR 0044), so a question left over from a session
-   * that ended mid-question never stands in for another prompt.
+   * Reads the question the hook saw the session ask, while it waits at a prompt that none of the transcript's open
+   * questions accounts for: Claude Code writes a question asked on its own to the transcript only once it is
+   * answered (ADR 0040). Of the questions the hook saw (ADR 0063), only the latest the terminal shows, or whose review
+   * step it shows (ADR 0044), counts, so a question left over from a session that ended mid-question never stands in
+   * for another prompt.
    */
   async #readAskedQuestion(watched: Watched): Promise<void> {
     const { screen } = watched;
-    const isWaitingUnseen =
-      watched.agent?.status === 'blocked' && screen !== null && openQuestionOf(watched.entries) === null;
-    const asked = isWaitingUnseen
+    const isUnaccounted =
+      watched.agent?.status === 'blocked' && screen !== null && shownQuestionOf(watched.entries, screen) === null;
+    const saved = isUnaccounted
       ? await this.#options.askedQuestions
-          .latest(watched.record.sessionId, (toolUseId) => isInConversation(watched.entries, toolUseId))
-          .catch(() => null)
-      : null;
-    const isShown =
-      asked !== null &&
-      screen !== null &&
-      (questionShownOn(asked.questions, screen) !== null || reviewShownOn(asked.questions, screen) !== null);
-    watched.asked = isShown ? asked : null;
+          .open(watched.record.sessionId, (toolUseId) => isInConversation(watched.entries, toolUseId))
+          .catch((): AskedQuestion[] => [])
+      : [];
+    const shown = saved.filter(
+      (asked) => screen !== null && shownQuestionOf(withAskedQuestion([], asked), screen) !== null,
+    );
+    watched.asked = shown.at(-1) ?? null;
   }
 
   async #readQuestionHook(watched: Watched): Promise<void> {
@@ -614,9 +664,161 @@ export class AgentChatService {
       .catch((): QuestionHookStatus => 'unreadable');
   }
 
+  /**
+   * Backs out of the prompt the session waits at, as the person would at the terminal before doing something else
+   * (ADR 0064). It acts only on a prompt the bottom of the screen shows, while Herdr says Claude is blocked, or says
+   * it works and the prompt is an open question of the session the drawer follows. Otherwise it returns the agent as
+   * it is, or says to answer first wherever typing could land in a prompt (see `#mayTypeInto`). Then it presses Esc
+   * and reads the pane a step apart. Each new prompt, as each question call of a message shows after the last, gets
+   * one Esc, pressed only once the gap since the last Esc has passed and the prompt still shows. It returns once two
+   * reads in a row show no prompt and Claude is at rest; a read that fails counts as neither. It throws when the same
+   * prompt stays, when Claude never comes to rest, when Herdr stops answering after Esc, or after `ESCAPE_DEADLINE_MS`.
+   */
+  async #backOutOfPrompts(key: string, agent: HerdrAgent): Promise<HerdrAgent> {
+    const first = await this.#readPane(agent);
+    const isWaiting =
+      first.kind === 'prompt' &&
+      (agent.status === 'blocked' || (agent.status === 'working' && this.#isOpenQuestionOn(key, first.screen)));
+    if (!isWaiting) {
+      if (!this.#mayTypeInto(key, agent, first)) throw new Error(ChatMessage.blocked);
+      return agent;
+    }
+    const deadline = Date.now() + ESCAPE_DEADLINE_MS;
+    let current = agent;
+    let read: PaneRead = first;
+    let escapedFrom: string | null = null;
+    let escapes = 0;
+    let settledReads = 0;
+    let stayingReads = 0;
+    for (let check = 0; check < ESCAPE_CHECKS && Date.now() < deadline; check += 1) {
+      if (read.kind === 'clear') {
+        const isSettled = isAtRest(current) && !this.#isOpenQuestionOn(key, read.screen);
+        settledReads = isSettled ? settledReads + 1 : 0;
+        if (settledReads >= SETTLED_READS) return current;
+      } else if (read.kind === 'prompt') {
+        settledReads = 0;
+        const isNewPrompt = escapedFrom === null || promptPartOf(read.screen) !== promptPartOf(escapedFrom);
+        const isPressable = isNewPrompt && (escapes === 0 || (await this.#isStillShownAfterGap(current, read.screen)));
+        if (isPressable && escapes >= MAX_ESCAPES) throw new Error(ChatMessage.stillWaiting);
+        if (isPressable) {
+          await this.#pressEscape(current);
+          escapedFrom = read.screen;
+          escapes += 1;
+          stayingReads = 0;
+        } else {
+          stayingReads += 1;
+          if (stayingReads >= STAYING_READS) throw new Error(ChatMessage.stillWaiting);
+        }
+      } else {
+        settledReads = 0;
+      }
+      await this.#pause();
+      current = await this.#readAfterEscape(current);
+      read = await this.#readPane(current);
+    }
+    if (read.kind === 'unreadable') throw new Error(ChatMessage.escapedNotSent);
+    const isStillWaiting = read.kind === 'prompt' || current.status === 'blocked';
+    throw new Error(isStillWaiting ? ChatMessage.stillWaiting : ChatMessage.busy);
+  }
+
+  /**
+   * Whether text may be typed into the pane `agent` runs in, as first read, `read`, with no Esc pressed: never while
+   * Herdr says blocked, while the bottom of the screen shows a prompt, while the screen shows an open question of the
+   * session the drawer follows, whatever its footer, nor when the screen couldn't be read while that session has an
+   * open question, so a message never lands in a prompt the person didn't answer.
+   */
+  #mayTypeInto(key: string, agent: HerdrAgent, read: PaneRead): boolean {
+    if (agent.status === 'blocked' || read.kind === 'prompt') return false;
+    if (read.kind === 'clear') return !this.#isOpenQuestionOn(key, read.screen);
+    const watched = this.#watched?.key === key ? this.#watched : null;
+    return watched === null || openQuestionsOf(this.#entriesOf(watched)).length === 0;
+  }
+
+  /** What the bottom of the pane `agent` runs in shows now, read whatever Herdr says Claude is doing. */
+  async #readPane(agent: HerdrAgent): Promise<PaneRead> {
+    const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+    if (screen === null || screen.trim() === '') return { kind: 'unreadable' };
+    return isPromptShownOn(screen) ? { kind: 'prompt', screen } : { kind: 'clear', screen };
+  }
+
+  /** Whether `screen` shows an open question of the session with `key`, while the drawer follows it (ADR 0063). */
+  #isOpenQuestionOn(key: string, screen: string): boolean {
+    const watched = this.#watched?.key === key ? this.#watched : null;
+    return watched !== null && shownQuestionOf(this.#entriesOf(watched), screen) !== null;
+  }
+
+  /**
+   * Whether the prompt on `screen` still shows, the same, once the gap since the last Esc on the pane has passed,
+   * while Herdr says Claude is blocked or working, so the next Esc lands on it rather than making a double Esc.
+   */
+  async #isStillShownAfterGap(agent: HerdrAgent, screen: string): Promise<boolean> {
+    await this.#waitOutEscapeGap(agent.paneId);
+    const now = await this.#readAfterEscape(agent);
+    if (now.status !== 'blocked' && now.status !== 'working') return false;
+    const shown = await this.#readPane(now);
+    return shown.kind === 'prompt' && promptPartOf(shown.screen) === promptPartOf(screen);
+  }
+
+  /**
+   * Presses Esc in the pane `agent` runs in, never sooner than `escapeGapMs` after the last Esc mboard pressed there,
+   * by any action, so two can't make the double Esc that opens Claude Code's rewind menu (ADR 0064).
+   */
+  async #pressEscape(agent: HerdrAgent): Promise<void> {
+    await this.#waitOutEscapeGap(agent.paneId);
+    try {
+      await this.#sendKeys(agent, ['esc']);
+    } finally {
+      this.#lastEscapeAt.set(agent.paneId, Date.now());
+    }
+  }
+
+  /** Waits until `escapeGapMs` has passed since the last Esc mboard pressed in the pane `paneId`. */
+  async #waitOutEscapeGap(paneId: string): Promise<void> {
+    const last = this.#lastEscapeAt.get(paneId);
+    const left = last === undefined ? 0 : last + this.#options.escapeGapMs - Date.now();
+    if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
+  }
+
+  /** The agent read afresh after Esc was pressed, saying nothing was sent when Herdr doesn't answer. */
+  async #readAfterEscape(agent: HerdrAgent): Promise<HerdrAgent> {
+    let read: HerdrAgent | null;
+    try {
+      read = await this.#options.herdr.get(agent.paneId);
+    } catch {
+      throw new Error(ChatMessage.escapedNotSent);
+    }
+    if (read === null) throw new Error(ChatMessage.gone);
+    return read;
+  }
+
   /** The conversation as the drawer shows it: the transcript's, with the question the hook saw Claude ask. */
   #entriesOf(watched: Watched): ChatEntry[] {
     return withAskedQuestion(watched.entries, watched.asked);
+  }
+
+  /**
+   * What the session is doing as the drawer tells it: blocked while the terminal shows one of its open questions,
+   * though Herdr says it is working, as Herdr may not say so again for a second question call in the same turn
+   * (ADR 0063).
+   */
+  #statusOf(watched: Watched): HerdrAgentStatus | null {
+    const status = watched.agent?.status ?? null;
+    if (status !== 'working' || watched.screen === null) return status;
+    return shownQuestionOf(this.#entriesOf(watched), watched.screen) === null ? status : 'blocked';
+  }
+
+  /**
+   * Whether the session with `key`, run by `agent`, waits on the person: Herdr says so, or, while Herdr says it is
+   * working, the terminal shows one of its open questions now, read afresh rather than from the last poll.
+   */
+  async #isWaitingOnYou(key: string, agent: HerdrAgent): Promise<boolean> {
+    if (agent.status === 'blocked') return true;
+    const watched = this.#watched?.key === key ? this.#watched : null;
+    if (agent.status !== 'working' || watched === null) return false;
+    const entries = this.#entriesOf(watched);
+    if (openQuestionsOf(entries).length === 0) return false;
+    const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+    return screen !== null && shownQuestionOf(entries, screen) !== null;
   }
 
   async #readTranscript(watched: Watched): Promise<void> {
@@ -655,7 +857,10 @@ export class AgentChatService {
       if (agent !== null) this.#noteContinuation(watched, agent);
       watched.agent = agent;
       watched.isHerdrAnswering = true;
-      const screen = agent?.status === 'blocked' ? await herdr.screen(agent.paneId).catch(() => null) : null;
+      const isScreenWanted =
+        agent?.status === 'blocked' ||
+        (agent?.status === 'working' && openQuestionsOf(this.#entriesOf(watched)).length > 0);
+      const screen = agent !== null && isScreenWanted ? await herdr.screen(agent.paneId).catch(() => null) : null;
       watched.screen = screen?.trim() ? screen : null;
     } catch (error) {
       watched.agent = null;
@@ -776,11 +981,12 @@ export class AgentChatService {
         questionHook: null,
       };
     }
+    const status = this.#statusOf(watched);
     return {
       key: watched.key,
       entries: this.#entriesOf(watched),
-      status: watched.agent?.status ?? null,
-      screen: watched.screen,
+      status,
+      screen: status === 'blocked' ? watched.screen : null,
       handoff: this.#handoffs.stageOf(watched.paneId),
       continuedAs: watched.continuedAs,
       isHerdrAnswering: watched.isHerdrAnswering,

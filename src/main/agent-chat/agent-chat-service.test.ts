@@ -1,7 +1,7 @@
 import { appendFile, writeFile } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  openQuestionOf,
+  openQuestionsOf,
   type AgentChatSnapshot,
   type AskedQuestion,
   type QuestionChoice,
@@ -77,6 +77,7 @@ function fakeHerdr(status: HerdrAgentStatus = 'idle') {
       },
       prompt: async (_paneId: string, text: string) => {
         failIfAsked('prompt');
+        if (pane.status === 'blocked') throw new HerdrCommandError('agent_blocked');
         typed.push(text);
         if (!text.startsWith('/')) {
           await appendFile(transcript, line(prompt(`<pasted_content id="p${typed.length}">${text}</pasted_content>`)));
@@ -113,6 +114,46 @@ function record(): AgentSessionRecord {
   };
 }
 
+const RULE = '─'.repeat(60);
+
+/** The bottom of a Claude Code 2.1 pane while Claude works, as Herdr read it, under a numbered list in its text. */
+const WORKING_SCREEN = [
+  'Steps:',
+  '  ❯ 1. Read the file',
+  '    2. Fix it',
+  '· Bootstrapping… (38s · ↓ 3.3k tokens)',
+  RULE,
+  '❯',
+  RULE,
+  '  Opus 5.5 | [█████░░░░░░░░░░░░░░░] 28% | 5h: 18% / 7d: 10%',
+  '  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← 1 agent',
+].join('\n');
+
+/** The bottom of an idle Claude Code 2.1 pane, as Herdr read it, its input box empty after Esc. */
+const IDLE_SCREEN = [
+  '⏺ Declined to answer Claude’s questions:',
+  RULE,
+  '❯',
+  RULE,
+  '  Opus 5.5 | [█░░░░░░░░░░░░░░░░░░░] 9% | 5h: 2% / 7d: 8%',
+  '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent',
+].join('\n');
+
+/** A question Claude Code 2.1 shows at the bottom of its pane, offering `labels`, as Herdr read one. */
+function questionScreen(question: string, labels: readonly string[]): string {
+  const rows = labels.map((label, index) => `  ${index === 0 ? '❯' : ' '} ${index + 1}. ${label}`);
+  return [
+    RULE,
+    '  Ask · Question',
+    '',
+    `  ${question}`,
+    ...rows,
+    `    ${labels.length + 1}. Type something else`,
+    '',
+    '  ↑/↓ to navigate · enter to select · esc to cancel',
+  ].join('\n');
+}
+
 const KEY = () => `${config.root}:${SESSION_ID}`;
 const NEXT_KEY = () => `${config.root}:${NEXT_SESSION_ID}`;
 
@@ -121,10 +162,9 @@ let notices: string[];
 function createService(
   fake: ReturnType<typeof fakeHerdr>,
   recordOf = (key: string) => (key === KEY() ? record() : undefined),
-  extra: Pick<AgentChatServiceOptions, 'askedQuestions' | 'questionHook'> = {},
+  extra: Pick<AgentChatServiceOptions, 'askedQuestions' | 'questionHook' | 'escapeGapMs'> = {},
 ) {
   const chat = new AgentChatService({
-    ...extra,
     herdr: fake.herdr,
     recordOf,
     elapsed: () => elapsed,
@@ -132,6 +172,8 @@ function createService(
     handoffClearTimeoutMs: CLEAR_TIMEOUT_MS,
     handoffStepMs: 60_000,
     answerStepMs: 0,
+    escapeGapMs: 0,
+    ...extra,
   });
   notices = [];
   chat.onNotice((notice) => notices.push(notice));
@@ -335,13 +377,10 @@ describe('AgentChatService', () => {
     expect(fake.typed).toEqual([]);
   });
 
-  it('says why it can’t send to a session outside Herdr, or one blocked at a prompt', async () => {
+  it('says why it can’t send to a session outside Herdr, or one Herdr says is blocked as it types', async () => {
     const outside = fakeHerdr();
     outside.pane.sessionId = 'someone-else';
     await expect(createService(outside).send(KEY(), 'hi')).rejects.toThrow(ChatMessage.notInHerdr);
-
-    const blocked = fakeHerdr('blocked');
-    await expect(createService(blocked).send(KEY(), 'hi')).rejects.toThrow(ChatMessage.blocked);
 
     const racing = fakeHerdr();
     racing.failures.prompt = new HerdrCommandError('agent_blocked');
@@ -717,8 +756,255 @@ describe('AgentChatService', () => {
     await chat.poll();
     const blocked = seen.filter((snapshot) => snapshot.status === 'blocked');
     expect(blocked.length).toBeGreaterThan(0);
-    for (const snapshot of blocked) expect(openQuestionOf(snapshot.entries)?.toolUseId).toBe('toolu_q');
+    for (const snapshot of blocked) expect(openQuestionsOf(snapshot.entries).at(-1)?.toolUseId).toBe('toolu_q');
     chat.close();
+  });
+
+  describe('several question calls in one message (ADR 0063)', () => {
+    const CALL_A_SCREEN =
+      ' Ask  Colour   Size   Submit\n\n Which colour do you prefer?\n❯ 1. Red\n  2. Blue\n  3. Type something else\n\n↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel';
+    const CALL_B_SCREEN = questionScreen('Which fruit?', ['Apple', 'Pear']);
+
+    /** Claude asking `TWO_QUESTIONS` as call A and one question as call B, in the same message. */
+    function askBothLine(): string {
+      const askTwo = JSON.parse(askTwoLine());
+      const call = (id: string, questions: unknown[]) => ({
+        type: 'tool_use',
+        id,
+        name: 'AskUserQuestion',
+        input: { questions },
+      });
+      askTwo.message.content = [
+        call('toolu_a', askTwo.message.content[0].input.questions),
+        call('toolu_b', [
+          {
+            header: 'Fruit',
+            question: 'Which fruit?',
+            multiSelect: false,
+            options: [{ label: 'Apple' }, { label: 'Pear' }],
+          },
+        ]),
+      ];
+      return line(askTwo);
+    }
+
+    const answeredLine = (toolUseId: string) =>
+      line({
+        type: 'user',
+        uuid: `u-${toolUseId}`,
+        timestamp: new Date().toISOString(),
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'answered' }] },
+        toolUseResult: { questions: [], answers: {} },
+      });
+
+    it('answers the first call while the terminal shows it, and refuses the second until it does', async () => {
+      const fake = fakeHerdr('blocked');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = CALL_A_SCREEN;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+      const pick = (toolUseId: string) =>
+        chat.answerQuestion(KEY(), { toolUseId, questionIndex: 0, choice: { kind: 'option', index: 1 } });
+
+      await pick('toolu_a');
+      await expect(pick('toolu_b')).rejects.toThrow(ChatMessage.questionNotShown);
+
+      await appendFile(transcript, answeredLine('toolu_a'));
+      fake.terminal.screen = CALL_B_SCREEN;
+      await pick('toolu_b');
+      await expect(pick('toolu_a')).rejects.toThrow(ChatMessage.questionGone);
+      expect(fake.pressed).toEqual([['2'], ['2']]);
+      chat.close();
+    });
+
+    it('submits the first call at its review step while the second waits behind it', async () => {
+      const fake = fakeHerdr('blocked');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = TWO_QUESTIONS_REVIEW;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+
+      await chat.answerQuestion(KEY(), { toolUseId: 'toolu_a', questionIndex: 2, choice: SUBMIT_SEEN });
+
+      expect(fake.pressed).toEqual([['1']]);
+      chat.close();
+    });
+
+    it('counts the session as waiting while the terminal shows an open question, though Herdr says it is working', async () => {
+      const fake = fakeHerdr('blocked');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = CALL_A_SCREEN;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+      await appendFile(transcript, answeredLine('toolu_a'));
+      fake.pane.status = 'working';
+      fake.terminal.screen = CALL_B_SCREEN;
+
+      await chat.poll();
+      const snapshot = await chat.watch(KEY());
+
+      expect(snapshot).toMatchObject({ status: 'blocked', screen: CALL_B_SCREEN });
+      await chat.answerQuestion(KEY(), {
+        toolUseId: 'toolu_b',
+        questionIndex: 0,
+        choice: { kind: 'option', index: 0 },
+      });
+      await chat.answer(KEY(), ['down'], CALL_B_SCREEN);
+      expect(fake.pressed).toEqual([['1'], ['down']]);
+      expect(fake.typed).toEqual([]);
+      chat.close();
+    });
+
+    it('reads the terminal afresh before pressing Esc while Herdr says Claude works', async () => {
+      const fake = fakeHerdr('blocked');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = CALL_A_SCREEN;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+      await appendFile(transcript, answeredLine('toolu_a'));
+      fake.pane.status = 'working';
+      fake.terminal.screen = '✻ Thinking…';
+      await chat.poll();
+
+      fake.terminal.screen = CALL_B_SCREEN;
+      await chat.poll();
+      fake.terminal.screen = '✻ Thinking…';
+      await expect(chat.answer(KEY(), ['esc'], CALL_B_SCREEN)).rejects.toThrow(ChatMessage.notBlocked);
+      await expect(
+        chat.answerQuestion(KEY(), { toolUseId: 'toolu_b', questionIndex: 0, choice: { kind: 'decline' } }),
+      ).rejects.toThrow(ChatMessage.notBlocked);
+      expect(fake.pressed).toEqual([]);
+      chat.close();
+    });
+
+    it('presses Esc before a message when a fresh read shows a question the last poll didn’t', async () => {
+      const fake = fakeHerdr('blocked');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = CALL_A_SCREEN;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+      await appendFile(transcript, answeredLine('toolu_a'));
+      fake.pane.status = 'working';
+      fake.terminal.screen = '✻ Thinking…';
+      await chat.poll();
+      fake.terminal.screen = CALL_B_SCREEN;
+      backsOutOnEsc(fake);
+
+      await chat.send(KEY(), 'hello');
+
+      expect(fake.pressed).toEqual([['esc']]);
+      expect(fake.typed).toEqual(['hello']);
+      chat.close();
+    });
+
+    it('types nothing into an open question the drawer shows, though its footer isn’t one mboard reads', async () => {
+      const fake = fakeHerdr('blocked');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = CALL_A_SCREEN;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+      await appendFile(transcript, answeredLine('toolu_a'));
+      fake.pane.status = 'working';
+      await chat.poll();
+
+      for (const shown of [
+        CALL_B_SCREEN.replace(' · esc to cancel', ''),
+        CALL_B_SCREEN.replace('esc to cancel', 'esc\n  to\n  cancel'),
+      ]) {
+        fake.terminal.screen = shown;
+        await expect(chat.send(KEY(), 'hello')).rejects.toThrow(ChatMessage.blocked);
+      }
+      fake.herdr.screen = async () => {
+        throw new HerdrCommandError('timeout');
+      };
+      await expect(chat.send(KEY(), 'hello')).rejects.toThrow(ChatMessage.blocked);
+      expect(fake.pressed).toEqual([]);
+      expect(fake.typed).toEqual([]);
+      chat.close();
+    });
+
+    it('never counts an idle session as waiting, but types nothing into a prompt the terminal shows', async () => {
+      const fake = fakeHerdr('idle');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = CALL_A_SCREEN;
+      const chat = createService(fake);
+
+      const snapshot = await chat.watch(KEY());
+
+      expect(snapshot).toMatchObject({ status: 'idle', screen: null });
+      await expect(chat.send(KEY(), 'hello')).rejects.toThrow(ChatMessage.blocked);
+      expect(fake.pressed).toEqual([]);
+      expect(fake.typed).toEqual([]);
+      fake.terminal.screen = IDLE_SCREEN;
+      await chat.send(KEY(), 'hello');
+      expect(fake.typed).toEqual(['hello']);
+      chat.close();
+    });
+
+    it('answers neither call when the terminal could be showing either', async () => {
+      const fake = fakeHerdr('blocked');
+      const askTwice = JSON.parse(askBothLine());
+      askTwice.message.content[0] = { ...askTwice.message.content[1], id: 'toolu_b_again' };
+      await appendFile(transcript, line(askTwice));
+      fake.terminal.screen = CALL_B_SCREEN;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+
+      await expect(
+        chat.answerQuestion(KEY(), { toolUseId: 'toolu_b', questionIndex: 0, choice: { kind: 'option', index: 0 } }),
+      ).rejects.toThrow(ChatMessage.questionNotShown);
+      expect(fake.pressed).toEqual([]);
+      chat.close();
+    });
+
+    it('shows the question the hook saw that the terminal shows, of several it saved', async () => {
+      const fake = fakeHerdr('blocked');
+      fake.terminal.screen = CALL_B_SCREEN;
+      const question = (toolUseId: string, text: string): AskedQuestion => ({
+        sessionId: SESSION_ID,
+        toolUseId,
+        questions: [
+          {
+            header: 'Fruit',
+            question: text,
+            isMultiSelect: false,
+            options: [
+              { label: 'Apple', description: null },
+              { label: 'Pear', description: null },
+            ],
+          },
+        ],
+      });
+      const saved = [question('toolu_shown', 'Which fruit?'), question('toolu_later', 'Which other fruit?')];
+      const chat = createService(fake, undefined, {
+        askedQuestions: { open: async () => saved, sweep: async () => undefined },
+      });
+
+      const snapshot = await chat.watch(KEY());
+
+      expect(openQuestionsOf(snapshot.entries).map((entry) => entry.toolUseId)).toEqual(['toolu_shown']);
+      await chat.answerQuestion(KEY(), {
+        toolUseId: 'toolu_shown',
+        questionIndex: 0,
+        choice: { kind: 'option', index: 1 },
+      });
+      expect(fake.pressed).toEqual([['2']]);
+      chat.close();
+    });
+
+    it('goes by Herdr again once the terminal shows none of the open questions', async () => {
+      const fake = fakeHerdr('working');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = '✻ Thinking…';
+      const chat = createService(fake);
+
+      const snapshot = await chat.watch(KEY());
+      await chat.poll();
+
+      expect((await chat.watch(KEY())).status).toBe('working');
+      expect(snapshot.status).toBe('working');
+      chat.close();
+    });
   });
 
   it('answers a long question whose start has scrolled off the top of the terminal', async () => {
@@ -749,7 +1035,7 @@ describe('AgentChatService', () => {
         elapsed: () => elapsed,
         askedQuestionsSweepMs: 1000,
         askedQuestions: {
-          latest: async () => null,
+          open: async () => [],
           sweep: async () => {
             sweeps += 1;
           },
@@ -787,9 +1073,9 @@ describe('AgentChatService', () => {
     const lookedUp: string[] = [];
     const chat = createService(fake, undefined, {
       askedQuestions: {
-        latest: async (sessionId, isInTranscript) => {
+        open: async (sessionId, isInTranscript) => {
           lookedUp.push(sessionId);
-          return isInTranscript(asked.toolUseId) ? null : asked;
+          return isInTranscript(asked.toolUseId) ? [] : [asked];
         },
         sweep: async () => undefined,
       },
@@ -798,7 +1084,7 @@ describe('AgentChatService', () => {
     const snapshot = await chat.watch(KEY());
 
     expect(lookedUp).toEqual([SESSION_ID]);
-    expect(openQuestionOf(snapshot.entries)).toMatchObject({ toolUseId: 'toolu_q', questions: asked.questions });
+    expect(openQuestionsOf(snapshot.entries)).toMatchObject([{ toolUseId: 'toolu_q', questions: asked.questions }]);
     await chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 0, choice: { kind: 'option', index: 1 } });
     expect(fake.pressed).toEqual([['2']]);
 
@@ -817,14 +1103,14 @@ describe('AgentChatService', () => {
     const asked: AskedQuestion = { sessionId: SESSION_ID, toolUseId: 'toolu_q', questions: TWO_QUESTIONS };
     const chat = createService(fake, undefined, {
       askedQuestions: {
-        latest: async (_sessionId, isInTranscript) => (isInTranscript(asked.toolUseId) ? null : asked),
+        open: async (_sessionId, isInTranscript) => (isInTranscript(asked.toolUseId) ? [] : [asked]),
         sweep: async () => undefined,
       },
     });
 
     const snapshot = await chat.watch(KEY());
 
-    expect(openQuestionOf(snapshot.entries)).toMatchObject({ toolUseId: 'toolu_q', questions: TWO_QUESTIONS });
+    expect(openQuestionsOf(snapshot.entries)).toMatchObject([{ toolUseId: 'toolu_q', questions: TWO_QUESTIONS }]);
     await chat.answerQuestion(KEY(), { toolUseId: 'toolu_q', questionIndex: 2, choice: SUBMIT_SEEN });
     expect(fake.pressed).toEqual([['1']]);
     chat.close();
@@ -848,12 +1134,12 @@ describe('AgentChatService', () => {
       ],
     };
     const chat = createService(fake, undefined, {
-      askedQuestions: { latest: async () => leftOver, sweep: async () => undefined },
+      askedQuestions: { open: async () => [leftOver], sweep: async () => undefined },
     });
 
     const snapshot = await chat.watch(KEY());
 
-    expect(openQuestionOf(snapshot.entries)).toBeNull();
+    expect(openQuestionsOf(snapshot.entries)).toEqual([]);
     await expect(
       chat.answerQuestion(KEY(), { toolUseId: 'toolu_old', questionIndex: 0, choice: { kind: 'option', index: 0 } }),
     ).rejects.toThrow(ChatMessage.questionGone);
@@ -861,23 +1147,31 @@ describe('AgentChatService', () => {
     chat.close();
   });
 
-  it('asks the question hook only while blocked with no open question in the transcript', async () => {
+  it('asks the question hook only while the terminal shows a prompt no open question in the transcript accounts for', async () => {
     const fake = fakeHerdr('working');
     const lookedUp: string[] = [];
     const chat = createService(fake, undefined, {
       askedQuestions: {
-        latest: async (sessionId) => {
+        open: async (sessionId) => {
           lookedUp.push(sessionId);
-          return null;
+          return [];
         },
         sweep: async () => undefined,
       },
     });
     await chat.watch(KEY());
+    expect(lookedUp).toEqual([]);
+
     fake.pane.status = 'blocked';
+    fake.terminal.screen = 'Which layout?\n❯ 1. City\n  2. HQ\n  3. Type something else';
     await appendFile(transcript, askLine('Which layout?', ['City', 'HQ']));
     await chat.poll();
+    await chat.poll();
     expect(lookedUp).toEqual([]);
+
+    fake.terminal.screen = 'Do you want to proceed?\n❯ 1. Yes\n  2. No';
+    await chat.poll();
+    expect(lookedUp).toEqual([SESSION_ID]);
     chat.close();
   });
 
@@ -940,6 +1234,7 @@ describe('AgentChatService', () => {
     await chat.command(KEY(), 'clear');
     expect(fake.typed).toEqual(['/compact', '/clear']);
     fake.pane.status = 'working';
+    fake.terminal.screen = WORKING_SCREEN;
     await expect(chat.command(KEY(), 'clear')).rejects.toThrow(ChatMessage.busy);
     fake.pane.status = 'unknown';
     await expect(chat.command(KEY(), 'clear')).rejects.toThrow(ChatMessage.busy);
@@ -964,6 +1259,312 @@ describe('AgentChatService', () => {
 
   it('refuses to follow a session that has ended', async () => {
     await expect(createService(fakeHerdr(), () => undefined).watch(KEY())).rejects.toThrow(ChatMessage.gone);
+  });
+});
+
+/** Has the fake terminal back out of its prompt on Esc, as Claude Code does, leaving Claude `after`. */
+function backsOutOnEsc(fake: ReturnType<typeof fakeHerdr>, after: HerdrAgentStatus = 'idle'): void {
+  fake.terminal.onKeys = (keys) => {
+    if (keys[0] !== 'esc') return;
+    fake.pane.status = after;
+    fake.terminal.screen = IDLE_SCREEN;
+  };
+}
+
+describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
+  const QUESTION_SCREEN = questionScreen('Which layout?', ['City', 'HQ']);
+  const FRUIT_SCREEN = questionScreen('Which fruit?', ['Apple', 'Pear']);
+
+  it('presses Esc to back out of the prompt, then sends the message', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = QUESTION_SCREEN;
+    backsOutOnEsc(fake);
+    const chat = createService(fake);
+
+    await chat.send(KEY(), 'do this instead');
+
+    expect(fake.pressed).toEqual([['esc']]);
+    expect(fake.typed).toEqual(['do this instead']);
+  });
+
+  it('presses Esc, then clears, compacts or hands off once Claude is idle', async () => {
+    for (const command of ['clear', 'compact'] as const) {
+      const fake = fakeHerdr('blocked');
+      fake.terminal.screen = QUESTION_SCREEN;
+      backsOutOnEsc(fake);
+      await createService(fake).command(KEY(), command);
+      expect(fake.pressed).toEqual([['esc']]);
+      expect(fake.typed).toEqual([`/${command}`]);
+    }
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = QUESTION_SCREEN;
+    backsOutOnEsc(fake);
+    await createService(fake).command(KEY(), 'handoff');
+    expect(fake.pressed).toEqual([['esc']]);
+    expect(fake.typed).toEqual([HANDOFF_PROMPT]);
+  });
+
+  it('waits for Claude to go idle after Esc before clearing, and says so when it stays busy', async () => {
+    const settling = fakeHerdr('blocked');
+    settling.terminal.screen = QUESTION_SCREEN;
+    let reads = 0;
+    settling.terminal.onKeys = () => {
+      settling.pane.status = 'working';
+      settling.terminal.screen = '✻ Interrupting…';
+    };
+    const herdrGet = settling.herdr.get;
+    settling.herdr.get = async (paneId: string) => {
+      reads += 1;
+      if (reads === 4) settling.pane.status = 'idle';
+      return herdrGet(paneId);
+    };
+    await createService(settling).command(KEY(), 'clear');
+    expect(settling.pressed).toEqual([['esc']]);
+    expect(settling.typed).toEqual(['/clear']);
+
+    const busy = fakeHerdr('blocked');
+    busy.terminal.screen = QUESTION_SCREEN;
+    backsOutOnEsc(busy, 'working');
+    await expect(createService(busy).command(KEY(), 'clear')).rejects.toThrow(ChatMessage.busy);
+    expect(busy.typed).toEqual([]);
+  });
+
+  it('presses Esc once for each prompt in turn, as each question call of a message shows after the last', async () => {
+    const fake = fakeHerdr('blocked');
+    const prompts = [QUESTION_SCREEN, FRUIT_SCREEN];
+    fake.terminal.screen = prompts[0] ?? '';
+    fake.terminal.onKeys = () => {
+      prompts.shift();
+      fake.terminal.screen = prompts[0] ?? IDLE_SCREEN;
+      if (prompts.length === 0) fake.pane.status = 'idle';
+    };
+
+    await createService(fake).command(KEY(), 'clear');
+
+    expect(fake.pressed).toEqual([['esc'], ['esc']]);
+    expect(fake.typed).toEqual(['/clear']);
+  });
+
+  it('presses Esc only once on a prompt that stays, and says Claude still waits rather than typing into it', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = QUESTION_SCREEN;
+
+    await expect(createService(fake).send(KEY(), 'hi')).rejects.toThrow(ChatMessage.stillWaiting);
+    await expect(createService(fake).command(KEY(), 'clear')).rejects.toThrow(ChatMessage.stillWaiting);
+
+    expect(fake.pressed).toEqual([['esc'], ['esc']]);
+    expect(fake.typed).toEqual([]);
+  });
+
+  it('presses Esc once, and waits to type, while Herdr still says blocked after it as the input box shows', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = QUESTION_SCREEN;
+    fake.terminal.onKeys = () => {
+      fake.terminal.screen = IDLE_SCREEN;
+    };
+    const herdrGet = fake.herdr.get;
+    let reads = 0;
+    fake.herdr.get = async (paneId: string) => {
+      reads += 1;
+      if (reads === 5) fake.pane.status = 'idle';
+      return herdrGet(paneId);
+    };
+
+    await createService(fake).send(KEY(), 'hi');
+
+    expect(fake.pressed).toEqual([['esc']]);
+    expect(fake.typed).toEqual(['hi']);
+  });
+
+  it('presses no Esc when Herdr says blocked but the screen shows no prompt, saying to answer first', async () => {
+    for (const shown of [WORKING_SCREEN, '', IDLE_SCREEN]) {
+      const fake = fakeHerdr('blocked');
+      fake.terminal.screen = shown;
+      const chat = createService(fake);
+      await expect(chat.send(KEY(), 'hi')).rejects.toThrow(ChatMessage.blocked);
+      await expect(chat.command(KEY(), 'clear')).rejects.toThrow(ChatMessage.blocked);
+      expect(fake.pressed).toEqual([]);
+      expect(fake.typed).toEqual([]);
+    }
+  });
+
+  it('presses Esc at most eight times, then says Claude still waits', async () => {
+    const fake = fakeHerdr('blocked');
+    let shown = 0;
+    const promptNumber = (number: number) => questionScreen(`Question ${'abcdefghijk'.charAt(number)}?`, ['Yes', 'No']);
+    fake.terminal.screen = promptNumber(shown);
+    fake.terminal.onKeys = () => {
+      shown += 1;
+      fake.terminal.screen = promptNumber(shown);
+    };
+
+    await expect(createService(fake).command(KEY(), 'clear')).rejects.toThrow(ChatMessage.stillWaiting);
+
+    expect(fake.pressed).toHaveLength(8);
+    expect(fake.typed).toEqual([]);
+  });
+
+  it('backs out of a second question call Herdr says Claude works on, though the drawer follows another session', async () => {
+    const fake = fakeHerdr('blocked');
+    const prompts = [QUESTION_SCREEN, FRUIT_SCREEN];
+    fake.terminal.screen = prompts[0] ?? '';
+    fake.terminal.onKeys = () => {
+      prompts.shift();
+      fake.terminal.screen = prompts[0] ?? IDLE_SCREEN;
+      fake.pane.status = prompts.length === 0 ? 'idle' : 'working';
+    };
+
+    await createService(fake).command(KEY(), 'clear');
+
+    expect(fake.pressed).toEqual([['esc'], ['esc']]);
+    expect(fake.typed).toEqual(['/clear']);
+  });
+
+  it('types nothing while a read between two prompts shows neither', async () => {
+    const fake = fakeHerdr('blocked');
+    const next = FRUIT_SCREEN;
+    fake.terminal.screen = QUESTION_SCREEN;
+    let escapes = 0;
+    fake.terminal.onKeys = () => {
+      escapes += 1;
+      fake.pane.status = escapes === 1 ? 'working' : 'idle';
+      fake.terminal.screen = escapes === 1 ? WORKING_SCREEN : IDLE_SCREEN;
+    };
+    const herdrGet = fake.herdr.get;
+    let reads = 0;
+    fake.herdr.get = async (paneId: string) => {
+      reads += 1;
+      if (reads === 3) fake.terminal.screen = next;
+      return herdrGet(paneId);
+    };
+
+    await createService(fake).send(KEY(), 'do this instead');
+
+    expect(fake.pressed).toEqual([['esc'], ['esc']]);
+    expect(fake.typed).toEqual(['do this instead']);
+  });
+
+  it('says nothing was sent when Herdr stops answering after Esc, and that the session ended when it has', async () => {
+    const failing = fakeHerdr('blocked');
+    failing.terminal.screen = QUESTION_SCREEN;
+    failing.herdr.get = async () => {
+      throw new HerdrCommandError('timeout');
+    };
+    await expect(createService(failing).send(KEY(), 'hi')).rejects.toThrow(ChatMessage.escapedNotSent);
+
+    const gone = fakeHerdr('blocked');
+    gone.terminal.screen = QUESTION_SCREEN;
+    gone.herdr.get = async () => null;
+    await expect(createService(gone).send(KEY(), 'hi')).rejects.toThrow(ChatMessage.gone);
+    expect(failing.typed).toEqual([]);
+    expect(gone.typed).toEqual([]);
+  });
+
+  it('presses one Esc when the input box shows below a prompt quoted in Claude’s text, while Herdr still says blocked', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = QUESTION_SCREEN;
+    fake.terminal.onKeys = () => {
+      fake.terminal.screen = `${QUESTION_SCREEN}\n${IDLE_SCREEN}`;
+    };
+    const herdrGet = fake.herdr.get;
+    let reads = 0;
+    fake.herdr.get = async (paneId: string) => {
+      reads += 1;
+      if (reads === 4) fake.pane.status = 'idle';
+      return herdrGet(paneId);
+    };
+
+    await createService(fake).command(KEY(), 'clear');
+
+    expect(fake.pressed).toEqual([['esc']]);
+    expect(fake.typed).toEqual(['/clear']);
+  });
+
+  it('refuses, pressing nothing, when Herdr says Claude works but a prompt the drawer can’t place shows', async () => {
+    const fake = fakeHerdr('working');
+    fake.terminal.screen = FRUIT_SCREEN;
+    const chat = createService(fake);
+
+    await expect(chat.send(KEY(), 'hi')).rejects.toThrow(ChatMessage.blocked);
+    await expect(chat.command(KEY(), 'clear')).rejects.toThrow(ChatMessage.blocked);
+
+    expect(fake.pressed).toEqual([]);
+    expect(fake.typed).toEqual([]);
+  });
+
+  it('types nothing while the screen can’t be read after Esc, though the prompt may still be there', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = QUESTION_SCREEN;
+    let escaped = false;
+    fake.terminal.onKeys = () => {
+      escaped = true;
+      fake.pane.status = 'idle';
+    };
+    fake.herdr.screen = async () => {
+      if (escaped) throw new HerdrCommandError('timeout');
+      return fake.terminal.screen;
+    };
+
+    await expect(createService(fake).send(KEY(), 'hi')).rejects.toThrow(ChatMessage.escapedNotSent);
+
+    expect(fake.pressed).toEqual([['esc']]);
+    expect(fake.typed).toEqual([]);
+  });
+
+  it('presses no second Esc when the next prompt is gone by the end of the wait between them', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = QUESTION_SCREEN;
+    fake.terminal.onKeys = () => {
+      fake.pane.status = 'working';
+      fake.terminal.screen = FRUIT_SCREEN;
+    };
+    const herdrGet = fake.herdr.get;
+    let reads = 0;
+    fake.herdr.get = async (paneId: string) => {
+      reads += 1;
+      if (reads === 2) {
+        fake.pane.status = 'idle';
+        fake.terminal.screen = IDLE_SCREEN;
+      }
+      return herdrGet(paneId);
+    };
+
+    await createService(fake).command(KEY(), 'clear');
+
+    expect(fake.pressed).toEqual([['esc']]);
+    expect(fake.typed).toEqual(['/clear']);
+  });
+
+  it('keeps Esc presses on a pane the gap apart, across actions', async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeHerdr('blocked');
+      fake.terminal.screen = QUESTION_SCREEN;
+      const chat = createService(fake, undefined, { escapeGapMs: 1500 });
+      await chat.answer(KEY(), ['esc'], QUESTION_SCREEN);
+      backsOutOnEsc(fake);
+
+      const sending = chat.send(KEY(), 'hi');
+      await vi.advanceTimersByTimeAsync(1400);
+      expect(fake.pressed).toEqual([['esc']]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(fake.pressed).toEqual([['esc'], ['esc']]);
+      await vi.advanceTimersByTimeAsync(1000);
+      await sending;
+      expect(fake.typed).toEqual(['hi']);
+      chat.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never presses Esc for a session that isn’t waiting', async () => {
+    const fake = fakeHerdr('working');
+    fake.terminal.screen = WORKING_SCREEN;
+    const chat = createService(fake);
+    await chat.send(KEY(), 'queued');
+    await expect(chat.command(KEY(), 'clear')).rejects.toThrow(ChatMessage.busy);
+    expect(fake.pressed).toEqual([]);
   });
 });
 
