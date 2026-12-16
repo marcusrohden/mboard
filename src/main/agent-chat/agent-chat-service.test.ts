@@ -162,10 +162,9 @@ let notices: string[];
 function createService(
   fake: ReturnType<typeof fakeHerdr>,
   recordOf = (key: string) => (key === KEY() ? record() : undefined),
-  extra: Pick<AgentChatServiceOptions, 'askedQuestions' | 'questionHook'> = {},
+  extra: Pick<AgentChatServiceOptions, 'askedQuestions' | 'questionHook' | 'escapeGapMs'> = {},
 ) {
   const chat = new AgentChatService({
-    ...extra,
     herdr: fake.herdr,
     recordOf,
     elapsed: () => elapsed,
@@ -174,6 +173,7 @@ function createService(
     handoffStepMs: 60_000,
     answerStepMs: 0,
     escapeGapMs: 0,
+    ...extra,
   });
   notices = [];
   chat.onNotice((notice) => notices.push(notice));
@@ -897,6 +897,32 @@ describe('AgentChatService', () => {
       chat.close();
     });
 
+    it('types nothing into an open question the drawer shows, though its footer isn’t one mboard reads', async () => {
+      const fake = fakeHerdr('blocked');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = CALL_A_SCREEN;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+      await appendFile(transcript, answeredLine('toolu_a'));
+      fake.pane.status = 'working';
+      await chat.poll();
+
+      for (const shown of [
+        CALL_B_SCREEN.replace(' · esc to cancel', ''),
+        CALL_B_SCREEN.replace('esc to cancel', 'esc\n  to\n  cancel'),
+      ]) {
+        fake.terminal.screen = shown;
+        await expect(chat.send(KEY(), 'hello')).rejects.toThrow(ChatMessage.blocked);
+      }
+      fake.herdr.screen = async () => {
+        throw new HerdrCommandError('timeout');
+      };
+      await expect(chat.send(KEY(), 'hello')).rejects.toThrow(ChatMessage.blocked);
+      expect(fake.pressed).toEqual([]);
+      expect(fake.typed).toEqual([]);
+      chat.close();
+    });
+
     it('never counts an idle session as waiting, but types nothing into a prompt the terminal shows', async () => {
       const fake = fakeHerdr('idle');
       await appendFile(transcript, askBothLine());
@@ -1479,7 +1505,7 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
       return fake.terminal.screen;
     };
 
-    await expect(createService(fake).send(KEY(), 'hi')).rejects.toThrow(ChatMessage.stillWaiting);
+    await expect(createService(fake).send(KEY(), 'hi')).rejects.toThrow(ChatMessage.escapedNotSent);
 
     expect(fake.pressed).toEqual([['esc']]);
     expect(fake.typed).toEqual([]);
@@ -1507,6 +1533,29 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
 
     expect(fake.pressed).toEqual([['esc']]);
     expect(fake.typed).toEqual(['/clear']);
+  });
+
+  it('keeps Esc presses on a pane the gap apart, across actions', async () => {
+    vi.useFakeTimers();
+    try {
+      const fake = fakeHerdr('blocked');
+      fake.terminal.screen = QUESTION_SCREEN;
+      const chat = createService(fake, undefined, { escapeGapMs: 1500 });
+      await chat.answer(KEY(), ['esc'], QUESTION_SCREEN);
+      backsOutOnEsc(fake);
+
+      const sending = chat.send(KEY(), 'hi');
+      await vi.advanceTimersByTimeAsync(1400);
+      expect(fake.pressed).toEqual([['esc']]);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(fake.pressed).toEqual([['esc'], ['esc']]);
+      await vi.advanceTimersByTimeAsync(1000);
+      await sending;
+      expect(fake.typed).toEqual(['hi']);
+      chat.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('never presses Esc for a session that isn’t waiting', async () => {

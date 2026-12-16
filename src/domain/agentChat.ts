@@ -436,7 +436,7 @@ export function promptRowCount(screen: string): number {
   return Math.min(count, MAX_ROW_COUNT);
 }
 
-const PROMPT_FOOTER = /esc to cancel/i;
+const PROMPT_FOOTER = /esc to\s+cancel\s*$/i;
 const WORKING_HINT = /to interrupt/i;
 const RULE = /^\s*─{8,}\s*$/u;
 const CURSOR = '❯';
@@ -451,17 +451,18 @@ function filledLines(screen: string): string[] {
 
 /**
  * Whether `screen` shows one of Claude Code's prompts waiting on the person, by its own evidence at the bottom of the
- * screen, where Claude Code draws its prompts: the last line is a prompt's keys hint, ending in "esc to cancel", with
- * the cursor on a row above it, below the last rule Claude Code draws. Claude Code's input box, whose cursor is the
+ * screen, where Claude Code draws its prompts: the screen ends with a prompt's keys hint, ending in "esc to cancel",
+ * which a narrow pane may wrap onto two lines, with the cursor on a row above it, below the last rule Claude Code draws. Claude Code's input box, whose cursor is the
  * same glyph, ends with its mode line instead, as does a turn under way, which says "esc to interrupt"; and a prompt
  * quoted higher up, in Claude's text or a tool's output, isn't at the bottom (ADR 0064).
  */
 export function isPromptShownOn(screen: string): boolean {
   const lines = filledLines(screen);
-  const footer = lines.at(-1);
-  if (footer === undefined || !PROMPT_FOOTER.test(footer) || WORKING_HINT.test(footer)) return false;
+  const last = lines.at(-1);
+  const footer = lines.slice(-2).join(' ');
+  if (last === undefined || WORKING_HINT.test(last) || !PROMPT_FOOTER.test(footer)) return false;
   const lastRule = lines.findLastIndex((line) => RULE.test(line));
-  return lines.slice(lastRule + 1, -1).some((line) => line.trimStart().startsWith(CURSOR));
+  return lines.slice(lastRule + 1).some((line) => line.trimStart().startsWith(CURSOR));
 }
 
 /**

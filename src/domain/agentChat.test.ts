@@ -572,6 +572,9 @@ describe('isPromptShownOn', () => {
     expect(isPromptShownOn(CALL_A_SCREEN)).toBe(true);
     expect(isPromptShownOn(CALL_A_REVIEW)).toBe(true);
     expect(isPromptShownOn(`${QUESTION_PANE}\n\n   `)).toBe(true);
+    const wrapped = QUESTION_PANE.replace(' · esc to cancel', ' · esc to\n  cancel');
+    expect(isPromptShownOn(wrapped)).toBe(true);
+    expect(isPromptShownOn(QUESTION_PANE.replace('esc to cancel', 'esc to cancel · more'))).toBe(false);
   });
 
   it('sees none at the input box, even with a numbered draft, nor while Claude works, nor in an empty read', () => {
