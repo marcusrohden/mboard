@@ -81,7 +81,7 @@ Terms used across mboard's code, specs and tickets. Use these words; avoid the l
 - **Default agent folder**: the folder, set for each profile in Settings, that new agents start in, such as the person's projects folder. Their first message is empty until the person writes it (ADR 0030, ADR 0057). _Avoid_: workspace, root.
 - **Start agent**: the button on a task still being worked on that opens New agent for it; once the agent has its message, the task moves to In progress (ADR 0030).
 - **Waiting on you**: an agent Claude Code says is waiting, or whose question to the person is still open. The Agents button shows a dot while one is (ADR 0030). _Avoid_: blocked, pending.
-- **Clear context**: running `/clear` in an agent from its card, so it starts its context afresh (ADR 0030). _Avoid_: reset, restart.
+- **Clear context**: running `/clear` in an agent from its card, so it starts its context afresh (ADR 0030). While the agent waits on the person, Esc declines what it asked first (ADR 0064). _Avoid_: reset, restart.
 - **Docker overlay**: the small box in the agents scene's top right corner with an icon per running Docker container (ADR 0031, replacing the Docker pool of ADR 0030). _Avoid_: container view, Docker pool.
 - **HQ**: the agents city as a top-down room, with a **station** for each stage (ADR 0028). _Avoid_: office view, map.
 - **Station**: the desk, corner or annex in the HQ for one stage, named on a pill such as RESEARCHING, or COFFEE BREAK - IDLE for the idle one. _Avoid_: workstation, district (that's the street's).

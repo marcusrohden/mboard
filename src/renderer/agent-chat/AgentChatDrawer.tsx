@@ -118,6 +118,9 @@ const COMMANDS: Readonly<Record<ChatCommand, { label: string; title: string; mes
   },
 };
 
+/** What a command does first while Claude waits on the person (ADR 0064). */
+const WAITING_FIRST = 'Claude is waiting on you, so this presses Esc first, declining what it asked.';
+
 interface AgentChatDrawerProps {
   chatKey: string;
   session: AgentSession | undefined;
@@ -338,8 +341,9 @@ export function AgentChatDrawer({
 
   const isHandingOff = chat?.handoff != null;
   const hasCleared = chat?.handoff === 'clearing' || chat?.handoff === 'continuing';
-  const canSend = status !== null && status !== 'blocked' && !isHandingOff;
-  const canCommand = (status === 'idle' || status === 'done') && !isHandingOff && inFlight === null;
+  const canSend = status !== null && !isHandingOff;
+  const canCommand =
+    (status === 'idle' || status === 'done' || status === 'blocked') && !isHandingOff && inFlight === null;
   const name = session?.label ?? 'Agent';
   return (
     <aside
@@ -462,7 +466,9 @@ export function AgentChatDrawer({
       {confirming !== null && (
         <ConfirmDialog
           title={COMMANDS[confirming].title}
-          message={COMMANDS[confirming].message}
+          message={
+            status === 'blocked' ? `${WAITING_FIRST} ${COMMANDS[confirming].message}` : COMMANDS[confirming].message
+          }
           confirmLabel={COMMANDS[confirming].confirm}
           onCancel={() => setConfirming(null)}
           onConfirm={() => {

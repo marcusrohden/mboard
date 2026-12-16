@@ -86,6 +86,10 @@ const DEFAULTS = {
     setUp: async (): Promise<QuestionHookSetup> => ({ added: [], failed: [] }),
   },
 };
+/** How many times to read the pane, a step apart, for Claude Code to stop waiting after Esc before giving up. */
+const ESCAPE_CHECKS = 40;
+/** The most times Esc is pressed to back out of prompts in turn, as each question call of a message shows after the last. */
+const MAX_ESCAPES = 8;
 /** How often to read again whether the followed session's profile runs the question hook, in milliseconds. */
 const QUESTION_HOOK_CHECK_MS = 30_000;
 const MAX_CONTINUATIONS = 16;
@@ -94,6 +98,7 @@ export const ChatMessage = {
   notInHerdr: "This session doesn't run in Herdr, so mboard can only show it. Open it in its terminal to reply.",
   gone: 'That session has ended.',
   blocked: 'Claude is waiting at a prompt in the terminal. Answer it first.',
+  stillWaiting: 'Claude is still waiting at a prompt after Esc. Answer it in the terminal first.',
   busy: 'Wait for Claude to finish its turn first.',
   notWorking: "Claude isn't mid-turn, so there's nothing to stop.",
   notBlocked: "Claude isn't waiting at a prompt any more.",
@@ -157,6 +162,11 @@ function sameScreen(one: string, other: string): boolean {
       .join('\n')
       .trimEnd();
   return steady(one) === steady(other);
+}
+
+/** Whether Claude is at rest, so a command such as `/clear` can run: idle, or done with its turn. */
+function isAtRest(agent: HerdrAgent): boolean {
+  return agent.status === 'idle' || agent.status === 'done';
 }
 
 /** The key that types the digit `digit`, from 1 to 9: how the terminal's question prompt picks a row. */
@@ -266,7 +276,10 @@ export class AgentChatService {
     this.#release();
   }
 
-  /** Sends `text` as the person's next message. Claude Code queues it when Claude is mid-turn. */
+  /**
+   * Sends `text` as the person's next message. Claude Code queues it when Claude is mid-turn. While Claude waits at a
+   * prompt, Esc backs out of it first, as the person would at the terminal (ADR 0064).
+   */
   async send(key: string, text: string): Promise<void> {
     const trimmed = text.trim();
     if (trimmed === '') throw new Error(ChatMessage.empty);
@@ -274,8 +287,8 @@ export class AgentChatService {
     if (hasControlCharacters(trimmed)) throw new Error(ChatMessage.controlCharacters);
     await this.#act(key, async (agent) => {
       this.#refuseDuringHandoff(agent);
-      if (await this.#isWaitingOnYou(key, agent)) throw new Error(ChatMessage.blocked);
-      await this.#prompt(agent, trimmed);
+      const ready = await this.#backOutOfPrompts(key, agent, () => true);
+      await this.#prompt(ready, trimmed);
       this.#handoffs.forgetUnsentNote(agent.paneId, agent.sessionId);
     });
   }
@@ -469,15 +482,18 @@ export class AgentChatService {
     await this.#sendKeys(agent, [numberKey(review.submitNumber)]);
   }
 
-  /** Compacts or clears the session's context, or hands off to a fresh session and clears this one. */
+  /**
+   * Compacts or clears the session's context, or hands off to a fresh session and clears this one, once Claude is
+   * idle. While Claude waits at a prompt, Esc backs out of it first (ADR 0064).
+   */
   async command(key: string, command: ChatCommand): Promise<void> {
     await this.#act(key, async (agent) => {
       this.#refuseDuringHandoff(agent);
-      if (await this.#isWaitingOnYou(key, agent)) throw new Error(ChatMessage.blocked);
-      if (agent.status !== 'idle' && agent.status !== 'done') throw new Error(ChatMessage.busy);
-      if (command === 'compact') await this.#prompt(agent, '/compact');
-      if (command === 'clear') await this.#prompt(agent, '/clear');
-      if (command === 'handoff') await this.#startHandoff(key, agent);
+      const ready = await this.#backOutOfPrompts(key, agent, isAtRest);
+      if (!isAtRest(ready)) throw new Error(ChatMessage.busy);
+      if (command === 'compact') await this.#prompt(ready, '/compact');
+      if (command === 'clear') await this.#prompt(ready, '/clear');
+      if (command === 'handoff') await this.#startHandoff(key, ready);
       this.#handoffs.forgetUnsentNote(agent.paneId, agent.sessionId);
     });
   }
@@ -624,6 +640,46 @@ export class AgentChatService {
     watched.questionHook = await questionHook
       .status(watched.record.configDir)
       .catch((): QuestionHookStatus => 'unreadable');
+  }
+
+  /**
+   * Backs out of the prompt the session waits at, as the person would at the terminal before doing something else
+   * (ADR 0064): presses Esc, then reads the pane a step apart until Claude Code stops waiting and `isReady` holds.
+   * Esc is pressed again only on a new prompt, as each question call of a message shows after the last, never twice
+   * on the same screen, where a second Esc could open Claude Code's rewind menu. Returns the agent as last read, at
+   * once when it wasn't waiting; throws when Claude still waits.
+   */
+  async #backOutOfPrompts(
+    key: string,
+    agent: HerdrAgent,
+    isReady: (agent: HerdrAgent) => boolean,
+  ): Promise<HerdrAgent> {
+    if (!(await this.#isWaitingOnYou(key, agent))) return agent;
+    const { herdr } = this.#options;
+    let current = agent;
+    let escapedFrom: string | null = null;
+    let escapes = 0;
+    for (let check = 0; check < ESCAPE_CHECKS; check += 1) {
+      const isWaiting = await this.#isWaitingOnYou(key, current);
+      if (!isWaiting && isReady(current)) return current;
+      if (isWaiting && escapes < MAX_ESCAPES) {
+        const screen = await herdr.screen(current.paneId).catch(() => null);
+        const isNewPrompt = screen !== null && (escapedFrom === null || !sameScreen(screen, escapedFrom));
+        if (isNewPrompt) {
+          await this.#sendKeys(current, ['esc']);
+          escapedFrom = screen;
+          escapes += 1;
+        }
+      }
+      await this.#pause();
+      const read = await herdr.get(current.paneId).catch((error: unknown) => {
+        throw messageOf(error);
+      });
+      if (read === null) throw new Error(ChatMessage.gone);
+      current = read;
+    }
+    if (await this.#isWaitingOnYou(key, current)) throw new Error(ChatMessage.stillWaiting);
+    return current;
   }
 
   /** The conversation as the drawer shows it: the transcript's, with the question the hook saw Claude ask. */

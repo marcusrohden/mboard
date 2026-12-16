@@ -133,9 +133,6 @@ describe('the chat drawer', () => {
       chat({ status: 'blocked', screen: 'Do you want to proceed?\n❯ 1. Yes' }),
     );
     expect(drawer.getByText(/Do you want to proceed\?/)).toBeTruthy();
-    const box = drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
-    expect(box.readOnly).toBe(true);
-    expect(box.getAttribute('aria-disabled')).toBe('true');
     let finish = (): void => undefined;
     fake.api.answerAgentChat.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
     await user.click(drawer.getByRole('button', { name: 'Press 1' }));
@@ -554,6 +551,22 @@ describe('the chat drawer', () => {
     expect(stop.disabled).toBe(true);
     act(() => finish());
     await waitFor(() => expect(stop.disabled).toBe(false));
+  });
+
+  it('sends a message or clears while Claude waits, saying Esc declines what it asked first', async () => {
+    const { drawer, fake, user } = await openChat(
+      chat({ status: 'blocked', screen: 'Do you want to proceed?\n❯ 1. Yes' }),
+    );
+    const box = drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+    expect(box.readOnly).toBe(false);
+    await user.type(box, 'do this instead{Enter}');
+    expect(fake.api.sendAgentChat).toHaveBeenCalledWith(KEY, 'do this instead');
+
+    await user.click(drawer.getByRole('button', { name: 'Clear' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Clear the session?' });
+    expect(within(dialog).getByText(/presses Esc first, declining what it asked/)).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Clear' }));
+    expect(fake.api.commandAgentChat).toHaveBeenCalledWith(KEY, 'clear');
   });
 
   it('hands off after asking, and follows the conversation to the fresh session', async () => {
