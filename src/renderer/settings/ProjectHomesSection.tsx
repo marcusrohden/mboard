@@ -81,7 +81,7 @@ export function ProjectHomesSection() {
                   </code>
                   <Button
                     aria-label={`Choose folder… for ${project}`}
-                    onClick={() => void apply((api) => api.chooseProjectFolder(project))}
+                    onClick={() => void apply((api) => api.chooseProjectFolder(project, null))}
                   >
                     Choose folder…
                   </Button>

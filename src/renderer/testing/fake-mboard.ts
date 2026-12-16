@@ -47,6 +47,7 @@ import type {
   ViewPreferences,
   Preferences,
   ProfileId,
+  ProfileProjects,
   ProfileList,
   ProjectColours,
   ReminderBannerItem,
@@ -91,6 +92,8 @@ export interface FakeMboardOptions {
   profiles?: ProfileList;
   /** The tasks on each inactive profile's board, shown after switching to it. */
   profileTasks?: Record<ProfileId, Task[]>;
+  /** The projects of every profile but the active one, as New agent lists them. None unless set. */
+  profileProjects?: ProfileProjects[];
   now?: string;
   today?: string;
 }
@@ -196,6 +199,8 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     activeProfileId: 'default',
     ...options.agentStart,
   };
+  const namedAgentProfiles =
+    options.agentStart?.profiles === undefined ? null : structuredClone(options.agentStart.profiles);
   let agentSystemPrompt = options.agentSystemPrompt ?? null;
   let agentSettings = options.agentSettings ?? { ...DEFAULT_AGENT_SETTINGS };
   let agentPrompts =
@@ -264,13 +269,12 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
    */
   function agentStartChoices(): AgentStartChoices {
     const profiles =
-      options.agentStart?.profiles ??
+      namedAgentProfiles ??
       profileLibrary.profiles.map(({ id, name }) => ({
         id,
         name,
         claudeConfigDir: id === profileLibrary.activeId ? agentStart.claudeConfigDir : null,
-        projectFolders:
-          id === profileLibrary.activeId ? Object.values(agentStart.projects).map((home) => home.folder) : [],
+        projects: id === profileLibrary.activeId ? agentStart.projects : {},
       }));
     return structuredClone({ ...agentStart, profiles, activeProfileId: profileLibrary.activeId });
   }
@@ -622,8 +626,14 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     answerAgentQuestion: vi.fn(async () => undefined),
     saveChatImage: vi.fn(async (type: string) => `/tmp/mboard-chat-images/pasted.${type.split('/')[1] ?? 'png'}`),
     getAgentStartChoices: vi.fn(async (): Promise<AgentStartChoices> => agentStartChoices()),
-    chooseProjectFolder: vi.fn(async (project: string): Promise<AgentStartChoices> => {
-      agentStart.projects[project] = { folder: `/Users/me/Projects/${project}` };
+    getProfileProjects: vi.fn(async (): Promise<ProfileProjects[]> => structuredClone(options.profileProjects ?? [])),
+    chooseProjectFolder: vi.fn(async (project: string, profileId: ProfileId | null): Promise<AgentStartChoices> => {
+      const home = { folder: `/Users/me/Projects/${project}` };
+      const other = namedAgentProfiles?.find(
+        (profile) => profile.id === profileId && profileId !== profileLibrary.activeId,
+      );
+      if (other === undefined) agentStart.projects[project] = home;
+      else other.projects[project] = home;
       return agentStartChoices();
     }),
     setProfileClaudeConfig: vi.fn(async (configDir: string): Promise<AgentStartChoices> => {

@@ -65,14 +65,15 @@ export interface AgentConfigChoice {
 }
 
 /**
- * A profile as the Agents view tags its agents with (ADR 0061): its id, its name, the Claude config folder its agents
- * run under, or `null` before one is chosen, and its projects' kept folders.
+ * A profile as the Agents view tags its agents with (ADR 0061) and New agent starts them for (ADR 0062): its id, its
+ * name, the Claude config folder its agents run under, or `null` before one is chosen, and its project homes, by the
+ * project's name.
  */
 export interface AgentProfile {
   id: string;
   name: string;
   claudeConfigDir: string | null;
-  projectFolders: string[];
+  projects: Record<string, ProjectHome>;
 }
 
 /**
@@ -93,8 +94,8 @@ export interface AgentStartChoices {
 
 /**
  * Where to start an agent, the first message to send it, and the title of the task it starts for, which names its
- * Herdr workspace, or `null` for one started on its own. It runs under the profile's Claude config folder, which main
- * reads itself (ADR 0061).
+ * Herdr workspace, or `null` for one started on its own. It runs under the Claude config folder of the profile it
+ * starts for, which main reads itself (ADR 0061, ADR 0062).
  */
 export interface AgentStartRequest {
   folder: string;
@@ -105,6 +106,61 @@ export interface AgentStartRequest {
    * picked (ADR 0052).
    */
   project: string | null;
+  /**
+   * The profile whose project it is, whose Claude config the agent runs under (ADR 0062), or `null` for the active
+   * profile. An agent on no project always starts for the active profile.
+   */
+  profileId: string | null;
+}
+
+/** The projects on a profile's board, with those it keeps a home for, as New agent lists them (ADR 0062). */
+export interface ProfileProjects {
+  profileId: string;
+  projects: string[];
+}
+
+/** One profile's projects in New agent's Project list (ADR 0062), sorted by name, under the profile's name. */
+export interface AgentProjectGroup {
+  profileId: string;
+  name: string;
+  projects: string[];
+}
+
+/**
+ * The project names of a profile for New agent (ADR 0062): those on its board, then those it keeps a home for that
+ * its board doesn't name, matched without regard to case, so a home whose tasks were all deleted can still be chosen.
+ */
+export function profileProjectNames(
+  boardProjects: readonly string[],
+  homes: Readonly<Record<string, ProjectHome>>,
+): string[] {
+  const seen = new Set(boardProjects.map((project) => project.toLowerCase()));
+  const kept = Object.keys(homes).filter((project) => !seen.has(project.toLowerCase()));
+  return [...boardProjects, ...kept];
+}
+
+/**
+ * New agent's Project list (ADR 0062): a group for each profile with projects, in the profiles' order, each sorted by
+ * name. The active profile's are `activeProjects`, the open board's, with the projects it keeps a home for, first
+ * when the profiles don't list it; every other profile's are those `others` names for it.
+ */
+export function agentProjectGroups(
+  activeProjects: readonly string[],
+  choices: Pick<AgentStartChoices, 'profiles' | 'activeProfileId' | 'projects'>,
+  others: readonly ProfileProjects[],
+): AgentProjectGroup[] {
+  const { activeProfileId } = choices;
+  const isActiveListed = choices.profiles.some((profile) => profile.id === activeProfileId);
+  const profiles = isActiveListed ? choices.profiles : [{ id: activeProfileId, name: '' }, ...choices.profiles];
+  return profiles
+    .map(({ id, name }) => {
+      const projects =
+        id === activeProfileId
+          ? profileProjectNames(activeProjects, choices.projects)
+          : (others.find((each) => each.profileId === id)?.projects ?? []);
+      return { profileId: id, name, projects: [...projects].sort((a, b) => a.localeCompare(b)) };
+    })
+    .filter((group) => group.projects.length > 0);
 }
 
 /** Where a project's agents start (ADR 0051): its folder. They run under the profile's Claude config (ADR 0061). */
@@ -146,6 +202,12 @@ export interface AgentStartSettings {
   claudeConfigDir: string | null;
   projects: Record<string, ProjectHome>;
 }
+
+/**
+ * A change to a profile's agent start settings, worked out from the settings as they are when it is applied, so a
+ * read and its write can't be split by another change: the settings to change, or `null` to change nothing.
+ */
+export type AgentStartChange = (current: AgentStartSettings) => Partial<AgentStartSettings> | null;
 
 export const DEFAULT_AGENT_START_SETTINGS: Readonly<AgentStartSettings> = Object.freeze({
   folder: null,
@@ -258,7 +320,7 @@ export function directAgentStart(
   if (project === null) return null;
   const folder = projectHomeOf(choices.projects, project)?.folder ?? null;
   if (folder === null || !isReadableConfig(choices)) return null;
-  return { folder, message: offeredAgentMessage(task), taskTitle: task.title, project };
+  return { folder, message: offeredAgentMessage(task), taskTitle: task.title, project, profileId: null };
 }
 
 /** `configDir` as the person knows it, from the config folders mboard reads, or as it is when it reads none such. */
@@ -271,23 +333,45 @@ export function isReadableConfig(choices: Pick<AgentStartChoices, 'claudeConfigD
   return choices.configDirs.some((dir) => dir.path === choices.claudeConfigDir);
 }
 
-/** What the person is told when the active profile's agents can't start under its Claude config (ADR 0061). */
+/**
+ * What the person is told when a profile's agents can't start under its Claude config (ADR 0061): the active
+ * profile's, or another's, which Settings can only change once that profile is switched to (ADR 0062).
+ */
 export const ProfileConfigMessage = {
   none: 'This profile has no Claude config yet. Choose one in Settings › Agent.',
   gone: (label: string) =>
     `mboard doesn't read ${label}, this profile's Claude config, any more. Choose another in Settings › Agent.`,
+  otherNone: (profile: string) =>
+    `${profile} has no Claude config yet. Switch to ${profile} and choose one in Settings › Agent.`,
+  otherGone: (profile: string, label: string) =>
+    `mboard doesn't read ${label}, ${profile}'s Claude config, any more. Switch to ${profile} and choose another in Settings › Agent.`,
 };
 
 /**
- * Why the active profile's agents can't start under its Claude config, or `null` when they can: none is chosen, or
- * mboard no longer reads the one chosen.
+ * What the person is told when a profile's agents can't start under its Claude config: none is chosen, for a
+ * `configLabel` of `null`, or mboard no longer reads the one labelled. `otherProfile` names the profile when it isn't
+ * the active one (ADR 0062).
+ */
+export function unusableConfigMessage(configLabel: string | null, otherProfile: string | null): string {
+  if (configLabel === null) {
+    return otherProfile === null ? ProfileConfigMessage.none : ProfileConfigMessage.otherNone(otherProfile);
+  }
+  return otherProfile === null
+    ? ProfileConfigMessage.gone(configLabel)
+    : ProfileConfigMessage.otherGone(otherProfile, configLabel);
+}
+
+/**
+ * Why a profile's agents can't start under its Claude config, or `null` when they can: none is chosen, or mboard no
+ * longer reads the one chosen. `otherProfile` names the profile when it isn't the active one (ADR 0062).
  */
 export function profileConfigProblem(
   choices: Pick<AgentStartChoices, 'claudeConfigDir' | 'configDirs'>,
   label: (configDir: string) => string,
+  otherProfile: string | null = null,
 ): string | null {
-  if (choices.claudeConfigDir === null) return ProfileConfigMessage.none;
-  return isReadableConfig(choices) ? null : ProfileConfigMessage.gone(label(choices.claudeConfigDir));
+  if (isReadableConfig(choices)) return null;
+  return unusableConfigMessage(choices.claudeConfigDir === null ? null : label(choices.claudeConfigDir), otherProfile);
 }
 
 /** Whether `folder` is `parent` or inside it. */
@@ -317,7 +401,7 @@ export function profileOfAgent(
   const sharing = profiles.filter((profile) => profile.claudeConfigDir === agent.configDir);
   if (sharing.length <= 1) return sharing[0] ?? null;
   const homes = sharing
-    .flatMap((profile) => profile.projectFolders.map((folder) => ({ profile, folder })))
+    .flatMap((profile) => Object.values(profile.projects).map(({ folder }) => ({ profile, folder })))
     .sort(
       (a, b) =>
         b.folder.length - a.folder.length ||

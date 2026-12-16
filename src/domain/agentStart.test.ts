@@ -10,6 +10,10 @@ import {
   herdrAgentName,
   offeredAgentMessage,
   profileOfAgent,
+  ProfileConfigMessage,
+  agentProjectGroups,
+  profileConfigProblem,
+  profileProjectNames,
   projectHomeOf,
   systemPromptHint,
   sanitiseAgentStartSettings,
@@ -185,7 +189,7 @@ describe('profileOfAgent', () => {
     id,
     name: id.charAt(0).toUpperCase() + id.slice(1),
     claudeConfigDir,
-    projectFolders,
+    projects: Object.fromEntries(projectFolders.map((folder) => [folder.split('/').at(-1) ?? folder, { folder }])),
   });
   const april9 = profile('april9', '/Users/me/.claude-april9', ['/Users/me/April9/BSA']);
   const personal = profile('personal', '/Users/me/.claude-personal', ['/Users/me/Notes']);
@@ -248,6 +252,7 @@ describe('directAgentStart', () => {
       message: 'Work on this task from my board.\n\nTask: Fix it\nProject: mboard',
       taskTitle: 'Fix it',
       project: 'MBoard',
+      profileId: null,
     });
   });
 
@@ -258,6 +263,72 @@ describe('directAgentStart', () => {
     ['a profile whose config mboard no longer reads', 'MBoard', { ...choices, claudeConfigDir: '/Users/me/.gone' }],
   ])('leaves %s to the New agent dialog', (_case, project, given) => {
     expect(directAgentStart(task(project), ['MBoard', 'Notes'], given)).toBeNull();
+  });
+});
+
+describe('profileProjectNames', () => {
+  it('names the board’s projects, then those with a kept home the board doesn’t name, ignoring case', () => {
+    expect(
+      profileProjectNames(['BSA', 'Shop'], { bsa: { folder: '/Users/me/BSA' }, Website: { folder: '/Users/me/Site' } }),
+    ).toEqual(['BSA', 'Shop', 'Website']);
+  });
+});
+
+describe('agentProjectGroups', () => {
+  const april9 = { id: 'april9', name: 'April9', claudeConfigDir: null, projects: {} };
+  const personal = { id: 'personal', name: 'Personal', claudeConfigDir: null, projects: {} };
+  const work = { id: 'work', name: 'Work', claudeConfigDir: null, projects: {} };
+
+  it('groups every profile’s projects under its name, in the profiles’ order, each sorted, dropping empty ones', () => {
+    const groups = agentProjectGroups(
+      ['mboard', 'Notes'],
+      {
+        profiles: [april9, personal, work],
+        activeProfileId: 'personal',
+        projects: { Garden: { folder: '/Users/me/Garden' } },
+      },
+      [
+        { profileId: 'april9', projects: ['Shop', 'BSA'] },
+        { profileId: 'work', projects: [] },
+        { profileId: 'gone', projects: ['Old'] },
+      ],
+    );
+    expect(groups).toEqual([
+      { profileId: 'april9', name: 'April9', projects: ['BSA', 'Shop'] },
+      { profileId: 'personal', name: 'Personal', projects: ['Garden', 'mboard', 'Notes'] },
+    ]);
+  });
+
+  it('keeps the open board’s projects, first, when the profiles don’t list the active one', () => {
+    expect(
+      agentProjectGroups(['Acme'], { profiles: [april9], activeProfileId: 'default', projects: {} }, [
+        { profileId: 'april9', projects: ['BSA'] },
+      ]),
+    ).toEqual([
+      { profileId: 'default', name: '', projects: ['Acme'] },
+      { profileId: 'april9', name: 'April9', projects: ['BSA'] },
+    ]);
+  });
+});
+
+describe('profileConfigProblem', () => {
+  const configDirs = [{ path: '/Users/me/.claude-april9', label: '~/.claude-april9' }];
+  const label = (configDir: string) => configDir.replace('/Users/me', '~');
+
+  it.each([
+    [null, null, ProfileConfigMessage.none],
+    ['/Users/me/.claude-gone', null, ProfileConfigMessage.gone('~/.claude-gone')],
+    [null, 'April9', ProfileConfigMessage.otherNone('April9')],
+    ['/Users/me/.claude-gone', 'April9', ProfileConfigMessage.otherGone('April9', '~/.claude-gone')],
+    ['/Users/me/.claude-april9', 'April9', null],
+  ])('for config %s of profile %s says %s', (claudeConfigDir, otherProfile, problem) => {
+    expect(profileConfigProblem({ claudeConfigDir, configDirs }, label, otherProfile)).toBe(problem);
+  });
+
+  it('tells the person to switch to another profile to choose its config', () => {
+    expect(ProfileConfigMessage.otherNone('April9')).toBe(
+      'April9 has no Claude config yet. Switch to April9 and choose one in Settings › Agent.',
+    );
   });
 });
 

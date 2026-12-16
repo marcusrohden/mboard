@@ -232,20 +232,42 @@ export function updateActiveProfile(library: ProfileLibrary, patch: Partial<Boar
   };
 }
 
+/**
+ * Changes some of the agent start settings of the profile `id`, or of the active one for `null` (ADR 0062).
+ *
+ * @throws Error with a user-presentable message when the profile is gone.
+ */
+export function updateProfileAgentStart(
+  library: ProfileLibrary,
+  profileId: ProfileId | null,
+  patch: Partial<AgentStartSettings>,
+): ProfileLibrary {
+  const { id } = profileId === null ? activeProfile(library) : existing(library, profileId);
+  return {
+    ...library,
+    profiles: library.profiles.map((profile) =>
+      profile.id === id ? { ...profile, agentStart: { ...profile.agentStart, ...patch } } : profile,
+    ),
+  };
+}
+
 /** A profile other than the active one whose board folder is `boardPath`, or `null` when there is none. */
 export function otherProfileWithBoard(library: ProfileLibrary, boardPath: string): Profile | null {
   const { id } = activeProfile(library);
   return library.profiles.find((profile) => profile.id !== id && profile.boardPath === boardPath) ?? null;
 }
 
-/** Every profile as the Agents view tags agents with (ADR 0061), and the active one's id. */
+/**
+ * Every profile as the Agents view tags agents with (ADR 0061) and New agent starts them for (ADR 0062), and the
+ * active one's id.
+ */
 export function agentProfilesOf(library: ProfileLibrary): { profiles: AgentProfile[]; activeProfileId: ProfileId } {
   return {
     profiles: library.profiles.map(({ id, name, agentStart }) => ({
       id,
       name,
       claudeConfigDir: agentStart.claudeConfigDir,
-      projectFolders: Object.values(agentStart.projects).map((home) => home.folder),
+      projects: agentStart.projects,
     })),
     activeProfileId: activeProfile(library).id,
   };

@@ -19,6 +19,7 @@ import type {
   NewTaskInput,
   ProfileId,
   ProfileList,
+  ProfileProjects,
   ProjectColour,
   ProjectColours,
   ReminderBannerItem,
@@ -46,6 +47,7 @@ export type {
   AgentStartChoices,
   AgentStartRequest,
   AgentStartResult,
+  ProfileProjects,
   ChatCommand,
   ChatEntry,
   ChatKey,
@@ -328,8 +330,16 @@ export interface MboardInvokeApi {
   chooseAgentStartFolder(): Promise<string | null>;
   /** Forgets the active profile's default folder for new agents. */
   clearAgentStartFolder(): Promise<void>;
-  /** Asks for the folder `project`'s agents start in with the system's folder picker, and keeps it. */
-  chooseProjectFolder(project: string): Promise<AgentStartChoices>;
+  /**
+   * Every other profile's projects, those on its board and those it keeps a home for, for New agent (ADR 0062). Read
+   * from their boards each time, so only New agent asks.
+   */
+  getProfileProjects(): Promise<ProfileProjects[]>;
+  /**
+   * Asks for the folder `project`'s agents start in with the system's folder picker, and keeps it in the profile
+   * `profileId`, or the active one for `null` (ADR 0062).
+   */
+  chooseProjectFolder(project: string, profileId: ProfileId | null): Promise<AgentStartChoices>;
   /**
    * Keeps the Claude config folder every agent of the active profile runs under (ADR 0061). Rejects one mboard doesn't
    * read.
@@ -498,6 +508,7 @@ export const IPC = {
     listAgentChatCommands: 'chat:listAgentChatCommands',
     setUpQuestionHook: 'chat:setUpQuestionHook',
     getAgentStartChoices: 'agents:getAgentStartChoices',
+    getProfileProjects: 'agents:getProfileProjects',
     pickAgentFolder: 'agents:pickAgentFolder',
     chooseAgentStartFolder: 'agents:chooseAgentStartFolder',
     clearAgentStartFolder: 'agents:clearAgentStartFolder',

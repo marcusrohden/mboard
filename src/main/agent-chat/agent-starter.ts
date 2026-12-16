@@ -9,7 +9,10 @@ import {
   herdrAgentName,
   withoutControlCharacters,
   ProfileConfigMessage,
+  ProfileMessage,
+  unusableConfigMessage,
   type AgentProfile,
+  type AgentStartChange,
   type AgentStartChoices,
   type AgentStartRequest,
   type AgentStartResult,
@@ -31,10 +34,20 @@ export function handOverMessage(file: string): string {
   return `Read ${file} and follow it. It holds my prompt and the tasks from my board, too long to send as a message.`;
 }
 
-/** The active profile's agent start settings: its default folder, its Claude config folder and its project homes. */
+/**
+ * A profile's agent start settings: its default folder, its Claude config folder and its project homes. Those of the
+ * active profile, unless `profileId` names another (ADR 0062).
+ */
 export interface AgentStartSettingsStore {
-  read(): Promise<AgentStartSettings>;
-  update(patch: Partial<AgentStartSettings>): Promise<void>;
+  /** @throws Error with a user-presentable message when the profile `profileId` is gone. */
+  read(profileId?: string): Promise<AgentStartSettings>;
+  /**
+   * Applies `change` to the settings as they are then, in one read and write, and resolves with whether it changed
+   * anything.
+   *
+   * @throws Error with a user-presentable message when the profile `profileId` is gone.
+   */
+  update(change: AgentStartChange, profileId?: string): Promise<boolean>;
 }
 
 /** What starting agents needs from the rest of main. Timings are in milliseconds. */
@@ -107,6 +120,7 @@ export const AgentStartMessage = {
   projectFolderChanged: "This project's folder changed. Check it and start again.",
   noProfileConfig: ProfileConfigMessage.none,
   profileConfigGone: ProfileConfigMessage.gone,
+  otherProfileWithoutProject: 'An agent for another profile starts on one of its projects. Choose one.',
   empty: 'Write a first message for the agent.',
   tooLong: `The first message can be up to ${MAX_CHAT_MESSAGE_LENGTH.toLocaleString('en')} characters.`,
   controlCharacters: 'The first message can’t hold control characters.',
@@ -222,7 +236,7 @@ export class AgentStarter {
   async setClaudeConfigDir(configDir: string): Promise<AgentStartChoices> {
     await this.#edits.run(async () => {
       if (!(await this.#options.configDirs()).includes(configDir)) throw new Error(AgentStartMessage.unknownConfig);
-      await this.#options.settings.update({ claudeConfigDir: configDir });
+      await this.#options.settings.update(() => ({ claudeConfigDir: configDir }));
     });
     this.#announce();
     return this.choices();
@@ -230,13 +244,17 @@ export class AgentStarter {
 
   /**
    * Asks the person for `project`'s folder with the system's folder picker, and keeps it as where the project's
-   * agents start (ADR 0051). Nothing changes when they cancel.
+   * agents start (ADR 0051), in the profile `profileId`, or the active one for `null` (ADR 0062). Nothing changes when
+   * they cancel.
+   *
+   * @throws Error with a user-presentable message, before asking, when the profile `profileId` is gone.
    */
-  async chooseProjectFolder(project: string): Promise<AgentStartChoices> {
+  async chooseProjectFolder(project: string, profileId: string | null): Promise<AgentStartChoices> {
+    if (profileId !== null) await this.#options.settings.read(profileId);
     const folder = await this.#options.pickFolder();
     if (folder !== null) {
       const resolved = path.resolve(folder);
-      await this.#editProject(project, { folder: resolved });
+      await this.#editProject(project, { folder: resolved }, profileId ?? undefined);
     }
     return this.choices();
   }
@@ -246,36 +264,34 @@ export class AgentStarter {
    * to case. A project `to` that already has a home keeps it.
    */
   async renameProject(from: string, to: string): Promise<AgentStartChoices> {
-    const isMoved = await this.#edits.run(async () => {
-      const { projects } = await this.#options.settings.read();
-      const moving = projectHomeOf(projects, from);
-      if (moving === null || from.toLowerCase() === to.toLowerCase()) return false;
-      const fromKey = Object.keys(projects).find((known) => known.toLowerCase() === from.toLowerCase()) ?? from;
-      const { [fromKey]: _moved, ...rest } = projects;
-      const merged = withHome(rest, to, projectHomeOf(rest, to) ?? moving);
-      await this.#options.settings.update({ projects: merged });
-      return true;
-    });
+    const isMoved = await this.#edits.run(() =>
+      this.#options.settings.update(({ projects }) => {
+        const moving = projectHomeOf(projects, from);
+        if (moving === null || from.toLowerCase() === to.toLowerCase()) return null;
+        const fromKey = Object.keys(projects).find((known) => known.toLowerCase() === from.toLowerCase()) ?? from;
+        const { [fromKey]: _moved, ...rest } = projects;
+        return { projects: withHome(rest, to, projectHomeOf(rest, to) ?? moving) };
+      }),
+    );
     if (isMoved) this.#announce();
     return this.choices();
   }
 
   /** Forgets where `project`'s agents start, so the next one asks again. */
   async forgetProject(project: string): Promise<AgentStartChoices> {
-    await this.#edits.run(async () => {
-      const { projects } = await this.#options.settings.read();
-      if (projectHomeOf(projects, project) === null) return;
-      await this.#options.settings.update({ projects: withHome(projects, project, null) });
-    });
+    await this.#edits.run(() =>
+      this.#options.settings.update(({ projects }) =>
+        projectHomeOf(projects, project) === null ? null : { projects: withHome(projects, project, null) },
+      ),
+    );
     this.#announce();
     return this.choices();
   }
 
-  async #editProject(project: string, home: ProjectHome): Promise<void> {
-    await this.#edits.run(async () => {
-      const { projects } = await this.#options.settings.read();
-      await this.#options.settings.update({ projects: withHome(projects, project, home) });
-    });
+  async #editProject(project: string, home: ProjectHome, profileId?: string): Promise<void> {
+    await this.#edits.run(() =>
+      this.#options.settings.update(({ projects }) => ({ projects: withHome(projects, project, home) }), profileId),
+    );
     this.#announce();
   }
 
@@ -294,13 +310,13 @@ export class AgentStarter {
     const folder = await this.#options.pickFolder();
     if (folder === null) return (await this.#options.settings.read()).folder;
     const resolved = path.resolve(folder);
-    await this.#edits.run(() => this.#options.settings.update({ folder: resolved }));
+    await this.#edits.run(() => this.#options.settings.update(() => ({ folder: resolved })));
     return resolved;
   }
 
   /** Forgets the active profile's default folder, so new agents ask for one. */
   async clearDefaultFolder(): Promise<void> {
-    await this.#edits.run(() => this.#options.settings.update({ folder: null }));
+    await this.#edits.run(() => this.#options.settings.update(() => ({ folder: null })));
   }
 
   #remember(resolved: string): string {
@@ -414,15 +430,17 @@ export class AgentStarter {
   /**
    * The folder and Claude config folder the agent starts in, and its first message trimmed: for an agent on a
    * project, the project's kept folder (ADR 0052); else a folder picked or the default one. The folder must still be
-   * there. Every agent runs under the profile's Claude config folder (ADR 0061).
+   * there. It runs under the Claude config folder of the profile it starts for (ADR 0061, ADR 0062): the project's
+   * profile, which is the active one for an agent on no project.
    */
   async #validate(request: AgentStartRequest): Promise<{ folder: string; configDir: string; message: string }> {
     const message = request.message.trim();
     if (message === '') throw new Error(AgentStartMessage.empty);
     if (message.length > MAX_CHAT_MESSAGE_LENGTH) throw new Error(AgentStartMessage.tooLong);
     if (hasControlCharacters(message)) throw new Error(AgentStartMessage.controlCharacters);
-    const saved = await this.#options.settings.read();
-    const configDir = this.#profileConfig(saved, await this.#options.configDirs());
+    const other = await this.#otherProfile(request);
+    const saved = await this.#options.settings.read(other?.id);
+    const configDir = this.#profileConfig(saved, await this.#options.configDirs(), other?.name ?? null);
     const folder =
       request.project === null
         ? this.#pickedFolder(request, saved)
@@ -432,17 +450,31 @@ export class AgentStarter {
   }
 
   /**
-   * The Claude config folder the active profile's agents run under (ADR 0061).
+   * The profile other than the active one that `request` starts an agent for (ADR 0062), or `null` for the active one.
+   *
+   * @throws Error with a user-presentable message when that profile is gone, or the agent is on no project.
+   */
+  async #otherProfile(request: AgentStartRequest): Promise<AgentProfile | null> {
+    if (request.profileId === null) return null;
+    const { profiles, activeProfileId } = await this.#options.profiles();
+    if (request.profileId === activeProfileId) return null;
+    const profile = profiles.find((each) => each.id === request.profileId);
+    if (profile === undefined) throw new Error(ProfileMessage.missing);
+    if (request.project === null) throw new Error(AgentStartMessage.otherProfileWithoutProject);
+    return profile;
+  }
+
+  /**
+   * The Claude config folder a profile's agents run under (ADR 0061): the active profile's, or that of the profile
+   * named `otherProfile` (ADR 0062).
    *
    * @throws Error with a user-presentable message when none is chosen, or mboard no longer reads it.
    */
-  #profileConfig(saved: AgentStartSettings, dirs: readonly string[]): string {
+  #profileConfig(saved: AgentStartSettings, dirs: readonly string[], otherProfile: string | null = null): string {
     const configDir = saved.claudeConfigDir;
-    if (configDir === null) throw new Error(ProfileConfigMessage.none);
-    if (!dirs.includes(configDir)) {
-      throw new Error(ProfileConfigMessage.gone(configDirLabel(configDir, this.#options.home)));
-    }
-    return configDir;
+    if (configDir !== null && dirs.includes(configDir)) return configDir;
+    const label = configDir === null ? null : configDirLabel(configDir, this.#options.home);
+    throw new Error(unusableConfigMessage(label, otherProfile));
   }
 
   /** The folder of an agent on no project: one the person picked or the default folder. */

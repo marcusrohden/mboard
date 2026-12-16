@@ -24,6 +24,8 @@ import type { BoardService } from './ports';
 import { profileBoardFolderOwners } from './profiles/board-folder-owners';
 import { trashProfileData } from './profiles/profile-data';
 import { ProfileService } from './profiles/profile-service';
+import { profileAgentStartSettings } from './profiles/profile-agent-start-settings';
+import { ProfileBoardProjects } from './profiles/profile-board-projects';
 import { FileProfileStore } from './profiles/profile-store';
 import { resolveRendererSource, type RendererSource } from './renderer-source';
 import { ActiveProfileSettings } from './settings/active-profile-settings';
@@ -139,13 +141,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
     }),
     pickAgentFolder: () => dialogs.pickAgentFolder(),
     agentProfiles: async () => agentProfilesOf(await profileStore.load()),
-    agentStartSettings: {
-      read: async () => (await settings.read()).agentStart,
-      update: async (patch) => {
-        const { agentStart } = await settings.read();
-        await settings.update({ agentStart: { ...agentStart, ...patch } });
-      },
-    },
+    agentStartSettings: profileAgentStartSettings(profileStore),
   });
   const agent = new OpenAgentLauncher({
     settings,
@@ -206,6 +202,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       agentChat,
       chatImages: new ChatImages({ folder: path.join(app.getPath('temp'), 'mboard-chat-images') }),
       agentStarter,
+      profileProjects: new ProfileBoardProjects({ store: profileStore }),
       appUpdates,
       settingsRequests,
       pickBoardFolder: () => dialogs.pickBoardFolder(),

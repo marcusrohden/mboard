@@ -59,6 +59,36 @@ function projectFolderNamesIn(entries: readonly Dirent[]): string[] {
   return entries.filter((entry) => entry.isDirectory() && isProjectFolderName(entry.name)).map((entry) => entry.name);
 }
 
+async function readFolder(folderPath: string): Promise<Dirent[]> {
+  try {
+    return await readdir(folderPath, { withFileTypes: true });
+  } catch (error) {
+    if (isNotFound(error)) return [];
+    throw error;
+  }
+}
+
+async function listFolderTaskFiles(boardPath: string, folder: TaskFolder): Promise<TaskLocation[]> {
+  const entries = await readFolder(path.join(boardPath, folder));
+  const direct = taskFileNamesIn(entries).map((fileName) => locationOf(folder, null, fileName));
+  const inProjectFolders = await Promise.all(
+    projectFolderNamesIn(entries).map(async (projectFolder) => {
+      const projectEntries = await readFolder(path.join(boardPath, folder, projectFolder));
+      return taskFileNamesIn(projectEntries).map((fileName) => locationOf(folder, projectFolder, fileName));
+    }),
+  );
+  return [...direct, ...inProjectFolders.flat()];
+}
+
+/**
+ * Every task file in the board folder `boardPath`'s `tasks/` and `archive/`, and in the project folders directly
+ * inside them. Deeper folders and hidden ones are not looked in. Missing folders hold no tasks.
+ */
+export async function listTaskLocations(boardPath: string): Promise<TaskLocation[]> {
+  const perFolder = await Promise.all(TASK_FOLDERS.map((folder) => listFolderTaskFiles(boardPath, folder)));
+  return perFolder.flat();
+}
+
 /**
  * The task files of one board folder: locating, reading, creating, rewriting and moving them. A task file
  * sits directly in `tasks/` or `archive/`, or in one project folder inside it. Every write is atomic. The
@@ -102,8 +132,7 @@ export class TaskFiles {
    * folders and hidden ones are not looked in. Missing folders hold no tasks.
    */
   async listTaskLocations(): Promise<TaskLocation[]> {
-    const perFolder = await Promise.all(TASK_FOLDERS.map((folder) => this.listFolderTaskFiles(folder)));
-    return perFolder.flat();
+    return listTaskLocations(this.boardPath);
   }
 
   /**
@@ -164,7 +193,7 @@ export class TaskFiles {
    */
   async respellProjectFolder(folder: TaskFolder, spelling: string): Promise<string | null> {
     const parent = path.join(this.boardPath, folder);
-    const entries = await this.readFolder(parent);
+    const entries = await readFolder(parent);
     const existing = entries.find((entry) => entry.isDirectory() && isSameFileName(entry.name, spelling));
     if (existing === undefined || existing.name === spelling) return null;
     const temporaryName = `.${existing.name}${RESPELL_SUFFIX}`;
@@ -238,27 +267,6 @@ export class TaskFiles {
       await createChildFolder(this.boardPath, folder);
     } catch (error) {
       if (isNotFound(error)) throw boardError(BoardMessage.boardFolderMissing);
-      throw error;
-    }
-  }
-
-  private async listFolderTaskFiles(folder: TaskFolder): Promise<TaskLocation[]> {
-    const entries = await this.readFolder(path.join(this.boardPath, folder));
-    const direct = taskFileNamesIn(entries).map((fileName) => locationOf(folder, null, fileName));
-    const inProjectFolders = await Promise.all(
-      projectFolderNamesIn(entries).map(async (projectFolder) => {
-        const projectEntries = await this.readFolder(path.join(this.boardPath, folder, projectFolder));
-        return taskFileNamesIn(projectEntries).map((fileName) => locationOf(folder, projectFolder, fileName));
-      }),
-    );
-    return [...direct, ...inProjectFolders.flat()];
-  }
-
-  private async readFolder(folderPath: string): Promise<Dirent[]> {
-    try {
-      return await readdir(folderPath, { withFileTypes: true });
-    } catch (error) {
-      if (isNotFound(error)) return [];
       throw error;
     }
   }

@@ -1,12 +1,15 @@
 import { useEffect, useId, useState } from 'react';
 import {
   MAX_CHAT_MESSAGE_LENGTH,
+  agentProjectGroups,
   canonicalProject,
   configDirLabelIn,
   profileConfigProblem,
   offeredAgentMessage,
   projectHomeOf,
+  type AgentProfile,
   type AgentStartChoices,
+  type ProfileProjects,
   type Task,
 } from '../../domain';
 import type { AgentStartResult, MboardApi } from '../../shared/contract';
@@ -26,10 +29,65 @@ export const NEW_AGENT_NOTICES: Readonly<Record<Exclude<AgentStartResult['kind']
     'Claude is asking something in Herdr before it starts. Answer it there, and mboard sends your first message once Claude is ready.',
 };
 
+/**
+ * A project New agent can start on: its name, and the id of the profile it belongs to, or `null` for the active one
+ * until the choices, which name it, are read.
+ */
+interface ProjectChoice {
+  profileId: string | null;
+  project: string;
+}
+
+/** The Project list's value for `choice`: its profile's id, empty before it is known, a colon, then its name. */
+function projectChoiceValue(choice: ProjectChoice | null): string {
+  return choice === null ? '' : `${choice.profileId ?? ''}:${choice.project}`;
+}
+
+/** The project a Project list value names. Profile ids hold no colon, so the first one ends the id. */
+function readProjectChoice(value: string): ProjectChoice | null {
+  const colon = value.indexOf(':');
+  if (colon === -1) return null;
+  const profileId = value.slice(0, colon);
+  return { profileId: profileId === '' ? null : profileId, project: value.slice(colon + 1) };
+}
+
+/**
+ * The profile the chosen project belongs to when it isn't the active one (ADR 0062), or `null` for the active one or
+ * no project.
+ */
+function otherProfileOf(choice: ProjectChoice | null, choices: AgentStartChoices | null): AgentProfile | null {
+  const profileId = choice?.profileId ?? null;
+  if (profileId === null || choices === null || profileId === choices.activeProfileId) return null;
+  return choices.profiles.find((profile) => profile.id === profileId) ?? null;
+}
+
+/**
+ * `choice` as `choices` know it: on the active profile by its id once they name it, and none when its profile is no
+ * longer listed, as after it was deleted.
+ */
+function choiceIn(choice: ProjectChoice | null, choices: AgentStartChoices): ProjectChoice | null {
+  if (choice === null) return null;
+  if (choice.profileId === null) return { ...choice, profileId: choices.activeProfileId };
+  const isListed =
+    choice.profileId === choices.activeProfileId || choices.profiles.some((profile) => profile.id === choice.profileId);
+  return isListed ? choice : null;
+}
+
+/**
+ * One profile's projects in the Project list, under its name unless they are the only ones and the active profile's.
+ */
+interface ProjectOptionGroup {
+  /** The profile's id, or `null` for the active one until the choices are read. */
+  profileId: string | null;
+  name: string;
+  projects: readonly string[];
+  isActive: boolean;
+}
+
 interface NewAgentDialogProps {
   /** The task the agent starts on, whose details fill the first message, or `null` for an agent on its own. */
   task: Task | null;
-  /** The board's projects, to tag the agent with one (ADR 0052). */
+  /** The open board's projects, to tag the agent with one (ADR 0052), listed with every other profile's (ADR 0062). */
   projects: readonly string[];
   /** Called once the agent has its first message: with its session's key, or `null` when there's no chat to open yet. */
   onStarted: (key: string | null, notice: string | null) => void;
@@ -37,13 +95,14 @@ interface NewAgentDialogProps {
 }
 
 /**
- * Starts a new Claude Code agent in its own Herdr workspace (ADR 0029, ADR 0030, ADR 0052) under the profile's Claude
- * config (ADR 0061), which it names, and which Settings sets. Tagged with one of the board's projects, the task's own
- * to begin with, it starts in that project's folder; a project without a folder yet gets one with the system's folder
- * picker, kept for next time. With no project, it starts in the profile's default folder or one chosen. The first
- * message, which Herdr needs before it knows the session, is empty, or the task's details for an agent on a task. ⌘O chooses the folder, ⌘↵
- * starts it, and Esc cancels, except while starting, which can't be undone. The dialog stays open, saying why, when
- * it can't start.
+ * Starts a new Claude Code agent in its own Herdr workspace (ADR 0029, ADR 0030, ADR 0052) under its profile's Claude
+ * config (ADR 0061), which it names, and which Settings sets. The Project list holds every profile's projects, under
+ * a heading for each profile when there is more than one (ADR 0062). Tagged with one, the task's own to begin with, it
+ * starts in that project's folder, under the Claude config of the project's profile; a project without a folder yet
+ * gets one with the system's folder picker, kept in its profile for next time. With no project, it starts in the
+ * active profile's default folder or one chosen. The first message, which Herdr needs before it knows the session, is
+ * empty, or the task's details for an agent on a task. ⌘O chooses the folder, ⌘↵ starts it, and Esc cancels, except
+ * while starting, which can't be undone. The dialog stays open, saying why, when it can't start.
  */
 export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentDialogProps) {
   const projectId = useId();
@@ -53,9 +112,12 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
   const problemId = useId();
   const notify = useToasts();
   const [choices, setChoices] = useState<AgentStartChoices | null>(null);
-  const [project, setProject] = useState<string | null>(() =>
-    task === null ? null : canonicalProject(task.project, projects),
-  );
+  const [otherProjects, setOtherProjects] = useState<readonly ProfileProjects[]>([]);
+  const [selected, setSelected] = useState<ProjectChoice | null>(() => {
+    const project = task === null ? null : canonicalProject(task.project, projects);
+    return project === null ? null : { profileId: null, project };
+  });
+  const project = selected?.project ?? null;
   const [pickedFolder, setPickedFolder] = useState<string | null>(null);
   const [message, setMessage] = useState(() => offeredAgentMessage(task));
   const [problem, setProblem] = useState<string | null>(null);
@@ -68,6 +130,7 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
       .then((loaded) => {
         if (!isCurrent) return;
         setChoices((current) => current ?? loaded);
+        setSelected((current) => choiceIn(current, loaded));
         setPickedFolder((current) => current ?? loaded.folder);
       })
       .catch((error: unknown) => {
@@ -78,14 +141,54 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
     };
   }, []);
 
-  const home = project === null || choices === null ? null : projectHomeOf(choices.projects, project);
+  useEffect(() => {
+    let isCurrent = true;
+    getMboardApi()
+      .getProfileProjects()
+      .then((loaded) => {
+        if (isCurrent) setOtherProjects(loaded);
+      })
+      .catch((error: unknown) => console.error("mboard could not read the other profiles' projects:", error));
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
+
+  const otherProfile = otherProfileOf(selected, choices);
+  const config =
+    choices === null
+      ? null
+      : {
+          claudeConfigDir: otherProfile === null ? choices.claudeConfigDir : otherProfile.claudeConfigDir,
+          configDirs: choices.configDirs,
+        };
+  const homes = otherProfile === null ? choices?.projects : otherProfile.projects;
+  const home = project === null || homes === undefined ? null : projectHomeOf(homes, project);
   const folder = project === null ? pickedFolder : (home?.folder ?? null);
   const configProblem =
-    choices === null ? null : profileConfigProblem(choices, (configDir) => configDirLabelIn(choices, configDir));
+    choices === null || config === null
+      ? null
+      : profileConfigProblem(config, (configDir) => configDirLabelIn(choices, configDir), otherProfile?.name ?? null);
+  const configLabel =
+    choices === null || config === null ? null : configDirLabelIn(choices, config.claudeConfigDir ?? '');
+  const groups: ProjectOptionGroup[] =
+    choices === null
+      ? [{ profileId: null, name: '', projects: [...projects].sort((a, b) => a.localeCompare(b)), isActive: true }]
+      : agentProjectGroups(projects, choices, otherProjects).map((group) => ({
+          ...group,
+          isActive: group.profileId === choices.activeProfileId,
+        }));
+  const hasHeadings = groups.length > 1 || groups.some((group) => !group.isActive);
+
+  /** Keeps `next` as the choices, and drops the project chosen when its profile is no longer listed. */
+  function takeChoices(next: AgentStartChoices): void {
+    setChoices(next);
+    setSelected((current) => choiceIn(current, next));
+  }
 
   async function update(change: (api: MboardApi) => Promise<AgentStartChoices>): Promise<void> {
     try {
-      setChoices(await change(getMboardApi()));
+      takeChoices(await change(getMboardApi()));
       setProblem(null);
     } catch (error) {
       notify(error instanceof Error ? error.message : String(error));
@@ -95,15 +198,15 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
   /** Reads the choices again, as Settings may have changed a project's folder or the profile's Claude config meanwhile. */
   async function reloadChoices(): Promise<void> {
     try {
-      setChoices(await getMboardApi().getAgentStartChoices());
+      takeChoices(await getMboardApi().getAgentStartChoices());
     } catch (error) {
       console.error('mboard could not read the choices for new agents again:', error);
     }
   }
 
   async function chooseFolder(): Promise<void> {
-    if (project !== null) {
-      await update((api) => api.chooseProjectFolder(project));
+    if (selected !== null) {
+      await update((api) => api.chooseProjectFolder(selected.project, selected.profileId));
       return;
     }
     try {
@@ -140,6 +243,7 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
         message,
         taskTitle: task?.title ?? null,
         project,
+        profileId: selected?.profileId ?? null,
       });
       onStarted(
         result.kind === 'started' ? result.key : null,
@@ -168,21 +272,21 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
           <select
             id={projectId}
             {...{ [AUTOFOCUS_ATTRIBUTE]: '' }}
-            value={project ?? ''}
+            value={projectChoiceValue(selected)}
             disabled={isStarting}
             onChange={(event) => {
-              setProject(event.target.value === '' ? null : event.target.value);
+              setSelected(readProjectChoice(event.target.value));
               setProblem(null);
             }}
           >
             <option value="">No project: the default folder or one you choose</option>
-            {[...projects]
-              .sort((a, b) => a.localeCompare(b))
-              .map((each) => (
-                <option key={each} value={each}>
-                  {each}
-                </option>
-              ))}
+            {hasHeadings
+              ? groups.map((group) => (
+                  <optgroup key={group.profileId ?? ''} label={group.name}>
+                    <ProjectOptions group={group} />
+                  </optgroup>
+                ))
+              : groups.map((group) => <ProjectOptions key={group.profileId ?? ''} group={group} />)}
           </select>
         </div>
         <div className={fields.field} role="group" aria-labelledby={`${folderId}-label`} aria-describedby={folderId}>
@@ -206,9 +310,9 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
             Claude config
           </span>
           <span id={configId} className={configProblem === null ? styles.folder : fields.error}>
-            {choices === null
+            {configLabel === null
               ? 'Loading…'
-              : (configProblem ?? configDirLabelIn(choices, choices.claudeConfigDir ?? ''))}
+              : (configProblem ?? (otherProfile === null ? configLabel : `${configLabel} (${otherProfile.name})`))}
           </span>
         </div>
         <div className={fields.field}>
@@ -251,4 +355,13 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
       </div>
     </Modal>
   );
+}
+
+/** The options of one profile's projects. */
+function ProjectOptions({ group }: { group: ProjectOptionGroup }) {
+  return group.projects.map((each) => (
+    <option key={each} value={projectChoiceValue({ profileId: group.profileId, project: each })}>
+      {each}
+    </option>
+  ));
 }

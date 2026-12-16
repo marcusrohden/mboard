@@ -318,6 +318,11 @@ export function readProfileId(value: unknown): ProfileId {
   return value;
 }
 
+/** A profile's id, or `null` for the active profile. */
+export function readOptionalProfileId(value: unknown): ProfileId | null {
+  return value === null ? null : readProfileId(value);
+}
+
 /**
  * A profile's name as typed. Whether it can be used, for example whether it is taken, is the profile store's
  * decision.
@@ -361,7 +366,7 @@ export function readChatKeys(value: unknown): ChatKey[] {
 
 const AGENT_START_PATH_MAX_LENGTH = 4096;
 const AGENT_START_TITLE_MAX_LENGTH = 1000;
-const AGENT_START_REQUEST_KEYS = ['folder', 'message', 'project', 'taskTitle'] as const;
+const AGENT_START_REQUEST_KEYS = ['folder', 'message', 'profileId', 'project', 'taskTitle'] as const;
 
 /** Where to start an agent and its first message. Whether the folder is one the person picked is the starter's call. */
 export function readAgentStartRequest(value: unknown): AgentStartRequest {
@@ -376,6 +381,7 @@ export function readAgentStartRequest(value: unknown): AgentStartRequest {
         ? null
         : readBoundedString(value['taskTitle'], 'the task title', AGENT_START_TITLE_MAX_LENGTH),
     project: value['project'] === null ? null : readProjectHomeName(value['project']),
+    profileId: readOptionalProfileId(value['profileId']),
   };
 }
 

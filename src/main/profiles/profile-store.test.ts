@@ -101,6 +101,49 @@ describe('FileProfileStore', () => {
     await expect(profiles.remove(LEGACY_PROFILE_ID)).rejects.toThrow(ProfileMessage.lastProfile);
   });
 
+  it('changes the agent start settings of any profile, the active one for none, keeping the rest', async () => {
+    const { profiles } = createProfileSettings(userData);
+    await profiles.load();
+    await profiles.create('Personal');
+    await profiles.updateAgentStart(null, () => ({ claudeConfigDir: '/Users/me/.claude-personal' }));
+    await profiles.updateAgentStart(LEGACY_PROFILE_ID, ({ projects }) => ({
+      projects: { ...projects, BSA: { folder: '/Users/me/BSA' } },
+    }));
+
+    const [legacy, personal] = (await savedFile()).profiles;
+    expect(personal?.agentStart).toEqual({
+      ...DEFAULT_AGENT_START_SETTINGS,
+      claudeConfigDir: '/Users/me/.claude-personal',
+    });
+    expect(legacy?.agentStart.projects).toEqual({ BSA: { folder: '/Users/me/BSA' } });
+    expect((await savedFile()).activeId).toBe('profile-1');
+    await expect(profiles.updateAgentStart('gone', () => ({ folder: null }))).rejects.toThrow(ProfileMessage.missing);
+  });
+
+  it('works out each agent start change from the settings as saved then, so changes made together all land', async () => {
+    const { profiles } = createProfileSettings(userData);
+    await profiles.load();
+    await Promise.all(
+      ['A', 'B', 'C'].map((project) =>
+        profiles.updateAgentStart(null, ({ projects }) => ({
+          projects: { ...projects, [project]: { folder: `/Users/me/${project}` } },
+        })),
+      ),
+    );
+    expect(Object.keys((await savedFile()).profiles[0]?.agentStart.projects ?? {})).toEqual(['A', 'B', 'C']);
+  });
+
+  it.skipIf(isRunningAsRoot)('writes nothing for an agent start change that changes nothing', async () => {
+    const { profiles } = createProfileSettings(userData);
+    await profiles.load();
+    await chmod(userData, 0o500);
+    try {
+      await expect(profiles.updateAgentStart(null, () => null)).resolves.toBeTruthy();
+    } finally {
+      await chmod(userData, 0o700);
+    }
+  });
+
   it('refuses what it cannot do, without writing', async () => {
     const { profiles } = createProfileSettings(userData);
     const started = await profiles.load();

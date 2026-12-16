@@ -75,8 +75,8 @@ const SESSIONS: AgentSessionsSnapshot = {
 };
 
 const PROFILES = [
-  { id: 'default', name: 'Board', claudeConfigDir: '/Users/me/.claude', projectFolders: [] },
-  { id: 'work', name: 'Work', claudeConfigDir: '/Users/me/.claude-work', projectFolders: [] },
+  { id: 'default', name: 'Board', claudeConfigDir: '/Users/me/.claude', projects: {} },
+  { id: 'work', name: 'Work', claudeConfigDir: '/Users/me/.claude-work', projects: {} },
 ];
 
 async function openAgentsView(

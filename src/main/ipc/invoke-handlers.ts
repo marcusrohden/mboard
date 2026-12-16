@@ -12,6 +12,7 @@ import type {
   BoardService,
   BoardSetupService,
   Platform,
+  ProfileProjectsReader,
   Profiles,
   ViewPreferencesStore,
 } from '../ports';
@@ -53,6 +54,7 @@ import {
   readTaskId,
   readText,
   readQuestionAnswerRequest,
+  readOptionalProfileId,
 } from './argument-validation';
 
 /** The services and native actions the invoke handlers delegate to. */
@@ -70,6 +72,8 @@ export interface InvokeHandlerDependencies {
   /** Saves pictures pasted into the chat that have no file of their own (ADR 0032). */
   chatImages: { save(type: string, bytes: Uint8Array): Promise<string> };
   agentStarter: AgentStarting;
+  /** Every other profile's projects, for New agent (ADR 0062). */
+  profileProjects: ProfileProjectsReader;
   appUpdates: AppUpdates;
   /** Claims a pending request from the menu to open Settings. */
   settingsRequests: { take(): boolean };
@@ -250,14 +254,17 @@ function agentSessionHandlers({ agentSessions }: InvokeHandlerDependencies) {
   };
 }
 
-function agentStartHandlers({ agentStarter }: InvokeHandlerDependencies) {
+function agentStartHandlers({ agentStarter, profileProjects }: InvokeHandlerDependencies) {
   return {
     getAgentStartChoices: withoutArguments(() => agentStarter.choices()),
+    getProfileProjects: withoutArguments(() => profileProjects.list()),
     pickAgentFolder: withoutArguments(() => agentStarter.pickFolder()),
     chooseAgentStartFolder: withoutArguments(() => agentStarter.chooseDefaultFolder()),
     clearAgentStartFolder: withoutArguments(() => agentStarter.clearDefaultFolder()),
-    chooseProjectFolder: async (...args: unknown[]) =>
-      agentStarter.chooseProjectFolder(readProjectHomeName(expectArguments(args, 1)[0])),
+    chooseProjectFolder: async (...args: unknown[]) => {
+      const [project, profileId] = expectArguments(args, 2);
+      return agentStarter.chooseProjectFolder(readProjectHomeName(project), readOptionalProfileId(profileId));
+    },
     setProfileClaudeConfig: async (...args: unknown[]) =>
       agentStarter.setClaudeConfigDir(readConfigDir(expectArguments(args, 1)[0])),
     forgetProjectHome: async (...args: unknown[]) =>

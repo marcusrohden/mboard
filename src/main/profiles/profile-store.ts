@@ -10,6 +10,11 @@ import {
   sanitiseProfileLibrary,
   startProfileLibrary,
   updateActiveProfile,
+  updateProfileAgentStart,
+  activeProfile,
+  findProfile,
+  ProfileMessage,
+  type AgentStartChange,
   type BoardSettings,
   type ProfileId,
   type ProfileLibrary,
@@ -90,10 +95,21 @@ export class FileProfileStore implements ProfileStore {
     return this.change((library) => updateActiveProfile(library, patch));
   }
 
+  updateAgentStart(id: ProfileId | null, change: AgentStartChange): Promise<ProfileLibrary> {
+    return this.change((library) => {
+      const profile = id === null ? activeProfile(library) : findProfile(library, id);
+      if (profile === null) throw new Error(ProfileMessage.missing);
+      const patch = change(profile.agentStart);
+      return patch === null ? library : updateProfileAgentStart(library, profile.id, patch);
+    });
+  }
+
+  /** Applies `apply` to the profiles as saved, and writes the result unless it is the same library. */
   private change(apply: (library: ProfileLibrary) => ProfileLibrary): Promise<ProfileLibrary> {
     return this.changes.run(async () => {
-      const next = apply(await this.readOrStart());
-      await this.write(next);
+      const current = await this.readOrStart();
+      const next = apply(current);
+      if (next !== current) await this.write(next);
       return next;
     });
   }

@@ -17,6 +17,7 @@ import {
   startProfileLibrary,
   summariseProfiles,
   updateActiveProfile,
+  updateProfileAgentStart,
   type BoardSettings,
   type ProfileLibrary,
 } from './profiles';
@@ -144,6 +145,18 @@ describe('updateActiveProfile', () => {
   });
 });
 
+describe('updateProfileAgentStart', () => {
+  it('changes the agent start settings of the profile named, or the active one for none, keeping the rest', () => {
+    const home = { BSA: { folder: '/Users/me/BSA' } };
+    const byId = updateProfileAgentStart(library(), LEGACY_PROFILE_ID, { projects: home });
+    expect(byId.profiles[0]?.agentStart).toEqual({ ...WORK_SETTINGS.agentStart, projects: home });
+    expect(byId.activeId).toBe('personal');
+    const active = updateProfileAgentStart(library(), null, { folder: '/Users/me/Home' });
+    expect(active.profiles.map((profile) => profile.agentStart.folder)).toEqual(['/Users/me/Work', '/Users/me/Home']);
+    expect(() => updateProfileAgentStart(library(), 'gone', { folder: null })).toThrow(ProfileMessage.missing);
+  });
+});
+
 describe('otherProfileWithBoard', () => {
   it('finds another profile using the folder, but never the active one', () => {
     const profiles = library();
@@ -245,16 +258,16 @@ describe('a profile’s Claude config', () => {
     ]);
   });
 
-  it('tags agents with every profile, its config and project folders', () => {
+  it('tags agents with every profile, its config and project homes', () => {
     const library = sanitiseProfileLibrary(raw);
     expect(library === null ? null : agentProfilesOf(library)).toEqual({
       profiles: [
-        { id: 'default', name: 'April9', claudeConfigDir: '/Users/me/.claude-april9', projectFolders: [] },
+        { id: 'default', name: 'April9', claudeConfigDir: '/Users/me/.claude-april9', projects: {} },
         {
           id: 'home',
           name: 'Personal',
           claudeConfigDir: '/Users/me/.claude-personal',
-          projectFolders: ['/Users/me/mboard'],
+          projects: { MBoard: { folder: '/Users/me/mboard' } },
         },
       ],
       activeProfileId: 'home',

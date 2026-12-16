@@ -177,6 +177,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
       close: vi.fn(() => undefined),
     },
     chatImages: { save: vi.fn(async () => '/tmp/mboard-chat-images/a.png') },
+    profileProjects: { list: vi.fn(async () => [{ profileId: 'april9', projects: ['BSA'] }]) },
     agentStarter: {
       choices: vi.fn(async () => EMPTY_CHOICES),
       setClaudeConfigDir: vi.fn(async () => EMPTY_CHOICES),
@@ -219,6 +220,14 @@ describe('createInvokeHandlers', () => {
     expect(Object.keys(handlers).sort()).toEqual(Object.keys(IPC.invoke).sort());
   });
 
+  it('lists the other profiles’ projects for New agent, without arguments', async () => {
+    const { dependencies } = fakeDependencies();
+    const handlers = createInvokeHandlers(dependencies);
+
+    await expect(handlers.getProfileProjects()).resolves.toEqual([{ profileId: 'april9', projects: ['BSA'] }]);
+    await expect(handlers.getProfileProjects('april9')).rejects.toThrow();
+  });
+
   it('edits the profile’s Claude config and project homes only with a folder and names it can keep', async () => {
     const { dependencies } = fakeDependencies();
     const handlers = createInvokeHandlers(dependencies);
@@ -226,13 +235,19 @@ describe('createInvokeHandlers', () => {
 
     await handlers.setProfileClaudeConfig('/Users/me/.claude-april9');
     expect(starter.setClaudeConfigDir).toHaveBeenCalledWith('/Users/me/.claude-april9');
-    await handlers.chooseProjectFolder('  my   project ');
-    expect(starter.chooseProjectFolder).toHaveBeenCalledWith('my project');
+    await handlers.chooseProjectFolder('  my   project ', null);
+    expect(starter.chooseProjectFolder).toHaveBeenCalledWith('my project', null);
+    await handlers.chooseProjectFolder('BSA', 'april9');
+    expect(starter.chooseProjectFolder).toHaveBeenLastCalledWith('BSA', 'april9');
+    await expect(handlers.chooseProjectFolder('BSA')).rejects.toThrow();
+    for (const profileId of ['', '../x', 3, 'a b']) {
+      await expect(handlers.chooseProjectFolder('BSA', profileId)).rejects.toThrow(/profile id/);
+    }
     await handlers.forgetProjectHome('mboard');
     expect(starter.forgetProject).toHaveBeenCalledWith('mboard');
 
     for (const project of ['', '   ', 3, 'a\tb', 'a\nb', '__proto__', 'x'.repeat(201)]) {
-      await expect(handlers.chooseProjectFolder(project)).rejects.toThrow(/project/);
+      await expect(handlers.chooseProjectFolder(project, null)).rejects.toThrow(/project/);
     }
     await expect(handlers.setProfileClaudeConfig(3)).rejects.toThrow(/Claude config folder/);
     for (const configDir of ['relative/.claude', '/a\nb', `/${'x'.repeat(4096)}`]) {
@@ -445,7 +460,7 @@ describe('createInvokeHandlers', () => {
     }
   });
 
-  it('starts an agent only from a start request with exactly a folder, a message, a task title and a project', async () => {
+  it('starts an agent only from a start request with exactly a folder, a message, a task title, a project and a profile', async () => {
     const { dependencies } = fakeDependencies();
     const handlers = createInvokeHandlers(dependencies);
     const request = {
@@ -453,15 +468,25 @@ describe('createInvokeHandlers', () => {
       message: 'Fix it',
       taskTitle: null,
       project: null,
+      profileId: null,
     };
     await handlers.startAgent(request);
     expect(dependencies.agentStarter.start).toHaveBeenCalledWith(request);
     await expect(handlers.startAgent({ ...request, extra: 1 })).rejects.toThrow(
-      'exactly folder, message, project, taskTitle',
+      'exactly folder, message, profileId, project, taskTitle',
     );
     await expect(handlers.startAgent({ ...request, configDir: '/Users/me/.claude' })).rejects.toThrow(
-      'exactly folder, message, project, taskTitle',
+      'exactly folder, message, profileId, project, taskTitle',
     );
+    const { profileId: _profileId, ...withoutProfile } = request;
+    await expect(handlers.startAgent(withoutProfile)).rejects.toThrow('exactly folder, message, profileId, project');
+    await handlers.startAgent({ ...request, project: 'BSA', profileId: 'april9' });
+    expect(dependencies.agentStarter.start).toHaveBeenLastCalledWith({
+      ...request,
+      project: 'BSA',
+      profileId: 'april9',
+    });
+    await expect(handlers.startAgent({ ...request, profileId: '../april9' })).rejects.toThrow(/profile id/);
     await handlers.startAgent({ ...request, project: ' mboard ' });
     expect(dependencies.agentStarter.start).toHaveBeenLastCalledWith({ ...request, project: 'mboard' });
     await expect(handlers.startAgent({ ...request, project: 'a\nb' })).rejects.toThrow(/one line/);
