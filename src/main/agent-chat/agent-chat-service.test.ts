@@ -77,6 +77,7 @@ function fakeHerdr(status: HerdrAgentStatus = 'idle') {
       },
       prompt: async (_paneId: string, text: string) => {
         failIfAsked('prompt');
+        if (pane.status === 'blocked') throw new HerdrCommandError('agent_blocked');
         typed.push(text);
         if (!text.startsWith('/')) {
           await appendFile(transcript, line(prompt(`<pasted_content id="p${typed.length}">${text}</pasted_content>`)));
@@ -1281,16 +1282,24 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
     expect(fake.typed).toEqual([]);
   });
 
-  it('presses Esc once when Herdr still says blocked after it, as the input box shows', async () => {
+  it('presses Esc once, and waits to type, while Herdr still says blocked after it as the input box shows', async () => {
     const fake = fakeHerdr('blocked');
     fake.terminal.screen = QUESTION_SCREEN;
     fake.terminal.onKeys = () => {
       fake.terminal.screen = '──────\n> \n──────\n  ? for shortcuts';
     };
+    const herdrGet = fake.herdr.get;
+    let reads = 0;
+    fake.herdr.get = async (paneId: string) => {
+      reads += 1;
+      if (reads === 5) fake.pane.status = 'idle';
+      return herdrGet(paneId);
+    };
 
     await createService(fake).send(KEY(), 'hi');
 
     expect(fake.pressed).toEqual([['esc']]);
+    expect(fake.typed).toEqual(['hi']);
   });
 
   it('presses no Esc when Herdr says blocked but the screen shows no prompt, saying to answer first', async () => {

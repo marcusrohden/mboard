@@ -11,7 +11,9 @@ Reproduced in a real session with two calls in one message, call A (Colour, Size
 
 - The drawer took the latest unanswered call, B, as the open one. The terminal showed A, so B didn't match the screen, and the drawer fell back to the raw terminal and its keys. Main would also have refused an answer to A, because it checked the answer against the latest call only.
 - The question hook's inbox kept only the newest question a session saved and deleted the rest, so A's file was removed before A was answered.
-- Once A was answered and B showed on the terminal, the drawer showed no card and no terminal, and the reply box was enabled, as if Claude weren't waiting. Herdr didn't report the session as blocked again for the second call in the same turn.
+- Once A was answered and B showed on the terminal, the drawer showed no card and no terminal, and the reply box was enabled, as if Claude weren't waiting: Herdr didn't report the session as blocked at that moment.
+
+A second run, with Herdr's status and screen logged every 0.3 seconds, showed Claude Code serving the calls in the other order, B before A, and Herdr reporting blocked from 0.4 seconds after the first prompt showed, for as long as it waited. Once B was answered and A showed, Herdr said blocked again, so the gap in the first run is most likely the moment between one call and the next, when Herdr reports working.
 
 ## Decision
 

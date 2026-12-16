@@ -291,7 +291,7 @@ export class AgentChatService {
     if (hasControlCharacters(trimmed)) throw new Error(ChatMessage.controlCharacters);
     await this.#act(key, async (agent) => {
       this.#refuseDuringHandoff(agent);
-      const ready = await this.#backOutOfPrompts(key, agent, () => true);
+      const ready = await this.#backOutOfPrompts(key, agent, (read) => read.status !== 'blocked');
       await this.#prompt(ready, trimmed);
       this.#handoffs.forgetUnsentNote(agent.paneId, agent.sessionId);
     });
