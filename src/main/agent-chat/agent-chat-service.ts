@@ -6,6 +6,7 @@ import {
   hasControlCharacters,
   isInConversation,
   isPromptShownOn,
+  promptPartOf,
   isQuestionPickable,
   isQuestionTickable,
   openQuestionsOf,
@@ -51,6 +52,11 @@ export interface AgentChatServiceOptions {
   handoffClearTimeoutMs?: number;
   /** How long to give the terminal to draw between the steps of writing an answer: picking the row, typing, Enter. */
   answerStepMs?: number;
+  /**
+   * How long to wait before pressing Esc again for the next prompt, in milliseconds: longer than Claude Code takes two
+   * presses for a double Esc, which opens its rewind menu (ADR 0064).
+   */
+  escapeGapMs?: number;
   /** How often to sweep away saved questions no session will ask about again (ADR 0040). */
   askedQuestionsSweepMs?: number;
   /**
@@ -76,6 +82,7 @@ const DEFAULTS = {
   watchMs: 30_000,
   lookupMs: 10_000,
   answerStepMs: 150,
+  escapeGapMs: 1500,
   slashCommandsOf: async (): Promise<SlashCommand[]> => [],
   askedQuestions: {
     open: async (): Promise<AskedQuestion[]> => [],
@@ -93,6 +100,8 @@ const ESCAPE_CHECKS = 40;
 const MAX_ESCAPES = 8;
 /** How many reads in a row must show no prompt after Esc before anything is typed, so a gap between prompts isn't taken for the end. */
 const SETTLED_READS = 2;
+/** How many reads of the same prompt after its Esc before main stops and says Claude still waits. */
+const STAYING_READS = 8;
 /** How often to read again whether the followed session's profile runs the question hook, in milliseconds. */
 const QUESTION_HOOK_CHECK_MS = 30_000;
 const MAX_CONTINUATIONS = 16;
@@ -167,6 +176,12 @@ function sameScreen(one: string, other: string): boolean {
       .trimEnd();
   return steady(one) === steady(other);
 }
+
+/**
+ * What a read of a pane found at its bottom: one of Claude Code's prompts, with the screen; none, whatever Herdr says;
+ * or nothing, when the screen couldn't be read.
+ */
+type PaneRead = { kind: 'prompt'; screen: string } | { kind: 'clear' } | { kind: 'unreadable' };
 
 /** Whether Claude is at rest, so a command such as `/clear` can run: idle, or done with its turn. */
 function isAtRest(agent: HerdrAgent): boolean {
@@ -291,7 +306,7 @@ export class AgentChatService {
     if (hasControlCharacters(trimmed)) throw new Error(ChatMessage.controlCharacters);
     await this.#act(key, async (agent) => {
       this.#refuseDuringHandoff(agent);
-      const ready = await this.#backOutOfPrompts(key, agent, (read) => read.status !== 'blocked');
+      const ready = await this.#backOutOfPrompts(key, agent);
       await this.#prompt(ready, trimmed);
       this.#handoffs.forgetUnsentNote(agent.paneId, agent.sessionId);
     });
@@ -493,7 +508,7 @@ export class AgentChatService {
   async command(key: string, command: ChatCommand): Promise<void> {
     await this.#act(key, async (agent) => {
       this.#refuseDuringHandoff(agent);
-      const ready = await this.#backOutOfPrompts(key, agent, isAtRest);
+      const ready = await this.#backOutOfPrompts(key, agent);
       if (!isAtRest(ready)) throw new Error(ChatMessage.busy);
       if (command === 'compact') await this.#prompt(ready, '/compact');
       if (command === 'clear') await this.#prompt(ready, '/clear');
@@ -648,61 +663,80 @@ export class AgentChatService {
 
   /**
    * Backs out of the prompt the session waits at, as the person would at the terminal before doing something else
-   * (ADR 0064). Esc is pressed only while the screen itself shows a prompt, and Herdr says Claude is blocked or
-   * working: never at Claude Code's input box, where a second Esc could open its rewind menu, nor over a turn under
-   * way. It reads the pane a step apart, pressing Esc again only for a new prompt, as each question call of a message
-   * shows after the last, until two reads in a row show none and `isReady` holds. Returns the agent as last read, at
-   * once when it wasn't waiting. Throws when Herdr says blocked but the screen shows no prompt it can back out of,
-   * when Claude still waits, or when Herdr stops answering after Esc.
+   * (ADR 0064). It acts only on a prompt the bottom of the screen shows, while Herdr says Claude is blocked, or says it
+   * works and the prompt is an open question of the session the drawer follows; otherwise it returns the agent as it
+   * is, or, when Herdr says blocked or a prompt shows, says to answer first, so nothing is typed into a prompt. Then it presses Esc and reads the pane a step apart. Each new
+   * prompt, as each question call of a message shows after the last, gets one Esc, never sooner than `escapeGapMs`
+   * after the last, so two can't make a double Esc. It returns once two reads in a row show no prompt and Claude is at
+   * rest; a read that fails counts as neither. It throws when the same prompt stays, when Claude never comes to rest,
+   * or when Herdr stops answering after Esc.
    */
-  async #backOutOfPrompts(
-    key: string,
-    agent: HerdrAgent,
-    isReady: (agent: HerdrAgent) => boolean,
-  ): Promise<HerdrAgent> {
-    const first = await this.#promptOf(key, agent);
-    if (first === null) {
-      if (agent.status === 'blocked') throw new Error(ChatMessage.blocked);
+  async #backOutOfPrompts(key: string, agent: HerdrAgent): Promise<HerdrAgent> {
+    const first = await this.#readPane(agent);
+    const isWaiting =
+      first.kind === 'prompt' &&
+      (agent.status === 'blocked' || (agent.status === 'working' && this.#isOpenQuestionOn(key, first.screen)));
+    if (!isWaiting) {
+      if (agent.status === 'blocked' || first.kind === 'prompt') throw new Error(ChatMessage.blocked);
       return agent;
     }
     let current = agent;
-    let prompt: string | null = first;
+    let read: PaneRead = first;
     let escapedFrom: string | null = null;
     let escapes = 0;
     let settledReads = 0;
+    let stayingReads = 0;
     for (let check = 0; check < ESCAPE_CHECKS; check += 1) {
-      if (prompt === null) {
-        settledReads = isReady(current) ? settledReads + 1 : 0;
+      if (read.kind === 'clear') {
+        settledReads = isAtRest(current) ? settledReads + 1 : 0;
         if (settledReads >= SETTLED_READS) return current;
+      } else if (read.kind === 'prompt') {
+        settledReads = 0;
+        const isNewPrompt = escapedFrom === null || promptPartOf(read.screen) !== promptPartOf(escapedFrom);
+        if (!isNewPrompt) {
+          stayingReads += 1;
+          if (stayingReads >= STAYING_READS) throw new Error(ChatMessage.stillWaiting);
+        } else if (escapes >= MAX_ESCAPES) {
+          throw new Error(ChatMessage.stillWaiting);
+        } else if (escapes === 0 || (await this.#isStillShownAfterGap(current, read.screen))) {
+          await this.#sendKeys(current, ['esc']);
+          escapedFrom = read.screen;
+          escapes += 1;
+          stayingReads = 0;
+        }
       } else {
         settledReads = 0;
-        const isNewPrompt = escapedFrom === null || !sameScreen(prompt, escapedFrom);
-        if (isNewPrompt && escapes < MAX_ESCAPES) {
-          await this.#sendKeys(current, ['esc']);
-          escapedFrom = prompt;
-          escapes += 1;
-        }
       }
       await this.#pause();
       current = await this.#readAfterEscape(current);
-      prompt = await this.#promptOf(key, current);
+      read = await this.#readPane(current);
     }
-    if (prompt !== null) throw new Error(ChatMessage.stillWaiting);
-    return current;
+    throw new Error(read.kind === 'clear' && !isAtRest(current) ? ChatMessage.busy : ChatMessage.stillWaiting);
+  }
+
+  /** What the bottom of the pane `agent` runs in shows now, read whatever Herdr says Claude is doing. */
+  async #readPane(agent: HerdrAgent): Promise<PaneRead> {
+    const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+    if (screen === null || screen.trim() === '') return { kind: 'unreadable' };
+    return isPromptShownOn(screen) ? { kind: 'prompt', screen } : { kind: 'clear' };
+  }
+
+  /** Whether `screen` shows an open question of the session with `key`, while the drawer follows it (ADR 0063). */
+  #isOpenQuestionOn(key: string, screen: string): boolean {
+    const watched = this.#watched?.key === key ? this.#watched : null;
+    return watched !== null && shownQuestionOf(this.#entriesOf(watched), screen) !== null;
   }
 
   /**
-   * The screen of the pane `agent` runs in while it shows a prompt waiting on the person, by its own evidence: a
-   * numbered row holding the cursor, or a question of the followed session's the card would show, while Herdr says
-   * Claude is blocked or working. `null` otherwise, as at the input box, on an empty read, or while Claude is idle.
+   * Whether the prompt on `screen` is still shown, the same, after waiting `escapeGapMs` from the last Esc, while
+   * Herdr says Claude is blocked or working, so the next Esc lands on it rather than making a double Esc.
    */
-  async #promptOf(key: string, agent: HerdrAgent): Promise<string | null> {
-    if (agent.status !== 'blocked' && agent.status !== 'working') return null;
-    const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
-    if (screen === null || screen.trim() === '') return null;
-    const watched = this.#watched?.key === key ? this.#watched : null;
-    const isQuestion = watched !== null && shownQuestionOf(this.#entriesOf(watched), screen) !== null;
-    return isQuestion || isPromptShownOn(screen) ? screen : null;
+  async #isStillShownAfterGap(agent: HerdrAgent, screen: string): Promise<boolean> {
+    await new Promise((resolve) => setTimeout(resolve, this.#options.escapeGapMs));
+    const now = await this.#readAfterEscape(agent);
+    if (now.status !== 'blocked' && now.status !== 'working') return false;
+    const shown = await this.#readPane(now);
+    return shown.kind === 'prompt' && promptPartOf(shown.screen) === promptPartOf(screen);
   }
 
   /** The agent read afresh after Esc was pressed, saying nothing was sent when Herdr doesn't answer. */

@@ -436,18 +436,42 @@ export function promptRowCount(screen: string): number {
   return Math.min(count, MAX_ROW_COUNT);
 }
 
-const CURSOR_ROW = /^[\s│|]*❯\s*[1-9]\.\s/u;
-const WORKING_HINT = 'esc to interrupt';
+const PROMPT_FOOTER = /esc to cancel/i;
+const WORKING_HINT = /to interrupt/i;
+const RULE = /^\s*─{8,}\s*$/u;
+const CURSOR = '❯';
+
+/** The screen's lines that hold something, trailing spaces trimmed. */
+function filledLines(screen: string): string[] {
+  return screen
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== '');
+}
 
 /**
- * Whether `screen` shows one of Claude Code's prompts waiting on the person, by its own evidence: a numbered row
- * holding the cursor, as a question, a permission or a review step shows, while nothing says Claude is working.
- * Claude Code's input box, an empty read, or a turn under way shows none (ADR 0064).
+ * Whether `screen` shows one of Claude Code's prompts waiting on the person, by its own evidence at the bottom of the
+ * screen, where Claude Code draws its prompts: the last line is a prompt's keys hint, ending in "esc to cancel", with
+ * the cursor on a row above it, below the last rule Claude Code draws. Claude Code's input box, whose cursor is the
+ * same glyph, ends with its mode line instead, as does a turn under way, which says "esc to interrupt"; and a prompt
+ * quoted higher up, in Claude's text or a tool's output, isn't at the bottom (ADR 0064).
  */
 export function isPromptShownOn(screen: string): boolean {
-  const lines = screen.split('\n');
-  if (lines.some((line) => line.toLowerCase().includes(WORKING_HINT))) return false;
-  return lines.some((line) => CURSOR_ROW.test(line));
+  const lines = filledLines(screen);
+  const footer = lines.at(-1);
+  if (footer === undefined || !PROMPT_FOOTER.test(footer) || WORKING_HINT.test(footer)) return false;
+  const lastRule = lines.findLastIndex((line) => RULE.test(line));
+  return lines.slice(lastRule + 1, -1).some((line) => line.trimStart().startsWith(CURSOR));
+}
+
+/**
+ * The part of `screen` a prompt is drawn in: the lines below the last rule Claude Code draws, so two prompts can be
+ * told apart by what they ask, whatever else the screen shows (ADR 0064).
+ */
+export function promptPartOf(screen: string): string {
+  const lines = filledLines(screen);
+  const lastRule = lines.findLastIndex((line) => RULE.test(line));
+  return lines.slice(lastRule + 1).join('\n');
 }
 
 /** The digit keys that pick each of a prompt's rows, one per row the `screen` shows. */

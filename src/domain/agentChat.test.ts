@@ -7,6 +7,7 @@ import {
   hasControlCharacters,
   isPromptShownOn,
   openQuestionsOf,
+  promptPartOf,
   shownQuestionOf,
   readHandoffNote,
   withoutControlCharacters,
@@ -529,18 +530,67 @@ describe('promptRowCount', () => {
   });
 });
 
+/** The bottom of a Claude Code 2.1 pane while Claude works, as Herdr read it. */
+const WORKING_PANE = [
+  '· Bootstrapping… (38s · ↓ 3.3k tokens)',
+  '  ⎿  Tip: Use /btw to ask a side question without interrupting Claude',
+  '─'.repeat(60),
+  '❯',
+  '─'.repeat(60),
+  '  Opus 5.5 | [█████░░░░░░░░░░░░░░░] 28% | 5h: 18% / 7d: 10%',
+  '  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← 1 agent',
+].join('\n');
+
+/** The bottom of an idle Claude Code 2.1 pane, as Herdr read it, with a draft in its input box. */
+const IDLE_PANE_WITH_DRAFT = [
+  '⏺ Declined to answer Claude’s questions:',
+  '  ⎿  · Which layout? (City / HQ)',
+  '─'.repeat(60),
+  '❯ 1. Read the file',
+  '─'.repeat(60),
+  '  Opus 5.5 | [█░░░░░░░░░░░░░░░░░░░] 9% | 5h: 2% / 7d: 8%',
+  '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent',
+].join('\n');
+
+/** A question at the bottom of a Claude Code 2.1 pane, as Herdr read it. */
+const QUESTION_PANE = [
+  '⏺ Asking about the ties.',
+  '─'.repeat(60),
+  '  Ask · Tie shape',
+  '  │ Should the tie bars stay flat?',
+  '  ❯ 1. 45° struts (Recommended)',
+  '       Each bar climbs at 45°.',
+  '    2. Keep flat bars',
+  '       Test-print as is.',
+  '    3. Type something else',
+  '  ↑/↓ to navigate · enter to select · esc to cancel',
+].join('\n');
+
 describe('isPromptShownOn', () => {
-  it('sees a prompt by a numbered row holding the cursor', () => {
+  it('sees a prompt drawn at the bottom of the screen, above its keys hint', () => {
+    expect(isPromptShownOn(QUESTION_PANE)).toBe(true);
     expect(isPromptShownOn(CALL_A_SCREEN)).toBe(true);
     expect(isPromptShownOn(CALL_A_REVIEW)).toBe(true);
-    expect(isPromptShownOn(' Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No')).toBe(true);
+    expect(isPromptShownOn(`${QUESTION_PANE}\n\n   `)).toBe(true);
   });
 
-  it('sees none at Claude Code’s input box, in an empty read, or while Claude works', () => {
+  it('sees none at the input box, even with a numbered draft, nor while Claude works, nor in an empty read', () => {
+    expect(isPromptShownOn(IDLE_PANE_WITH_DRAFT)).toBe(false);
+    expect(isPromptShownOn(WORKING_PANE)).toBe(false);
     expect(isPromptShownOn('')).toBe(false);
-    expect(isPromptShownOn('──────\n> \n──────\n  ? for shortcuts')).toBe(false);
-    expect(isPromptShownOn('Interrupted · What should Claude do instead?\n\n> ')).toBe(false);
-    expect(isPromptShownOn('Steps:\n  1. Read the file\n  2. Fix it\n\n✻ Working… (esc to interrupt)')).toBe(false);
-    expect(isPromptShownOn('Plan:\n❯ 1. Read the file\n✻ Thinking… (12s · esc to interrupt)')).toBe(false);
+  });
+
+  it('sees none in a prompt quoted above the input box, in Claude’s text or a tool’s output', () => {
+    const quoted = `${QUESTION_PANE}\n${IDLE_PANE_WITH_DRAFT}`;
+    expect(isPromptShownOn(quoted)).toBe(false);
+    expect(isPromptShownOn(`${QUESTION_PANE}\n${WORKING_PANE}`)).toBe(false);
+  });
+});
+
+describe('promptPartOf', () => {
+  it('keeps what a prompt asks, below the last rule, whatever the screen shows above it', () => {
+    expect(promptPartOf(QUESTION_PANE)).toContain('Should the tie bars stay flat?');
+    expect(promptPartOf(QUESTION_PANE)).not.toContain('Asking about the ties');
+    expect(promptPartOf(`Other text\n${QUESTION_PANE}`)).toBe(promptPartOf(QUESTION_PANE));
   });
 });

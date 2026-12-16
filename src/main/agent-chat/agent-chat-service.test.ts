@@ -114,8 +114,45 @@ function record(): AgentSessionRecord {
   };
 }
 
-/** What Claude Code shows while Claude works, with a numbered list in its text that isn't a prompt. */
-const WORKING_SCREEN = 'Steps:\n  1. Read the file\n  2. Fix it\n\n✻ Working… (esc to interrupt)';
+const RULE = '─'.repeat(60);
+
+/** The bottom of a Claude Code 2.1 pane while Claude works, as Herdr read it, under a numbered list in its text. */
+const WORKING_SCREEN = [
+  'Steps:',
+  '  ❯ 1. Read the file',
+  '    2. Fix it',
+  '· Bootstrapping… (38s · ↓ 3.3k tokens)',
+  RULE,
+  '❯',
+  RULE,
+  '  Opus 5.5 | [█████░░░░░░░░░░░░░░░] 28% | 5h: 18% / 7d: 10%',
+  '  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← 1 agent',
+].join('\n');
+
+/** The bottom of an idle Claude Code 2.1 pane, as Herdr read it, its input box empty after Esc. */
+const IDLE_SCREEN = [
+  '⏺ Declined to answer Claude’s questions:',
+  RULE,
+  '❯',
+  RULE,
+  '  Opus 5.5 | [█░░░░░░░░░░░░░░░░░░░] 9% | 5h: 2% / 7d: 8%',
+  '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent',
+].join('\n');
+
+/** A question Claude Code 2.1 shows at the bottom of its pane, offering `labels`, as Herdr read one. */
+function questionScreen(question: string, labels: readonly string[]): string {
+  const rows = labels.map((label, index) => `  ${index === 0 ? '❯' : ' '} ${index + 1}. ${label}`);
+  return [
+    RULE,
+    '  Ask · Question',
+    '',
+    `  ${question}`,
+    ...rows,
+    `    ${labels.length + 1}. Type something else`,
+    '',
+    '  ↑/↓ to navigate · enter to select · esc to cancel',
+  ].join('\n');
+}
 
 const KEY = () => `${config.root}:${SESSION_ID}`;
 const NEXT_KEY = () => `${config.root}:${NEXT_SESSION_ID}`;
@@ -136,6 +173,7 @@ function createService(
     handoffClearTimeoutMs: CLEAR_TIMEOUT_MS,
     handoffStepMs: 60_000,
     answerStepMs: 0,
+    escapeGapMs: 0,
   });
   notices = [];
   chat.onNotice((notice) => notices.push(notice));
@@ -725,7 +763,7 @@ describe('AgentChatService', () => {
   describe('several question calls in one message (ADR 0063)', () => {
     const CALL_A_SCREEN =
       ' Ask  Colour   Size   Submit\n\n Which colour do you prefer?\n❯ 1. Red\n  2. Blue\n  3. Type something else\n\n↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel';
-    const CALL_B_SCREEN = 'Which fruit?\n❯ 1. Apple\n  2. Pear\n  3. Type something else';
+    const CALL_B_SCREEN = questionScreen('Which fruit?', ['Apple', 'Pear']);
 
     /** Claude asking `TWO_QUESTIONS` as call A and one question as call B, in the same message. */
     function askBothLine(): string {
@@ -859,7 +897,7 @@ describe('AgentChatService', () => {
       chat.close();
     });
 
-    it('never counts an idle session as waiting, whatever the terminal shows', async () => {
+    it('never counts an idle session as waiting, but types nothing into a prompt the terminal shows', async () => {
       const fake = fakeHerdr('idle');
       await appendFile(transcript, askBothLine());
       fake.terminal.screen = CALL_A_SCREEN;
@@ -868,6 +906,10 @@ describe('AgentChatService', () => {
       const snapshot = await chat.watch(KEY());
 
       expect(snapshot).toMatchObject({ status: 'idle', screen: null });
+      await expect(chat.send(KEY(), 'hello')).rejects.toThrow(ChatMessage.blocked);
+      expect(fake.pressed).toEqual([]);
+      expect(fake.typed).toEqual([]);
+      fake.terminal.screen = IDLE_SCREEN;
       await chat.send(KEY(), 'hello');
       expect(fake.typed).toEqual(['hello']);
       chat.close();
@@ -1199,15 +1241,17 @@ function backsOutOnEsc(fake: ReturnType<typeof fakeHerdr>, after: HerdrAgentStat
   fake.terminal.onKeys = (keys) => {
     if (keys[0] !== 'esc') return;
     fake.pane.status = after;
-    fake.terminal.screen = '> ';
+    fake.terminal.screen = IDLE_SCREEN;
   };
 }
 
 describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
-  const QUESTION_SCREEN = 'Which layout?\n❯ 1. City\n  2. HQ\n  3. Type something else';
+  const QUESTION_SCREEN = questionScreen('Which layout?', ['City', 'HQ']);
+  const FRUIT_SCREEN = questionScreen('Which fruit?', ['Apple', 'Pear']);
 
   it('presses Esc to back out of the prompt, then sends the message', async () => {
     const fake = fakeHerdr('blocked');
+    fake.terminal.screen = QUESTION_SCREEN;
     backsOutOnEsc(fake);
     const chat = createService(fake);
 
@@ -1220,12 +1264,14 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
   it('presses Esc, then clears, compacts or hands off once Claude is idle', async () => {
     for (const command of ['clear', 'compact'] as const) {
       const fake = fakeHerdr('blocked');
+      fake.terminal.screen = QUESTION_SCREEN;
       backsOutOnEsc(fake);
       await createService(fake).command(KEY(), command);
       expect(fake.pressed).toEqual([['esc']]);
       expect(fake.typed).toEqual([`/${command}`]);
     }
     const fake = fakeHerdr('blocked');
+    fake.terminal.screen = QUESTION_SCREEN;
     backsOutOnEsc(fake);
     await createService(fake).command(KEY(), 'handoff');
     expect(fake.pressed).toEqual([['esc']]);
@@ -1234,6 +1280,7 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
 
   it('waits for Claude to go idle after Esc before clearing, and says so when it stays busy', async () => {
     const settling = fakeHerdr('blocked');
+    settling.terminal.screen = QUESTION_SCREEN;
     let reads = 0;
     settling.terminal.onKeys = () => {
       settling.pane.status = 'working';
@@ -1250,6 +1297,7 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
     expect(settling.typed).toEqual(['/clear']);
 
     const busy = fakeHerdr('blocked');
+    busy.terminal.screen = QUESTION_SCREEN;
     backsOutOnEsc(busy, 'working');
     await expect(createService(busy).command(KEY(), 'clear')).rejects.toThrow(ChatMessage.busy);
     expect(busy.typed).toEqual([]);
@@ -1257,11 +1305,11 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
 
   it('presses Esc once for each prompt in turn, as each question call of a message shows after the last', async () => {
     const fake = fakeHerdr('blocked');
-    const prompts = [QUESTION_SCREEN, 'Which fruit?\n❯ 1. Apple\n  2. Pear\n  3. Type something else'];
+    const prompts = [QUESTION_SCREEN, FRUIT_SCREEN];
     fake.terminal.screen = prompts[0] ?? '';
     fake.terminal.onKeys = () => {
       prompts.shift();
-      fake.terminal.screen = prompts[0] ?? '> ';
+      fake.terminal.screen = prompts[0] ?? IDLE_SCREEN;
       if (prompts.length === 0) fake.pane.status = 'idle';
     };
 
@@ -1286,7 +1334,7 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
     const fake = fakeHerdr('blocked');
     fake.terminal.screen = QUESTION_SCREEN;
     fake.terminal.onKeys = () => {
-      fake.terminal.screen = '──────\n> \n──────\n  ? for shortcuts';
+      fake.terminal.screen = IDLE_SCREEN;
     };
     const herdrGet = fake.herdr.get;
     let reads = 0;
@@ -1303,7 +1351,7 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
   });
 
   it('presses no Esc when Herdr says blocked but the screen shows no prompt, saying to answer first', async () => {
-    for (const shown of [WORKING_SCREEN, '', '──────\n> \n──────']) {
+    for (const shown of [WORKING_SCREEN, '', IDLE_SCREEN]) {
       const fake = fakeHerdr('blocked');
       fake.terminal.screen = shown;
       const chat = createService(fake);
@@ -1317,7 +1365,7 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
   it('presses Esc at most eight times, then says Claude still waits', async () => {
     const fake = fakeHerdr('blocked');
     let shown = 0;
-    const promptNumber = (number: number) => `Question ${'abcdefghijk'.charAt(number)}?\n❯ 1. Yes\n  2. No`;
+    const promptNumber = (number: number) => questionScreen(`Question ${'abcdefghijk'.charAt(number)}?`, ['Yes', 'No']);
     fake.terminal.screen = promptNumber(shown);
     fake.terminal.onKeys = () => {
       shown += 1;
@@ -1332,11 +1380,11 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
 
   it('backs out of a second question call Herdr says Claude works on, though the drawer follows another session', async () => {
     const fake = fakeHerdr('blocked');
-    const prompts = [QUESTION_SCREEN, 'Which fruit?\n❯ 1. Apple\n  2. Pear\n  3. Type something else'];
+    const prompts = [QUESTION_SCREEN, FRUIT_SCREEN];
     fake.terminal.screen = prompts[0] ?? '';
     fake.terminal.onKeys = () => {
       prompts.shift();
-      fake.terminal.screen = prompts[0] ?? '> ';
+      fake.terminal.screen = prompts[0] ?? IDLE_SCREEN;
       fake.pane.status = prompts.length === 0 ? 'idle' : 'working';
     };
 
@@ -1348,19 +1396,19 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
 
   it('types nothing while a read between two prompts shows neither', async () => {
     const fake = fakeHerdr('blocked');
-    const next = 'Which fruit?\n❯ 1. Apple\n  2. Pear\n  3. Type something else';
+    const next = FRUIT_SCREEN;
     fake.terminal.screen = QUESTION_SCREEN;
     let escapes = 0;
     fake.terminal.onKeys = () => {
       escapes += 1;
       fake.pane.status = escapes === 1 ? 'working' : 'idle';
-      fake.terminal.screen = escapes === 1 ? '✻ Working… (esc to interrupt)' : '> ';
+      fake.terminal.screen = escapes === 1 ? WORKING_SCREEN : IDLE_SCREEN;
     };
     const herdrGet = fake.herdr.get;
     let reads = 0;
     fake.herdr.get = async (paneId: string) => {
       reads += 1;
-      if (reads === 2) fake.terminal.screen = next;
+      if (reads === 3) fake.terminal.screen = next;
       return herdrGet(paneId);
     };
 
@@ -1384,6 +1432,81 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
     await expect(createService(gone).send(KEY(), 'hi')).rejects.toThrow(ChatMessage.gone);
     expect(failing.typed).toEqual([]);
     expect(gone.typed).toEqual([]);
+  });
+
+  it('presses one Esc when the input box shows below a prompt quoted in Claude’s text, while Herdr still says blocked', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = QUESTION_SCREEN;
+    fake.terminal.onKeys = () => {
+      fake.terminal.screen = `${QUESTION_SCREEN}\n${IDLE_SCREEN}`;
+    };
+    const herdrGet = fake.herdr.get;
+    let reads = 0;
+    fake.herdr.get = async (paneId: string) => {
+      reads += 1;
+      if (reads === 4) fake.pane.status = 'idle';
+      return herdrGet(paneId);
+    };
+
+    await createService(fake).command(KEY(), 'clear');
+
+    expect(fake.pressed).toEqual([['esc']]);
+    expect(fake.typed).toEqual(['/clear']);
+  });
+
+  it('refuses, pressing nothing, when Herdr says Claude works but a prompt the drawer can’t place shows', async () => {
+    const fake = fakeHerdr('working');
+    fake.terminal.screen = FRUIT_SCREEN;
+    const chat = createService(fake);
+
+    await expect(chat.send(KEY(), 'hi')).rejects.toThrow(ChatMessage.blocked);
+    await expect(chat.command(KEY(), 'clear')).rejects.toThrow(ChatMessage.blocked);
+
+    expect(fake.pressed).toEqual([]);
+    expect(fake.typed).toEqual([]);
+  });
+
+  it('types nothing while the screen can’t be read after Esc, though the prompt may still be there', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = QUESTION_SCREEN;
+    let escaped = false;
+    fake.terminal.onKeys = () => {
+      escaped = true;
+      fake.pane.status = 'idle';
+    };
+    fake.herdr.screen = async () => {
+      if (escaped) throw new HerdrCommandError('timeout');
+      return fake.terminal.screen;
+    };
+
+    await expect(createService(fake).send(KEY(), 'hi')).rejects.toThrow(ChatMessage.stillWaiting);
+
+    expect(fake.pressed).toEqual([['esc']]);
+    expect(fake.typed).toEqual([]);
+  });
+
+  it('presses no second Esc when the next prompt is gone by the end of the wait between them', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = QUESTION_SCREEN;
+    fake.terminal.onKeys = () => {
+      fake.pane.status = 'working';
+      fake.terminal.screen = FRUIT_SCREEN;
+    };
+    const herdrGet = fake.herdr.get;
+    let reads = 0;
+    fake.herdr.get = async (paneId: string) => {
+      reads += 1;
+      if (reads === 2) {
+        fake.pane.status = 'idle';
+        fake.terminal.screen = IDLE_SCREEN;
+      }
+      return herdrGet(paneId);
+    };
+
+    await createService(fake).command(KEY(), 'clear');
+
+    expect(fake.pressed).toEqual([['esc']]);
+    expect(fake.typed).toEqual(['/clear']);
   });
 
   it('never presses Esc for a session that isn’t waiting', async () => {
