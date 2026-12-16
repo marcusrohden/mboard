@@ -439,7 +439,7 @@
   color: var(--color-danger);
 }
 
-.workspaceTag {
+.profileTag {
   flex: 0 3 auto;
   min-width: 2em;
   max-width: 10em;

@@ -1,7 +1,7 @@
 import type { LaunchConfig } from '../launch-config';
 import { SlashCommandFinder } from '../agent-chat/slash-command-finder';
 import { AgentChatService } from '../agent-chat/agent-chat-service';
-import { AgentStarter, type AgentStartSettingsStore } from '../agent-chat/agent-starter';
+import { AgentStarter, type AgentStarterOptions, type AgentStartSettingsStore } from '../agent-chat/agent-starter';
 import { AskedQuestionInbox } from '../agent-chat/asked-question-inbox';
 import { QuestionHookSettings } from '../agent-chat/question-hook-settings';
 import { DockerContainers, dockerCandidates } from './docker-containers';
@@ -27,8 +27,10 @@ export interface AgentSessionsOptions {
   claudeConfigDirEnv: string | undefined;
   /** Asks the person for the folder to start a new agent in. */
   pickAgentFolder(): Promise<string | null>;
-  /** The active profile's default folder for new agents and the config folder its last agent used (ADR 0030). */
+  /** The active profile's default folder for new agents, Claude config folder and project homes (ADR 0030, ADR 0061). */
   agentStartSettings: AgentStartSettingsStore;
+  /** Every profile, as the Agents view tags agents with, and the active one's id (ADR 0061). */
+  agentProfiles: AgentStarterOptions['profiles'];
   /** The folder the question hook saves the questions Claude asks to (ADR 0040). */
   askedQuestionsFolder: string;
   /** The files the agents' system prompt is kept in, and read back from for each agent's hint (ADR 0057). */
@@ -99,6 +101,7 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     home: options.home,
     pickFolder: options.pickAgentFolder,
     settings: options.agentStartSettings,
+    profiles: options.agentProfiles,
     findSession: async (sessionId) => {
       for (let waited = 0; waited < SESSION_WAIT_MS; waited += SESSION_WAIT_STEP_MS) {
         await monitor.poll();

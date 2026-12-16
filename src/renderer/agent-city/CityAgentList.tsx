@@ -19,8 +19,8 @@ interface CityAgentListProps {
   selectedKey: string | null;
   /** The colour the agent with this key is drawn in. */
   hueOf: (key: string) => string;
-  /** The name of the workspace the session with this key belongs to, tagged beside its name (ADR 0057), or `null`. */
-  workspaceOf?: (key: string) => string | null;
+  /** The name of the profile the session with this key belongs to, tagged beside its name (ADR 0057, ADR 0061), or `null`. */
+  profileOf?: (key: string) => string | null;
   onOpen: (key: string) => void;
   onFocusChange: (key: string | null) => void;
 }
@@ -38,20 +38,20 @@ interface AgentEntry {
   stage: string;
   hue: string;
   isSubagent: boolean;
-  workspace: string | null;
+  profile: string | null;
 }
 
 /**
  * Every agent in the city and what it is doing, as a row of name boxes above the scene, each in the agent's colour:
  * clicking one, or choosing it with the keyboard, selects the agent as clicking it in the scene does (ADR 0030). A
- * subagent's box is smaller and follows its session's. A session's box tags the workspace it belongs to (ADR 0057). The
+ * subagent's box is smaller and follows its session's. A session's box tags the profile it belongs to (ADR 0057, ADR 0061). The
  * agent in focus is outlined in the scene.
  */
 export function CityAgentList({
   label,
   sessions,
   hueOf,
-  workspaceOf = () => null,
+  profileOf = () => null,
   selectedKey,
   onOpen,
   onFocusChange,
@@ -69,7 +69,7 @@ export function CityAgentList({
         stage: CITY_STAGE_WORDS[stage],
         hue,
         isSubagent: false,
-        workspace: workspaceOf(session.key),
+        profile: profileOf(session.key),
       },
       ...session.subagents.flatMap((subagent): AgentEntry[] => {
         const subagentStage = subagentCityStage(subagent);
@@ -83,7 +83,7 @@ export function CityAgentList({
                 stage: CITY_STAGE_WORDS[subagentStage],
                 hue,
                 isSubagent: true,
-                workspace: null,
+                profile: null,
               },
             ];
       }),
@@ -107,9 +107,9 @@ export function CityAgentList({
           >
             <span className={styles.agentSwatch} aria-hidden="true" />
             <span className={styles.agentName}>{entry.name}</span>
-            {entry.workspace !== null && (
-              <span className={styles.agentWorkspace} title={`In the ${entry.workspace} workspace`}>
-                {entry.workspace}
+            {entry.profile !== null && (
+              <span className={styles.agentProfile} title={`In the ${entry.profile} profile`}>
+                {entry.profile}
               </span>
             )}
             <span className={styles.agentStage} aria-hidden="true">

@@ -41,8 +41,7 @@ import {
   readProjectColour,
   readProcessId,
   readViewPreferenceKey,
-  readAgentWorkspaceDrafts,
-  readOptionalWorkspaceId,
+  readConfigDir,
   readAgentSystemPromptText,
   readProjectHomeName,
   readViewPreferenceValue,
@@ -156,7 +155,7 @@ function boardHandlers(dependencies: InvokeHandlerDependencies) {
       const rename = await board.renameProject(project, readProjectName(to));
       const renamedFrom = normaliseProject(project) ?? project;
       await dependencies.agentStarter.renameProject(renamedFrom, rename.project).catch((error: unknown) => {
-        console.error('mboard could not move the renamed project’s folder and workspace:', error);
+        console.error('mboard could not move the renamed project’s folder:', error);
       });
       return rename;
     },
@@ -257,16 +256,10 @@ function agentStartHandlers({ agentStarter }: InvokeHandlerDependencies) {
     pickAgentFolder: withoutArguments(() => agentStarter.pickFolder()),
     chooseAgentStartFolder: withoutArguments(() => agentStarter.chooseDefaultFolder()),
     clearAgentStartFolder: withoutArguments(() => agentStarter.clearDefaultFolder()),
-    saveAgentWorkspaces: async (...args: unknown[]) =>
-      agentStarter.saveWorkspaces(readAgentWorkspaceDrafts(expectArguments(args, 1)[0])),
     chooseProjectFolder: async (...args: unknown[]) =>
       agentStarter.chooseProjectFolder(readProjectHomeName(expectArguments(args, 1)[0])),
-    setProjectWorkspace: async (...args: unknown[]) => {
-      const [project, workspaceId] = expectArguments(args, 2);
-      return agentStarter.setProjectWorkspace(readProjectHomeName(project), readOptionalWorkspaceId(workspaceId));
-    },
-    setDefaultWorkspace: async (...args: unknown[]) =>
-      agentStarter.setDefaultWorkspace(readOptionalWorkspaceId(expectArguments(args, 1)[0])),
+    setProfileClaudeConfig: async (...args: unknown[]) =>
+      agentStarter.setClaudeConfigDir(readConfigDir(expectArguments(args, 1)[0])),
     forgetProjectHome: async (...args: unknown[]) =>
       agentStarter.forgetProject(readProjectHomeName(expectArguments(args, 1)[0])),
     startAgent: async (...args: unknown[]) => agentStarter.start(readAgentStartRequest(expectArguments(args, 1)[0])),

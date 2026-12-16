@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { workspaceOfAgent, type AgentWorkspace, type LocalDate, type Task, type TaskId } from '../../domain';
+import { profileOfAgent, type AgentProfile, type LocalDate, type Task, type TaskId } from '../../domain';
 import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { AgentChatDrawer } from '../agent-chat/AgentChatDrawer';
 import { useAgentStartChoices } from '../agent-chat/use-agent-start-choices';
@@ -21,7 +21,7 @@ import { SubagentDetails } from './SubagentDetails';
 import { useAgentSessionActions } from './use-agent-session-actions';
 import { useAgentsLayout, type AgentsLayout } from './use-agents-layout';
 import { useSettledStages } from './use-settled-stages';
-import { SHOW_ALL_AGENTS, useWorkspaceFilter } from './use-workspace-filter';
+import { SHOW_ALL_AGENTS, useProfileFilter } from './use-profile-filter';
 import styles from './AgentsView.module.css';
 
 const LAYOUTS: readonly { layout: AgentsLayout; label: string }[] = [
@@ -75,8 +75,8 @@ interface ShownChat {
  * (ADR 0022), in a Live agents box under the tasks of a column the person picks (ADR 0030, ADR 0033), whose heading holds New agent, Next
  * agent (⌘`, ADR 0048) and the choice of layout. It shows them as a neon street (ADR 0024) or a top-down HQ room (ADR 0028), where agents walk to
  * what they are doing, or as cards grouped by what they are doing, waiting on the person first, under a bar and a count
- * of each stage (ADR 0047), remembered between launches. Each agent's workspace is tagged beside its name, and a
- * filter, remembered too, shows every agent or one workspace's (ADR 0057). Every layout, and the agents' keys, take
+ * of each stage (ADR 0047), remembered between launches. Each agent's profile is tagged beside its name, and a
+ * filter, remembered too, shows every agent or one profile's (ADR 0057, ADR 0061). Every layout, and the agents' keys, take
  * the agents shown in the cards' order. Each session keeps one colour in the city, the HQ and its chat; its card shows its stage's. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
  * agent's details and Stop on top; Stop asks first (ADR 0037).
  */
@@ -95,33 +95,30 @@ export function AgentsView({
   const { colours, hueOf } = useAgentColours(snapshot?.sessions, ACTIVE_CITY_THEME);
   const stageOf = useSettledStages(snapshot?.sessions);
   const choices = useAgentStartChoices();
-  const { filter: storedFilter, setFilter } = useWorkspaceFilter();
-  const workspaces = useMemo(() => choices?.workspaces ?? [], [choices]);
-  const filter = workspaces.some((workspace) => workspace.id === storedFilter) ? storedFilter : SHOW_ALL_AGENTS;
-  const workspaceByKey = useMemo(() => {
-    const byKey = new Map<string, AgentWorkspace | null>();
+  const { filter: storedFilter, setFilter } = useProfileFilter();
+  const profiles = useMemo(() => choices?.profiles ?? [], [choices]);
+  const filter = profiles.some((profile) => profile.id === storedFilter) ? storedFilter : SHOW_ALL_AGENTS;
+  const profileByKey = useMemo(() => {
+    const byKey = new Map<string, AgentProfile | null>();
     for (const session of snapshot?.sessions ?? []) {
       const place = {
         projectFolder: session.projectFolder,
         cwd: session.record.cwd,
         configDir: session.record.configDir,
       };
-      byKey.set(
-        session.key,
-        choices === null ? null : workspaceOfAgent(place, choices.projects, workspaces, choices.defaultWorkspaceId),
-      );
+      byKey.set(session.key, choices === null ? null : profileOfAgent(place, profiles, choices.activeProfileId));
     }
     return byKey;
-  }, [snapshot?.sessions, choices, workspaces]);
-  const workspaceNameOf = useCallback((key: string) => workspaceByKey.get(key)?.name ?? null, [workspaceByKey]);
+  }, [snapshot?.sessions, choices, profiles]);
+  const profileNameOf = useCallback((key: string) => profileByKey.get(key)?.name ?? null, [profileByKey]);
   const shownSessions = useMemo(
     () =>
       (snapshot?.sessions ?? []).filter(
-        (session) => filter === SHOW_ALL_AGENTS || workspaceByKey.get(session.key)?.id === filter,
+        (session) => filter === SHOW_ALL_AGENTS || profileByKey.get(session.key)?.id === filter,
       ),
-    [snapshot?.sessions, filter, workspaceByKey],
+    [snapshot?.sessions, filter, profileByKey],
   );
-  const filteredWorkspace = workspaces.find((workspace) => workspace.id === filter) ?? null;
+  const filteredProfile = profiles.find((profile) => profile.id === filter) ?? null;
   const groups = useMemo(() => groupByStage(shownSessions, stageOf), [shownSessions, stageOf]);
   const ordered = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   const [chat, setChat] = useState<ShownChat | null>(null);
@@ -187,9 +184,9 @@ export function AgentsView({
   const sessions = ordered;
   const allSessions = snapshot.sessions;
   const emptyNote =
-    filteredWorkspace === null || allSessions.length === 0
+    filteredProfile === null || allSessions.length === 0
       ? null
-      : `No agents are running in ${filteredWorkspace.name}. Choose Show all to see the ${allSessions.length === 1 ? 'one' : allSessions.length} running elsewhere.`;
+      : `No agents are running in ${filteredProfile.name}. Choose Show all to see the ${allSessions.length === 1 ? 'one' : allSessions.length} running elsewhere.`;
   const shortcutOf = (session: AgentSession) => agentShortcut(sessionKeys.indexOf(session.key) + 1);
   const selectAgent = (agentKey: string): void => {
     const picked = findSelectedAgent(sessions, agentKey);
@@ -228,9 +225,9 @@ export function AgentsView({
         onChange={(event) => setFilter(event.target.value)}
       >
         <option value={SHOW_ALL_AGENTS}>Show all</option>
-        {workspaces.map((workspace) => (
-          <option key={workspace.id} value={workspace.id}>
-            {workspace.name}
+        {profiles.map((profile) => (
+          <option key={profile.id} value={profile.id}>
+            {profile.name}
           </option>
         ))}
       </select>
@@ -258,7 +255,7 @@ export function AgentsView({
         now={snapshot.now}
         stopProgress={actions.stopProgressOf(shownSession)}
         stage={stageOf(shownSession)}
-        workspace={workspaceNameOf(shownSession.key)}
+        profile={profileNameOf(shownSession.key)}
         onStop={(force) => actions.requestStop(shownSession, force)}
       />
     </>
@@ -278,7 +275,7 @@ export function AgentsView({
             onSelect={selectAgent}
             liveAgentsActions={liveAgentsActions}
             emptyNote={emptyNote}
-            workspaceOf={workspaceNameOf}
+            profileOf={profileNameOf}
           >
             {columnTasksBox}
           </AgentsCity>
@@ -304,7 +301,7 @@ export function AgentsView({
                             shortcut={shortcutOf(session)}
                             stopProgress={actions.stopProgressOf(session)}
                             onStop={(force) => actions.requestStop(session, force)}
-                            workspace={workspaceNameOf(session.key)}
+                            profile={profileNameOf(session.key)}
                             onClearContext={() => actions.clearContext(session)}
                             isClearing={actions.isClearing(session.key)}
                             onChat={() => openChat(session.key)}
@@ -322,7 +319,7 @@ export function AgentsView({
                             stopProgress={actions.stopProgressOf(session)}
                             stage={stage}
                             onStop={(force) => actions.requestStop(session, force)}
-                            workspace={workspaceNameOf(session.key)}
+                            profile={profileNameOf(session.key)}
                             onClearContext={() => actions.clearContext(session)}
                             isClearing={actions.isClearing(session.key)}
                             onChat={() => openChat(session.key)}

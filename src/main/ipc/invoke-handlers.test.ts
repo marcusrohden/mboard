@@ -8,7 +8,12 @@ import type {
   Task,
 } from '../../shared/contract';
 import { IPC } from '../../shared/contract';
-import { DEFAULT_AGENT_SETTINGS, MAX_CHAT_MESSAGE_LENGTH, startAgentPromptLibrary } from '../../domain';
+import {
+  DEFAULT_AGENT_SETTINGS,
+  MAX_CHAT_MESSAGE_LENGTH,
+  startAgentPromptLibrary,
+  type AgentStartChoices,
+} from '../../domain';
 import type {
   AgentPromptDraft,
   AgentSessionsSnapshot,
@@ -33,6 +38,15 @@ const UPDATE_STATUS: AppUpdateStatus = {
 };
 const THRESHOLDS: AgeThresholds = { nudgeFrom: 3, stallingFrom: 5, staleFrom: 8 };
 const EXPECTED: RevertExpectation = { historyLength: 4, at: '2026-11-16 09:30', text: 'Moved from To do to Done' };
+const EMPTY_CHOICES: AgentStartChoices = {
+  configDirs: [],
+  folder: null,
+  claudeConfigDir: null,
+  projects: {},
+  profiles: [],
+  activeProfileId: 'default',
+};
+
 const PROMPTS = startAgentPromptLibrary('timesheet', 'List my work.', new Date(2026, 10, 23, 9, 30));
 const COMMENT: TaskComment = { at: '2026-11-17 09:00', text: 'Client replied' };
 const EDITED_COMMENT: TaskComment = { ...COMMENT, edited: true };
@@ -164,62 +178,11 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
     },
     chatImages: { save: vi.fn(async () => '/tmp/mboard-chat-images/a.png') },
     agentStarter: {
-      choices: vi.fn(async () => ({
-        configDirs: [],
-        folder: null,
-        configDir: null,
-        workspaces: [],
-        projects: {},
-        defaultWorkspaceId: null,
-      })),
-      saveWorkspaces: vi.fn(async () => ({
-        configDirs: [],
-        folder: null,
-        configDir: null,
-        workspaces: [],
-        projects: {},
-        defaultWorkspaceId: null,
-      })),
-      chooseProjectFolder: vi.fn(async () => ({
-        configDirs: [],
-        folder: null,
-        configDir: null,
-        workspaces: [],
-        projects: {},
-        defaultWorkspaceId: null,
-      })),
-      setProjectWorkspace: vi.fn(async () => ({
-        configDirs: [],
-        folder: null,
-        configDir: null,
-        workspaces: [],
-        projects: {},
-        defaultWorkspaceId: null,
-      })),
-      setDefaultWorkspace: vi.fn(async () => ({
-        configDirs: [],
-        folder: null,
-        configDir: null,
-        workspaces: [],
-        projects: {},
-        defaultWorkspaceId: null,
-      })),
-      forgetProject: vi.fn(async () => ({
-        configDirs: [],
-        folder: null,
-        configDir: null,
-        workspaces: [],
-        projects: {},
-        defaultWorkspaceId: null,
-      })),
-      renameProject: vi.fn(async () => ({
-        configDirs: [],
-        folder: null,
-        configDir: null,
-        workspaces: [],
-        projects: {},
-        defaultWorkspaceId: null,
-      })),
+      choices: vi.fn(async () => EMPTY_CHOICES),
+      setClaudeConfigDir: vi.fn(async () => EMPTY_CHOICES),
+      chooseProjectFolder: vi.fn(async () => EMPTY_CHOICES),
+      forgetProject: vi.fn(async () => EMPTY_CHOICES),
+      renameProject: vi.fn(async () => EMPTY_CHOICES),
       pickFolder: vi.fn(async () => '/Users/me/proj'),
       chooseDefaultFolder: vi.fn(async () => '/Users/me/Projects'),
       clearDefaultFolder: vi.fn(async () => undefined),
@@ -256,34 +219,26 @@ describe('createInvokeHandlers', () => {
     expect(Object.keys(handlers).sort()).toEqual(Object.keys(IPC.invoke).sort());
   });
 
-  it('edits workspaces and project homes only with names, ids and drafts it can keep', async () => {
+  it('edits the profile’s Claude config and project homes only with a folder and names it can keep', async () => {
     const { dependencies } = fakeDependencies();
     const handlers = createInvokeHandlers(dependencies);
     const starter = dependencies.agentStarter;
-    const draft = { id: null, name: 'April9', configDir: '/Users/me/.claude-april9' };
 
-    await handlers.saveAgentWorkspaces([draft]);
-    expect(starter.saveWorkspaces).toHaveBeenCalledWith([draft]);
+    await handlers.setProfileClaudeConfig('/Users/me/.claude-april9');
+    expect(starter.setClaudeConfigDir).toHaveBeenCalledWith('/Users/me/.claude-april9');
     await handlers.chooseProjectFolder('  my   project ');
     expect(starter.chooseProjectFolder).toHaveBeenCalledWith('my project');
-    await handlers.setProjectWorkspace('mboard', 'workspace-personal');
-    expect(starter.setProjectWorkspace).toHaveBeenCalledWith('mboard', 'workspace-personal');
-    await handlers.setDefaultWorkspace('workspace-personal');
-    expect(starter.setDefaultWorkspace).toHaveBeenCalledWith('workspace-personal');
-    await handlers.setDefaultWorkspace(null);
-    expect(starter.setDefaultWorkspace).toHaveBeenLastCalledWith(null);
     await handlers.forgetProjectHome('mboard');
     expect(starter.forgetProject).toHaveBeenCalledWith('mboard');
 
     for (const project of ['', '   ', 3, 'a\tb', 'a\nb', '__proto__', 'x'.repeat(201)]) {
       await expect(handlers.chooseProjectFolder(project)).rejects.toThrow(/project/);
     }
-    await expect(handlers.setProjectWorkspace('mboard', 'Bad Id')).rejects.toThrow(/workspace/);
-    await expect(handlers.setProjectWorkspace('mboard')).rejects.toThrow();
-    await expect(handlers.setDefaultWorkspace('Bad Id')).rejects.toThrow(/workspace/);
-    await expect(handlers.setDefaultWorkspace()).rejects.toThrow();
-    await expect(handlers.saveAgentWorkspaces([{ ...draft, extra: 1 }])).rejects.toThrow(/exactly configDir, id, name/);
-    await expect(handlers.saveAgentWorkspaces(Array.from({ length: 14 }, () => draft))).rejects.toThrow(/at most 13/);
+    await expect(handlers.setProfileClaudeConfig(3)).rejects.toThrow(/Claude config folder/);
+    for (const configDir of ['relative/.claude', '/a\nb', `/${'x'.repeat(4096)}`]) {
+      await expect(handlers.setProfileClaudeConfig(configDir)).rejects.toThrow(/Claude config folder/);
+    }
+    await expect(handlers.setProfileClaudeConfig()).rejects.toThrow();
   });
 
   it('reads view preferences, and keeps only one mboard knows with a value it can keep', async () => {
@@ -335,13 +290,13 @@ describe('createInvokeHandlers', () => {
     expect(dependencies.agentStarter.renameProject).toHaveBeenCalledWith('Acme', 'Globex');
   });
 
-  it('moves the project’s folder and workspace from the name the board matched, spaces run together', async () => {
+  it('moves the project’s folder from the name the board matched, spaces run together', async () => {
     const { dependencies } = fakeDependencies();
     await createInvokeHandlers(dependencies).renameProject('  Acme   Corp ', 'Globex');
     expect(dependencies.agentStarter.renameProject).toHaveBeenCalledWith('Acme Corp', 'Globex');
   });
 
-  it('keeps the board’s rename when moving the project’s folder and workspace fails', async () => {
+  it('keeps the board’s rename when moving the project’s folder fails', async () => {
     const { dependencies } = fakeDependencies();
     vi.mocked(dependencies.agentStarter.renameProject).mockRejectedValueOnce(new Error('disk full'));
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -490,12 +445,11 @@ describe('createInvokeHandlers', () => {
     }
   });
 
-  it('starts an agent only from a start request with exactly a folder, a config folder, a message, a task title and a project', async () => {
+  it('starts an agent only from a start request with exactly a folder, a message, a task title and a project', async () => {
     const { dependencies } = fakeDependencies();
     const handlers = createInvokeHandlers(dependencies);
     const request = {
       folder: '/Users/me/proj',
-      configDir: '/Users/me/.claude',
       message: 'Fix it',
       taskTitle: null,
       project: null,
@@ -503,7 +457,7 @@ describe('createInvokeHandlers', () => {
     await handlers.startAgent(request);
     expect(dependencies.agentStarter.start).toHaveBeenCalledWith(request);
     await expect(handlers.startAgent({ ...request, extra: 1 })).rejects.toThrow(
-      'exactly configDir, folder, message, project, taskTitle',
+      'exactly folder, message, project, taskTitle',
     );
     await handlers.startAgent({ ...request, project: ' mboard ' });
     expect(dependencies.agentStarter.start).toHaveBeenLastCalledWith({ ...request, project: 'mboard' });

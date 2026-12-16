@@ -1,7 +1,7 @@
 /**
  * Starting a new agent from mboard (ADR 0029, ADR 0030): the pure rules for naming it in Herdr, showing the Claude
  * config folders it can run under, the folder and config it starts with, the first message it is offered, the system
- * prompt it starts with, and which workspace a running agent belongs to.
+ * prompt it starts with, and which profile a running agent belongs to (ADR 0061).
  */
 import { MAX_CHAT_MESSAGE_LENGTH, withoutControlCharacters } from './agentChat';
 import type { Task } from './model';
@@ -65,32 +65,39 @@ export interface AgentConfigChoice {
 }
 
 /**
- * What starting an agent can be told to use: the Claude config folders there are, the active profile's default
- * folder for new agents, and the config folder its last agent started under while that is still one of them.
+ * A profile as the Agents view tags its agents with (ADR 0061): its id, its name, the Claude config folder its agents
+ * run under, or `null` before one is chosen, and its projects' kept folders.
+ */
+export interface AgentProfile {
+  id: string;
+  name: string;
+  claudeConfigDir: string | null;
+  projectFolders: string[];
+}
+
+/**
+ * What starting an agent can be told to use: the Claude config folders there are, the active profile's default folder
+ * for new agents, the Claude config folder its agents run under (ADR 0061), its project homes, and every profile, so a
+ * running agent can be tagged with the one it belongs to.
  */
 export interface AgentStartChoices {
   configDirs: AgentConfigChoice[];
   folder: string | null;
-  configDir: string | null;
-  /** The workspaces agents start in: the person's, or those mboard suggests before they have any (ADR 0051). */
-  workspaces: AgentWorkspace[];
+  /** The active profile's Claude config folder, as kept, even one mboard no longer reads; `null` before one is chosen. */
+  claudeConfigDir: string | null;
   /** Each project's home, by the project's name. */
   projects: Record<string, ProjectHome>;
-  /**
-   * The profile's default workspace (ADR 0057): that of every project without one of its own, and the one agents
-   * without a project, and Open agent's (ADR 0058), run under. `null` for none.
-   */
-  defaultWorkspaceId: string | null;
+  profiles: AgentProfile[];
+  activeProfileId: string;
 }
 
 /**
- * Where to start an agent, under which Claude config folder, the first message to send it, and the title of the task
- * it starts for, which names its Herdr workspace, or `null` for one started on its own.
+ * Where to start an agent, the first message to send it, and the title of the task it starts for, which names its
+ * Herdr workspace, or `null` for one started on its own. It runs under the profile's Claude config folder, which main
+ * reads itself (ADR 0061).
  */
 export interface AgentStartRequest {
   folder: string;
-  /** The Claude config folder to run under, unless the agent's project has a workspace, whose config wins. */
-  configDir: string;
   message: string;
   taskTitle: string | null;
   /**
@@ -100,25 +107,9 @@ export interface AgentStartRequest {
   project: string | null;
 }
 
-/**
- * A workspace agents start in (ADR 0051): a name the person knows it by, such as Personal or April9, and the Claude
- * config folder its agents run under.
- */
-export interface AgentWorkspace {
-  id: string;
-  name: string;
-  configDir: string;
-}
-
-/** Where a project's agents start (ADR 0051): its folder, and the workspace whose Claude config they run under. */
+/** Where a project's agents start (ADR 0051): its folder. They run under the profile's Claude config (ADR 0061). */
 export interface ProjectHome {
-  folder: string | null;
-  workspaceId: string | null;
-}
-
-/** Whether `home` keeps nothing, so it needn't be kept at all. */
-export function isEmptyProjectHome(home: ProjectHome): boolean {
-  return home.folder === null && home.workspaceId === null;
+  folder: string;
 }
 
 /** The longest system prompt mboard keeps for its agents, in characters (ADR 0057). */
@@ -145,77 +136,25 @@ export function systemPromptHint(prompt: string): string | null {
 }
 
 /**
- * What a profile keeps about starting agents (ADR 0030, ADR 0051): the folder new agents start in, such as the
- * person's projects folder, chosen in Settings; the Claude config folder the last agent started under; the workspaces
- * agents start in, or `null` before the person has any, when mboard offers one for each Claude config folder; and
- * each project's home, by the project's name. Only main writes them, so the renderer can't name a folder of its own.
+ * What a profile keeps about starting agents (ADR 0030, ADR 0051, ADR 0061): the folder new agents without a project
+ * start in, such as the person's projects folder, chosen in Settings; the Claude config folder every agent of the
+ * profile runs under, or `null` before one is chosen; and each project's folder, by the project's name. Only main
+ * writes them, so the renderer can't name a folder of its own.
  */
 export interface AgentStartSettings {
   folder: string | null;
-  configDir: string | null;
-  workspaces: AgentWorkspace[] | null;
+  claudeConfigDir: string | null;
   projects: Record<string, ProjectHome>;
-  /**
-   * The workspace of every project without one of its own, and the one agents without a project and Open agent's run
-   * under (ADR 0057, ADR 0058), or `null` for none.
-   */
-  defaultWorkspaceId: string | null;
 }
 
 export const DEFAULT_AGENT_START_SETTINGS: Readonly<AgentStartSettings> = Object.freeze({
   folder: null,
-  configDir: null,
-  workspaces: null,
+  claudeConfigDir: null,
   projects: {},
-  defaultWorkspaceId: null,
 });
-
-/** A workspace as the person edits it in Settings: its id, or `null` for a new one, its name and its config folder. */
-export interface AgentWorkspaceDraft {
-  id: string | null;
-  name: string;
-  configDir: string;
-}
-
-/** The longest name a workspace can have, in characters. */
-export const MAX_WORKSPACE_NAME_LENGTH = 40;
-/** The most workspaces a profile keeps. */
-export const MAX_WORKSPACES = 12;
-const WORKSPACE_ID = /^[a-z0-9-]{1,40}$/;
-
-/** Whether `value` can be a workspace's id: lower-case letters, digits and dashes, up to 40. */
-export function isWorkspaceId(value: unknown): value is string {
-  return typeof value === 'string' && WORKSPACE_ID.test(value);
-}
 
 function readAbsolutePath(value: unknown): string | null {
   return typeof value === 'string' && value.startsWith('/') && !/[\0\r\n]/.test(value) ? value : null;
-}
-
-/** A workspace's name as kept: trimmed, one line, cut to fit; `null` when nothing is left. */
-export function workspaceName(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const name = withoutControlCharacters(raw).replace(/\s+/g, ' ').trim();
-  return name === '' ? null : name.slice(0, MAX_WORKSPACE_NAME_LENGTH);
-}
-
-function readWorkspaces(raw: unknown): AgentWorkspace[] | null {
-  if (!Array.isArray(raw)) return null;
-  const seenIds = new Set<string>();
-  const seenNames = new Set<string>();
-  return raw
-    .flatMap((entry): AgentWorkspace[] => {
-      if (!isRecord(entry)) return [];
-      const id = isWorkspaceId(entry['id']) ? entry['id'] : null;
-      const name = workspaceName(entry['name']);
-      const configDir = readAbsolutePath(entry['configDir']);
-      if (id === null || name === null || configDir === null) return [];
-      if (seenIds.has(id) || seenNames.has(name.toLowerCase())) return [];
-      seenIds.add(id);
-      seenNames.add(name.toLowerCase());
-      return [{ id, name, configDir }];
-    })
-    .slice(0, MAX_WORKSPACES);
 }
 
 /**
@@ -232,41 +171,55 @@ export function isProjectHomeName(name: string): boolean {
   );
 }
 
-function readProjects(raw: unknown, workspaces: readonly AgentWorkspace[] | null): Record<string, ProjectHome> {
+function readProjects(raw: unknown): Record<string, ProjectHome> {
   if (!isRecord(raw)) return {};
-  const ids = new Set((workspaces ?? []).map((workspace) => workspace.id));
   const seen = new Set<string>();
   const entries = Object.entries(raw).flatMap(([project, home]): [string, ProjectHome][] => {
     if (!isRecord(home) || !isProjectHomeName(project) || seen.has(project.toLowerCase())) return [];
     const folder = readAbsolutePath(home['folder']);
-    const workspaceId =
-      typeof home['workspaceId'] === 'string' && ids.has(home['workspaceId']) ? home['workspaceId'] : null;
-    const kept = { folder, workspaceId };
-    if (isEmptyProjectHome(kept)) return [];
+    if (folder === null) return [];
     seen.add(project.toLowerCase());
-    return [[project, kept]];
+    return [[project, { folder }]];
   });
   return Object.fromEntries(entries);
 }
 
 /**
- * Reads saved agent start settings. Each one that is missing or isn't valid reads as none: a path that isn't
- * absolute, a workspace without an id, name or absolute config folder, or a project home or the default workspace
- * naming a workspace there isn't. The first messages an earlier mboard kept with project homes are dropped (ADR 0057).
+ * The Claude config folder a profile kept by an earlier mboard runs under (ADR 0061): that of its workspace named like
+ * the profile, matched without regard to case; else that of its default workspace; else the one its last agent used.
  */
-export function sanitiseAgentStartSettings(raw: unknown): AgentStartSettings {
+function legacyClaudeConfigDir(source: Readonly<Record<string, unknown>>, profileName: string | null): string | null {
+  const workspaces = Array.isArray(source['workspaces']) ? source['workspaces'].filter(isRecord) : [];
+  const configOf = (workspace: Readonly<Record<string, unknown>> | undefined): string | null =>
+    workspace === undefined ? null : readAbsolutePath(workspace['configDir']);
+  const named =
+    profileName === null
+      ? undefined
+      : workspaces.find(
+          (workspace) =>
+            typeof workspace['name'] === 'string' &&
+            workspace['name'].trim().toLowerCase() === profileName.trim().toLowerCase(),
+        );
+  const byDefault = workspaces.find(
+    (workspace) => typeof source['defaultWorkspaceId'] === 'string' && workspace['id'] === source['defaultWorkspaceId'],
+  );
+  return configOf(named) ?? configOf(byDefault) ?? readAbsolutePath(source['configDir']);
+}
+
+/**
+ * Reads saved agent start settings. Each one that is missing or isn't valid reads as none: a path that isn't
+ * absolute, or a project home without a folder. Settings an earlier mboard kept, without `claudeConfigDir`, take the
+ * Claude config folder of their workspaces as `legacyClaudeConfigDir` finds it, given the profile's name; their
+ * workspaces, default workspace, last config folder and project first messages are dropped (ADR 0057, ADR 0061).
+ */
+export function sanitiseAgentStartSettings(raw: unknown, profileName: string | null = null): AgentStartSettings {
   const source = isRecord(raw) ? raw : {};
-  const workspaces = readWorkspaces(source['workspaces']);
-  const defaultWorkspaceId = source['defaultWorkspaceId'];
   return {
     folder: readAbsolutePath(source['folder']),
-    configDir: readAbsolutePath(source['configDir']),
-    workspaces,
-    projects: readProjects(source['projects'], workspaces),
-    defaultWorkspaceId:
-      typeof defaultWorkspaceId === 'string' && (workspaces ?? []).some((each) => each.id === defaultWorkspaceId)
-        ? defaultWorkspaceId
-        : null,
+    claudeConfigDir: Object.hasOwn(source, 'claudeConfigDir')
+      ? readAbsolutePath(source['claudeConfigDir'])
+      : legacyClaudeConfigDir(source, profileName),
+    projects: readProjects(source['projects']),
   };
 }
 
@@ -274,76 +227,6 @@ export function sanitiseAgentStartSettings(raw: unknown): AgentStartSettings {
 export function projectHomeOf(projects: Readonly<Record<string, ProjectHome>>, project: string): ProjectHome | null {
   const key = Object.keys(projects).find((known) => known.toLowerCase() === project.toLowerCase());
   return key === undefined || !Object.hasOwn(projects, key) ? null : (projects[key] ?? null);
-}
-
-/**
- * The workspaces mboard offers before the person has any: one for each Claude config folder there is, named from the
- * folder, such as Personal for `~/.claude-personal`, or Default for `~/.claude`, numbered where two would share a
- * name, with an id from the name, so a folder read later doesn't move another's id.
- */
-export function suggestedWorkspaces(configDirs: readonly string[]): AgentWorkspace[] {
-  const taken = new Set<string>();
-  return configDirs.slice(0, MAX_WORKSPACES).map((configDir) => {
-    const base = configDir.split('/').at(-1) ?? '';
-    const suffix = base.replace(/^\.?claude-?/, '');
-    const plain = suffix === '' ? 'Default' : suffix.charAt(0).toUpperCase() + suffix.slice(1);
-    let name = plain.slice(0, MAX_WORKSPACE_NAME_LENGTH);
-    for (let count = 2; taken.has(name.toLowerCase()); count += 1) name = `${plain.slice(0, 34)} ${count}`;
-    taken.add(name.toLowerCase());
-    const slug =
-      name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '') || 'default';
-    return { id: `workspace-${slug}`.slice(0, 40), name, configDir };
-  });
-}
-
-/**
- * The id of the workspace `project`'s agents start in (ADR 0057): its own, else the profile's default one, else `null`.
- * A project without a home of its own takes the default too.
- */
-export function projectWorkspaceId(
-  homes: Readonly<Record<string, ProjectHome>>,
-  project: string,
-  defaultWorkspaceId: string | null,
-): string | null {
-  return projectHomeOf(homes, project)?.workspaceId ?? defaultWorkspaceId;
-}
-
-/** Projects whose agents start in one workspace, or in none for `workspace: null`. */
-export interface ProjectGroup {
-  workspace: AgentWorkspace | null;
-  projects: string[];
-}
-
-/**
- * `projects` grouped by the workspace their agents start in, for choosing one (ADR 0055): a group for each workspace
- * with projects, in the workspaces' order, then one for the projects without a workspace, or with one there isn't. A
- * project without a workspace of its own is in the profile's default one (ADR 0057). Each group's projects are sorted
- * by name; empty groups are left out.
- */
-export function projectsByWorkspace(
-  projects: readonly string[],
-  homes: Readonly<Record<string, ProjectHome>>,
-  workspaces: readonly AgentWorkspace[],
-  defaultWorkspaceId: string | null = null,
-): ProjectGroup[] {
-  const sorted = [...projects].sort((a, b) => a.localeCompare(b));
-  const workspaceOf = (project: string): string | null => projectWorkspaceId(homes, project, defaultWorkspaceId);
-  const known = new Set(workspaces.map((workspace) => workspace.id));
-  const grouped: ProjectGroup[] = workspaces.map((workspace) => ({
-    workspace,
-    projects: sorted.filter((project) => workspaceOf(project) === workspace.id),
-  }));
-  grouped.push({
-    workspace: null,
-    projects: sorted.filter((project) => {
-      const id = workspaceOf(project);
-      return id === null || !known.has(id);
-    }),
-  });
-  return grouped.filter((group) => group.projects.length > 0);
 }
 
 /**
@@ -362,23 +245,30 @@ export function offeredAgentMessage(task: Pick<Task, 'title' | 'project' | 'desc
 
 /**
  * How to start an agent on `task` straight away, without the New agent dialog (ADR 0057): in its project's kept folder,
- * under its project's workspace, or the profile's default one, with the task as its first message. `null` when that
- * place isn't known yet, as for a task without a project, a project without a folder or a workspace, or a workspace
- * whose Claude config folder mboard no longer reads, so the dialog can ask.
+ * under the profile's Claude config (ADR 0061), with the task as its first message. `null` when that place isn't known
+ * yet, as for a task without a project, a project without a folder, or a profile without a Claude config folder that
+ * mboard reads, so the dialog can ask.
  */
 export function directAgentStart(
   task: Pick<Task, 'title' | 'project' | 'description'>,
   boardProjects: readonly string[],
-  choices: Pick<AgentStartChoices, 'projects' | 'workspaces' | 'defaultWorkspaceId' | 'configDirs'>,
+  choices: Pick<AgentStartChoices, 'projects' | 'claudeConfigDir' | 'configDirs'>,
 ): AgentStartRequest | null {
   const project = canonicalProject(task.project, boardProjects);
   if (project === null) return null;
   const folder = projectHomeOf(choices.projects, project)?.folder ?? null;
-  const workspaceId = projectWorkspaceId(choices.projects, project, choices.defaultWorkspaceId);
-  const workspace = choices.workspaces.find((each) => each.id === workspaceId);
-  if (folder === null || workspace === undefined) return null;
-  if (!choices.configDirs.some((dir) => dir.path === workspace.configDir)) return null;
-  return { folder, configDir: workspace.configDir, message: offeredAgentMessage(task), taskTitle: task.title, project };
+  if (folder === null || !isReadableConfig(choices)) return null;
+  return { folder, message: offeredAgentMessage(task), taskTitle: task.title, project };
+}
+
+/** `configDir` as the person knows it, from the config folders mboard reads, or as it is when it reads none such. */
+export function configDirLabelIn(choices: Pick<AgentStartChoices, 'configDirs'>, configDir: string): string {
+  return choices.configDirs.find((dir) => dir.path === configDir)?.label ?? configDir;
+}
+
+/** Whether the active profile has a Claude config folder that mboard still reads. */
+export function isReadableConfig(choices: Pick<AgentStartChoices, 'claudeConfigDir' | 'configDirs'>): boolean {
+  return choices.configDirs.some((dir) => dir.path === choices.claudeConfigDir);
 }
 
 /** Whether `folder` is `parent` or inside it. */
@@ -387,7 +277,7 @@ function isWithin(folder: string, parent: string): boolean {
   return folder === base || folder.startsWith(`${base}/`);
 }
 
-/** What `workspaceOfAgent` reads of a running agent: the folders it works in and the config folder it runs under. */
+/** What `profileOfAgent` reads of a running agent: the folders it works in and the config folder it runs under. */
 export interface AgentPlace {
   projectFolder: string | null;
   cwd: string | null;
@@ -395,31 +285,27 @@ export interface AgentPlace {
 }
 
 /**
- * The workspace a running agent belongs to (ADR 0057): that of the project whose kept folder holds the folder it works
- * in, the deepest such folder first, which is the profile's default one for a project without its own; else the
- * default workspace when the agent runs under its config folder; else the one workspace whose config folder it runs
- * under. `null` when none tells, as for two workspaces sharing its config folder, neither of them the default.
+ * The profile a running agent belongs to (ADR 0061): the one whose Claude config folder it runs under. When several
+ * share that folder, the one with a project whose kept folder holds the folder the agent works in, the deepest such
+ * folder first; else the active profile, if it is one of them; else `null`, as for an agent under a config folder no
+ * profile uses.
  */
-export function workspaceOfAgent(
+export function profileOfAgent(
   agent: AgentPlace,
-  homes: Readonly<Record<string, ProjectHome>>,
-  workspaces: readonly AgentWorkspace[],
-  defaultWorkspaceId: string | null = null,
-): AgentWorkspace | null {
-  const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
-  const folders = [agent.projectFolder, agent.cwd].filter((folder): folder is string => folder !== null);
-  const homesWithFolder = Object.values(homes)
-    .filter((home): home is ProjectHome & { folder: string } => home.folder !== null)
+  profiles: readonly AgentProfile[],
+  activeProfileId: string,
+): AgentProfile | null {
+  const sharing = profiles.filter((profile) => profile.claudeConfigDir === agent.configDir);
+  if (sharing.length <= 1) return sharing[0] ?? null;
+  const homes = sharing
+    .flatMap((profile) => profile.projectFolders.map((folder) => ({ profile, folder })))
     .sort((a, b) => b.folder.length - a.folder.length);
-  for (const folder of folders) {
-    const home = homesWithFolder.find((candidate) => isWithin(folder, candidate.folder));
-    const workspace = byId.get(home?.workspaceId ?? defaultWorkspaceId ?? '');
-    if (home !== undefined && workspace !== undefined && workspace.configDir === agent.configDir) return workspace;
+  for (const folder of [agent.projectFolder, agent.cwd]) {
+    if (folder === null) continue;
+    const home = homes.find((candidate) => isWithin(folder, candidate.folder));
+    if (home !== undefined) return home.profile;
   }
-  const sharingConfig = workspaces.filter((workspace) => workspace.configDir === agent.configDir);
-  const fallback = sharingConfig.find((workspace) => workspace.id === defaultWorkspaceId);
-  if (fallback !== undefined) return fallback;
-  return sharingConfig.length === 1 ? (sharingConfig[0] ?? null) : null;
+  return sharing.find((profile) => profile.id === activeProfileId) ?? null;
 }
 
 /**

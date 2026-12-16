@@ -3,8 +3,8 @@ import type { AgentStartChoices } from '../../domain';
 import { getMboardApi } from '../mboard-api';
 
 /**
- * The active profile's agent start choices: its workspaces, project homes and default workspace (ADR 0051, ADR 0057),
- * read on mount and again whenever main says they changed, as when Settings or New agent changed a workspace, or the
+ * The active profile's agent start choices: its Claude config, project homes and every profile (ADR 0051, ADR 0061),
+ * read on mount and again whenever main says they changed, as when Settings or New agent changed a folder, or the
  * profile changed. `null` until first read, and while they can't be read.
  */
 export function useAgentStartChoices(): AgentStartChoices | null {

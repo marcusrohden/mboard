@@ -12,9 +12,6 @@ import {
   isChatImageType,
   isViewPreferenceKey,
   isProjectHomeName,
-  isWorkspaceId,
-  MAX_WORKSPACES,
-  MAX_WORKSPACE_NAME_LENGTH,
   isViewPreferenceValue,
   MAX_VIEW_PREFERENCE_LENGTH,
   VIEW_PREFERENCE_KEYS,
@@ -32,7 +29,6 @@ import {
   isStatus,
 } from '../../domain';
 import type {
-  AgentWorkspaceDraft,
   ViewPreferenceKey,
   AgeThresholds,
   AgentPromptDraft,
@@ -365,19 +361,15 @@ export function readChatKeys(value: unknown): ChatKey[] {
 
 const AGENT_START_PATH_MAX_LENGTH = 4096;
 const AGENT_START_TITLE_MAX_LENGTH = 1000;
-const AGENT_START_REQUEST_KEYS = ['configDir', 'folder', 'message', 'project', 'taskTitle'] as const;
+const AGENT_START_REQUEST_KEYS = ['folder', 'message', 'project', 'taskTitle'] as const;
 
-/**
- * Where to start an agent and its first message. Whether the folder is one the person picked, and the config folder
- * one mboard reads, is the starter's to say.
- */
+/** Where to start an agent and its first message. Whether the folder is one the person picked is the starter's to say. */
 export function readAgentStartRequest(value: unknown): AgentStartRequest {
   if (!isPlainObject(value) || !hasExactKeys(value, AGENT_START_REQUEST_KEYS)) {
     throw invalidRequest(`a start request needs exactly ${AGENT_START_REQUEST_KEYS.join(', ')}`);
   }
   return {
     folder: readBoundedString(value['folder'], 'the folder', AGENT_START_PATH_MAX_LENGTH),
-    configDir: readBoundedString(value['configDir'], 'the config folder', AGENT_START_PATH_MAX_LENGTH),
     message: readChatText(value['message']),
     taskTitle:
       value['taskTitle'] === null
@@ -501,7 +493,6 @@ export function readViewPreferenceValue(value: unknown): string {
   return value;
 }
 
-const WORKSPACE_DRAFT_KEYS = ['configDir', 'id', 'name'] as const;
 const PROJECT_NAME_MAX_LENGTH = 200;
 
 /** A project's name, to keep where its agents start under: one line, at most 200 characters, not blank. */
@@ -516,26 +507,19 @@ export function readProjectHomeName(value: unknown): string {
   return name;
 }
 
-/** A workspace's id, or `null` for none. */
-export function readOptionalWorkspaceId(value: unknown): string | null {
-  if (value === null) return null;
-  if (!isWorkspaceId(value)) throw invalidRequest('the workspace must be named by its id');
-  return value;
-}
-
-/** The workspaces as the person edited them: each with exactly an id or `null`, a name and a config folder. */
-export function readAgentWorkspaceDrafts(value: unknown): AgentWorkspaceDraft[] {
-  if (!Array.isArray(value) || value.length > MAX_WORKSPACES + 1) {
-    throw invalidRequest(`the workspaces must be a list of at most ${MAX_WORKSPACES + 1}`);
+/**
+ * A Claude config folder to run a profile's agents under: an absolute path on one line. Whether mboard reads it is
+ * the starter's to say.
+ */
+export function readConfigDir(value: unknown): string {
+  const path = readString(value, 'the Claude config folder');
+  if (
+    path.length > AGENT_START_PATH_MAX_LENGTH ||
+    !path.startsWith('/') ||
+    /[\n\t]/.test(path) ||
+    hasControlCharacters(path)
+  ) {
+    throw invalidRequest('the Claude config folder must be an absolute path on one line');
   }
-  return Array.from(value, (draft: unknown) => {
-    if (!isPlainObject(draft) || !hasExactKeys(draft, WORKSPACE_DRAFT_KEYS)) {
-      throw invalidRequest(`a workspace needs exactly ${WORKSPACE_DRAFT_KEYS.join(', ')}`);
-    }
-    return {
-      id: readOptionalWorkspaceId(draft['id']),
-      name: readBoundedString(draft['name'], "the workspace's name", MAX_WORKSPACE_NAME_LENGTH * 2),
-      configDir: readBoundedString(draft['configDir'], "the workspace's Claude config folder", 1_000),
-    };
-  });
+  return path;
 }

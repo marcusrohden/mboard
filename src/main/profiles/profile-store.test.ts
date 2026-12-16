@@ -55,7 +55,7 @@ describe('FileProfileStore', () => {
           boardPath: LEGACY_SETTINGS.boardPath,
           ageThresholds: LEGACY_SETTINGS.ageThresholds,
           agent: { columns: ['In progress', 'Done'] },
-          agentStart: { folder: null, configDir: null, workspaces: null, projects: {}, defaultWorkspaceId: null },
+          agentStart: { folder: null, claudeConfigDir: null, projects: {} },
         },
       ],
       activeId: LEGACY_PROFILE_ID,
@@ -72,7 +72,7 @@ describe('FileProfileStore', () => {
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
-      agentStart: { folder: null, configDir: null, workspaces: null, projects: {}, defaultWorkspaceId: null },
+      agentStart: { folder: null, claudeConfigDir: null, projects: {} },
     });
   });
 

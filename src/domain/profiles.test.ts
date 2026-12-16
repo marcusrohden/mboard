@@ -7,6 +7,7 @@ import {
   activateProfile,
   activeProfile,
   addProfile,
+  agentProfilesOf,
   otherProfileWithBoard,
   profileNameProblem,
   removeProfile,
@@ -27,10 +28,8 @@ const WORK_SETTINGS: BoardSettings = {
   agent: { columns: ['In progress', 'Done'] },
   agentStart: {
     folder: '/Users/me/Work',
-    configDir: '/Users/me/.claude-work',
-    workspaces: null,
+    claudeConfigDir: '/Users/me/.claude-work',
     projects: {},
-    defaultWorkspaceId: null,
   },
 };
 
@@ -88,7 +87,7 @@ describe('addProfile', () => {
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
-      agentStart: { folder: null, configDir: null, workspaces: null, projects: {}, defaultWorkspaceId: null },
+      agentStart: { folder: null, claudeConfigDir: null, projects: {} },
     });
   });
 
@@ -176,13 +175,13 @@ describe('sanitiseBoardSettings', () => {
       boardPath: null,
       ageThresholds: WORK_SETTINGS.ageThresholds,
       agent: DEFAULT_AGENT_SETTINGS,
-      agentStart: { folder: null, configDir: null, workspaces: null, projects: {}, defaultWorkspaceId: null },
+      agentStart: { folder: null, claudeConfigDir: null, projects: {} },
     });
     expect(sanitiseBoardSettings('nonsense')).toEqual({
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
-      agentStart: { folder: null, configDir: null, workspaces: null, projects: {}, defaultWorkspaceId: null },
+      agentStart: { folder: null, claudeConfigDir: null, projects: {} },
     });
   });
 });
@@ -215,5 +214,50 @@ describe('sanitiseProfileLibrary', () => {
     expect(sanitiseProfileLibrary({ profiles: [{ id: 'a', name: 'A' }], activeId: 'gone' })?.activeId).toBe('a');
     expect(sanitiseProfileLibrary({ profiles: [] })).toBeNull();
     expect(sanitiseProfileLibrary([])).toBeNull();
+  });
+});
+
+describe('a profile’s Claude config', () => {
+  const workspaces = [
+    { id: 'workspace-april9', name: 'April9', configDir: '/Users/me/.claude-april9' },
+    { id: 'workspace-personal', name: 'Personal', configDir: '/Users/me/.claude-personal' },
+  ];
+  const raw = {
+    profiles: [
+      { id: 'default', name: 'April9', agentStart: { configDir: '/Users/me/.claude-personal', workspaces } },
+      {
+        id: 'home',
+        name: 'Personal',
+        agentStart: {
+          workspaces,
+          projects: { MBoard: { folder: '/Users/me/mboard', workspaceId: 'workspace-personal' } },
+        },
+      },
+    ],
+    activeId: 'home',
+  };
+
+  it('comes from the workspace an earlier mboard kept under the profile’s name', () => {
+    const library = sanitiseProfileLibrary(raw);
+    expect(library?.profiles.map((profile) => profile.agentStart.claudeConfigDir)).toEqual([
+      '/Users/me/.claude-april9',
+      '/Users/me/.claude-personal',
+    ]);
+  });
+
+  it('tags agents with every profile, its config and project folders', () => {
+    const library = sanitiseProfileLibrary(raw);
+    expect(library === null ? null : agentProfilesOf(library)).toEqual({
+      profiles: [
+        { id: 'default', name: 'April9', claudeConfigDir: '/Users/me/.claude-april9', projectFolders: [] },
+        {
+          id: 'home',
+          name: 'Personal',
+          claudeConfigDir: '/Users/me/.claude-personal',
+          projectFolders: ['/Users/me/mboard'],
+        },
+      ],
+      activeProfileId: 'home',
+    });
   });
 });

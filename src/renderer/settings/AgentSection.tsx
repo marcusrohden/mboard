@@ -86,7 +86,7 @@ export function AgentSection() {
     <>
       <SettingsSection
         title="Agent"
-        note="Every agent mboard starts runs through Herdr: from New agent, from a task, and from Open agent, which starts in the board folder under the default workspace below."
+        note="Every agent mboard starts runs through Herdr: from New agent, from a task, and from Open agent, which starts in the board folder. Each runs under the profile's Claude config, set below."
       >
         <SettingsRow
           label="System prompt"

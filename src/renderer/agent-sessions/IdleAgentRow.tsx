@@ -4,7 +4,7 @@ import { CITY_STAGE_WORDS } from '../agent-city/city-text';
 import { ariaShortcut, formatShortcut, type ShortcutId } from '../shortcuts/keymap';
 import { Button } from '../ui/Button';
 import { formatUptime, sessionName } from './agent-session-text';
-import { chatOpenerFor, StopControl, WorkspaceTag, type StopProgress } from './AgentSessionCard';
+import { chatOpenerFor, StopControl, ProfileTag, type StopProgress } from './AgentSessionCard';
 import { stageColourStyle } from './StageSummary';
 import styles from './AgentsView.module.css';
 
@@ -18,15 +18,15 @@ interface IdleAgentRowProps {
   /** Runs `/clear` in the session, for one in a terminal, which Herdr hosts. */
   onClearContext: () => void;
   isClearing: boolean;
-  /** The name of the workspace the agent belongs to, shown in a tag beside its name (ADR 0057), or `null` for none. */
-  workspace: string | null;
+  /** The name of the profile the agent belongs to, shown in a tag beside its name (ADR 0057, ADR 0061), or `null` for none. */
+  profile: string | null;
   /** Opens the session's conversation in the chat drawer, from its name or a click anywhere on the row. */
   onChat: () => void;
 }
 
 /**
  * An idle session in the Cards view, on one line (ADR 0047): its dot in the idle colour, its name, which opens its
- * chat as a click anywhere else on the row does, and its workspace's tag (ADR 0057), how long it has run and its tool
+ * chat as a click anywhere else on the row does, and its profile's tag (ADR 0057, ADR 0061), how long it has run and its tool
  * calls, Clear context for a terminal session, and the bin that stops it.
  */
 export function IdleAgentRow({
@@ -37,7 +37,7 @@ export function IdleAgentRow({
   onStop,
   onClearContext,
   isClearing,
-  workspace,
+  profile,
   onChat,
 }: IdleAgentRowProps) {
   const nameRef = useRef<HTMLButtonElement>(null);
@@ -67,7 +67,7 @@ export function IdleAgentRow({
       >
         {name}
       </button>
-      {workspace !== null && <WorkspaceTag name={workspace} />}
+      {profile !== null && <ProfileTag name={profile} />}
       {shortcut !== null && (
         <kbd className={styles.agentKey} aria-hidden="true">
           {formatShortcut(shortcut)}

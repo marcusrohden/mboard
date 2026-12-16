@@ -8,7 +8,7 @@ import { localDateOf } from './time';
 
 /**
  * What **Open agent** hands its agent besides the saved prompt: the tasks in these columns, grouped by project. The
- * agent itself starts through Herdr under the profile's Open agent workspace (ADR 0058).
+ * agent itself starts through Herdr under the profile's Claude config (ADR 0058, ADR 0061).
  */
 export interface AgentSettings {
   columns: Status[];

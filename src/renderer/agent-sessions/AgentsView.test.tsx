@@ -7,7 +7,7 @@ import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
 import { FORCE_STOP_AFTER_MS } from './use-agent-session-actions';
 import { AGENTS_LAYOUT_STORAGE_KEY } from './use-agents-layout';
-import { WORKSPACE_FILTER_KEY } from './use-workspace-filter';
+import { PROFILE_FILTER_KEY } from './use-profile-filter';
 
 useDomEnvironment();
 
@@ -74,6 +74,11 @@ const SESSIONS: AgentSessionsSnapshot = {
   ],
 };
 
+const PROFILES = [
+  { id: 'default', name: 'Board', claudeConfigDir: '/Users/me/.claude', projectFolders: [] },
+  { id: 'work', name: 'Work', claudeConfigDir: '/Users/me/.claude-work', projectFolders: [] },
+];
+
 async function openAgentsView(
   snapshot: AgentSessionsSnapshot = SESSIONS,
   layout: 'city' | 'cards' = 'cards',
@@ -81,9 +86,10 @@ async function openAgentsView(
 ) {
   const rendered = await renderBoard({
     agentSessions: snapshot,
+    agentStart: { profiles: PROFILES },
     viewPreferences: {
       [AGENTS_LAYOUT_STORAGE_KEY]: layout,
-      ...(filter === null ? {} : { [WORKSPACE_FILTER_KEY]: filter }),
+      ...(filter === null ? {} : { [PROFILE_FILTER_KEY]: filter }),
     },
   });
   await rendered.user.click(screen.getByRole('button', { name: /^Agents/ }));
@@ -409,7 +415,7 @@ describe('the Agents view', () => {
     );
   });
 
-  it('tags each agent with its workspace, and shows one workspace’s agents when the filter asks, remembered', async () => {
+  it('tags each agent with its profile, and shows one profile’s agents when the filter asks, remembered', async () => {
     const [deploy, plan] = SESSIONS.sessions;
     if (deploy === undefined || plan === undefined) throw new Error('missing fixture');
     const atWork = {
@@ -418,36 +424,36 @@ describe('the Agents view', () => {
       record: { ...plan.record, configDir: '/Users/me/.claude-work' },
     };
     const { fake, user } = await openAgentsView({ ...SESSIONS, sessions: [deploy, atWork] });
-    await waitFor(() => expect(within(card('Deploy the API')).getByTitle('In the Default workspace')).toBeTruthy());
-    expect(within(card('Plan the release')).getByTitle('In the Work workspace').textContent).toBe('Work');
+    await waitFor(() => expect(within(card('Deploy the API')).getByTitle('In the Board profile')).toBeTruthy());
+    expect(within(card('Plan the release')).getByTitle('In the Work profile').textContent).toBe('Work');
     expect(screen.queryByRole('button', { name: /^Show hidden/ })).toBeNull();
     expect(within(card('Deploy the API')).queryByRole('button', { name: /^Hide/ })).toBeNull();
 
     const filter = screen.getByRole('combobox', { name: 'Show the agents of' });
     expect([...(filter as HTMLSelectElement).options].map((option) => option.text)).toEqual([
       'Show all',
-      'Default',
+      'Board',
       'Work',
     ]);
     await user.selectOptions(filter, 'Work');
     expect(screen.queryByRole('article', { name: /^Deploy the API,/ })).toBeNull();
     expect(within(card('Plan the release')).getByText('⌘1')).toBeTruthy();
-    await waitFor(() => expect(fake.viewPreferences()[WORKSPACE_FILTER_KEY]).toBe('workspace-2'));
+    await waitFor(() => expect(fake.viewPreferences()[PROFILE_FILTER_KEY]).toBe('work'));
 
     await user.selectOptions(filter, 'Show all');
     expect(card('Deploy the API')).toBeTruthy();
   });
 
   it('says when the filter leaves no agents', async () => {
-    await openAgentsView(SESSIONS, 'cards', 'workspace-2');
+    await openAgentsView(SESSIONS, 'cards', 'work');
     expect(
       await screen.findByText(/No agents are running in Work\. Choose Show all to see the 2 running elsewhere\./),
     ).toBeTruthy();
     expect(screen.queryByRole('article', { name: /^Deploy the API,/ })).toBeNull();
   });
 
-  it('shows every agent when the workspace the filter kept is gone', async () => {
-    await openAgentsView(SESSIONS, 'cards', 'workspace-gone');
+  it('shows every agent when the profile the filter kept is gone', async () => {
+    await openAgentsView(SESSIONS, 'cards', 'gone');
     expect(await screen.findByRole('article', { name: /^Deploy the API,/ })).toBeTruthy();
     expect((screen.getByRole('combobox', { name: 'Show the agents of' }) as HTMLSelectElement).value).toBe('');
   });
