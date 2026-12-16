@@ -89,7 +89,9 @@ describe('starting an agent on a task', () => {
     await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
     const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
-    expect((dialog.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement).value).toBe('Acme');
+    expect((dialog.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement).selectedOptions[0]?.text).toBe(
+      'Acme',
+    );
     await user.selectOptions(dialog.getByRole('combobox', { name: 'Project' }), '');
     await waitFor(() => expect(message.value.startsWith('Work on this task from my board.')).toBe(true));
     expect(message.value).toContain('Task: Fix login');
@@ -103,6 +105,7 @@ describe('starting an agent on a task', () => {
       message: message.value.trim(),
       taskTitle: 'Fix login',
       project: null,
+      profileId: null,
     });
     await waitFor(() =>
       expect(fake.api.moveTask).toHaveBeenCalledWith('tasks/Fix login.md', 'In progress', expect.anything(), null),
@@ -120,6 +123,7 @@ describe('starting an agent on a task', () => {
         message: 'Work on this task from my board.\n\nTask: Fix login\nProject: Acme\n\nUsers get logged out.',
         taskTitle: 'Fix login',
         project: 'Acme',
+        profileId: null,
       }),
     );
     expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull();
@@ -402,7 +406,7 @@ describe('the profile’s Claude config and project folders in Settings', () => 
     expect(projects.getByText('No folder yet')).toBeTruthy();
     expect(projects.queryByRole('combobox')).toBeNull();
     await user.click(projects.getByRole('button', { name: 'Choose folder… for mboard' }));
-    expect(fake.api.chooseProjectFolder).toHaveBeenCalledWith('mboard');
+    expect(fake.api.chooseProjectFolder).toHaveBeenCalledWith('mboard', null);
     expect(await projects.findByText('/Users/me/Projects/mboard')).toBeTruthy();
     await user.click(projects.getByRole('button', { name: "Forget where mboard's agents start" }));
     expect(fake.api.forgetProjectHome).toHaveBeenCalledWith('mboard');

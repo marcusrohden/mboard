@@ -10,7 +10,7 @@ type IndexEntry =
   | { kind: 'task'; id: TaskId; fingerprint: string; task: Task }
   | { kind: 'unreadable'; id: TaskId; fingerprint: string; reason: string };
 
-const READ_CONCURRENCY = 32;
+export const READ_CONCURRENCY = 32;
 
 /** The renderer's view of a document at a location. */
 export function taskAt(document: TaskDocument, location: TaskLocation): Task {

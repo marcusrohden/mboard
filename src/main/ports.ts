@@ -23,6 +23,8 @@ import type {
 import type {
   AgentChatSnapshot,
   AgentStartChoices,
+  AgentStartChange,
+  ProfileProjects,
   ViewPreferenceKey,
   ViewPreferences,
   AgentStartRequest,
@@ -121,6 +123,13 @@ export interface ProfileStore {
   activate(id: ProfileId): Promise<ProfileLibrary>;
   /** Changes some of the active profile's board settings. */
   updateActive(patch: Partial<BoardSettings>): Promise<ProfileLibrary>;
+  /**
+   * Applies `change` to the agent start settings of the profile `id`, or of the active one for `null` (ADR 0062), in
+   * one read and write, and writes nothing when it changes nothing.
+   *
+   * @throws Error with a user-presentable message when the profile is gone or the profiles can't be saved.
+   */
+  updateAgentStart(id: ProfileId | null, change: AgentStartChange): Promise<ProfileLibrary>;
 }
 
 /**
@@ -395,8 +404,13 @@ export interface AgentStarting {
   clearDefaultFolder(): Promise<void>;
   /** @throws Error with a user-presentable message when mboard doesn't read `configDir`. */
   setClaudeConfigDir(configDir: string): Promise<AgentStartChoices>;
-  /** Asks for `project`'s folder with the system's folder picker, and keeps it. */
-  chooseProjectFolder(project: string): Promise<AgentStartChoices>;
+  /**
+   * Asks for `project`'s folder with the system's folder picker, and keeps it in the profile `profileId`, or the active
+   * one for `null` (ADR 0062).
+   *
+   * @throws Error with a user-presentable message when that profile is gone.
+   */
+  chooseProjectFolder(project: string, profileId: ProfileId | null): Promise<AgentStartChoices>;
   /** Forgets where `project`'s agents start, so the next one asks again. */
   forgetProject(project: string): Promise<AgentStartChoices>;
   /** Moves where `from`'s agents start to `to`, after the board renamed the project. */
@@ -411,6 +425,12 @@ export interface AgentStarting {
   startInFolder(folder: string, message: string, label: string): Promise<AgentStartResult>;
   /** Tells `listener` each time the active profile's agent start choices change. Returns a function that stops. */
   onChoicesChange(listener: () => void): () => void;
+}
+
+/** The projects on each profile's board but the active one's, for New agent (ADR 0062). */
+export interface ProfileProjectsReader {
+  /** Every other profile's projects, with those it keeps a home for; only those for a board that can't be read. */
+  list(): Promise<ProfileProjects[]>;
 }
 
 /**

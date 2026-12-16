@@ -4,7 +4,7 @@ import { AGENTS_LAYOUT_STORAGE_KEY } from '../agent-sessions/use-agents-layout';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
 import { buildTask } from '../testing/builders';
-import { ProfileConfigMessage } from '../../domain';
+import { ProfileConfigMessage, type AgentProfile } from '../../domain';
 import { NEW_AGENT_NOTICES } from './NewAgentDialog';
 
 useDomEnvironment();
@@ -19,7 +19,145 @@ async function openNewAgent(options: Parameters<typeof renderBoard>[0] = {}) {
   return { ...rendered, dialog };
 }
 
+const NO_PROJECT = 'No project: the default folder or one you choose';
+
+function optionTexts(parent: ParentNode): string[] {
+  return [...parent.querySelectorAll('option')].map((option) => option.text);
+}
+
+const APRIL9: AgentProfile = {
+  id: 'april9',
+  name: 'April9',
+  claudeConfigDir: '/Users/me/.claude-work',
+  projects: { BSA: { folder: '/Users/me/April9/BSA' } },
+};
+const PERSONAL: AgentProfile = { id: 'default', name: 'Personal', claudeConfigDir: '/Users/me/.claude', projects: {} };
+
+/** Opens New agent on the Personal board, with April9's projects beside its own. */
+function openWithTwoProfiles(april9: Partial<AgentProfile> = {}) {
+  return openNewAgent({
+    tasks: [buildTask({ title: 'Ship', project: 'mboard' }), buildTask({ title: 'Write', project: 'Notes' })],
+    agentStart: { profiles: [{ ...APRIL9, ...april9 }, PERSONAL] },
+    profileProjects: [{ profileId: 'april9', projects: ['Shop', 'BSA'] }],
+  });
+}
+
 describe('the New agent dialog', () => {
+  it('lists every profile’s projects under its name, in the profiles’ order, each sorted by name', async () => {
+    const { dialog } = await openWithTwoProfiles();
+    const project = dialog.getByRole('combobox', { name: 'Project' });
+    await waitFor(() => expect(project.querySelectorAll('optgroup')).toHaveLength(2));
+    const groups = [...project.querySelectorAll('optgroup')];
+    expect(groups.map((group) => group.label)).toEqual(['April9', 'Personal']);
+    expect(groups.map((group) => optionTexts(group))).toEqual([
+      ['BSA', 'Shop'],
+      ['mboard', 'Notes'],
+    ]);
+    expect(optionTexts(project)[0]).toBe(NO_PROJECT);
+  });
+
+  it('starts an agent on another profile’s project in its folder, under that profile’s Claude config', async () => {
+    const { dialog, fake, user } = await openWithTwoProfiles();
+    const project = dialog.getByRole('combobox', { name: 'Project' });
+    await waitFor(() => expect(project.querySelectorAll('optgroup')).toHaveLength(2));
+    expect(dialog.getByText('~/.claude')).toBeTruthy();
+    await user.selectOptions(project, 'BSA');
+    expect(dialog.getByText('/Users/me/April9/BSA')).toBeTruthy();
+    expect(dialog.getByText('~/.claude-work (April9)')).toBeTruthy();
+    await user.type(dialog.getByRole('textbox', { name: 'First message' }), 'Ship it');
+    await user.click(dialog.getByRole('button', { name: /^Start/ }));
+
+    expect(fake.api.startAgent).toHaveBeenCalledWith({
+      folder: '/Users/me/April9/BSA',
+      message: 'Ship it',
+      taskTitle: null,
+      project: 'BSA',
+      profileId: 'april9',
+    });
+  });
+
+  it('heads another profile’s projects with its name even when they are the only ones', async () => {
+    const { dialog } = await openNewAgent({
+      agentStart: { profiles: [APRIL9, PERSONAL] },
+      profileProjects: [{ profileId: 'april9', projects: ['BSA'] }],
+    });
+    const project = dialog.getByRole('combobox', { name: 'Project' });
+    await waitFor(() => expect(project.querySelectorAll('optgroup')).toHaveLength(1));
+    expect(project.querySelector('optgroup')?.label).toBe('April9');
+  });
+
+  it('tells apart projects named alike in two profiles, and names with a colon', async () => {
+    const { dialog, fake, user } = await openNewAgent({
+      tasks: [buildTask({ title: 'Ship', project: 'Shop: web' })],
+      agentStart: {
+        profiles: [{ ...APRIL9, projects: { 'Shop: web': { folder: '/Users/me/April9/Shop' } } }, PERSONAL],
+        projects: { 'Shop: web': { folder: '/Users/me/Projects/Shop' } },
+      },
+      profileProjects: [{ profileId: 'april9', projects: ['Shop: web'] }],
+    });
+    const project = dialog.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement;
+    await waitFor(() => expect(project.querySelectorAll('optgroup')).toHaveLength(2));
+    const [april9Option, personalOption] = [...project.querySelectorAll('option')].slice(1);
+    await user.selectOptions(project, april9Option as HTMLOptionElement);
+    expect(dialog.getByText('/Users/me/April9/Shop')).toBeTruthy();
+    await user.selectOptions(project, personalOption as HTMLOptionElement);
+    expect(dialog.getByText('/Users/me/Projects/Shop')).toBeTruthy();
+    await user.type(dialog.getByRole('textbox', { name: 'First message' }), 'Ship it');
+    await user.click(dialog.getByRole('button', { name: /^Start/ }));
+    expect(fake.api.startAgent).toHaveBeenCalledWith(
+      expect.objectContaining({ project: 'Shop: web', profileId: 'default', folder: '/Users/me/Projects/Shop' }),
+    );
+  });
+
+  it('drops a project whose profile was deleted once starting says so, keeping the reason', async () => {
+    const { dialog, fake, user } = await openWithTwoProfiles();
+    const project = dialog.getByRole('combobox', { name: 'Project' }) as HTMLSelectElement;
+    await waitFor(() => expect(project.querySelectorAll('optgroup')).toHaveLength(2));
+    await user.selectOptions(project, 'BSA');
+    await user.type(dialog.getByRole('textbox', { name: 'First message' }), 'Ship it');
+    fake.api.getAgentStartChoices.mockResolvedValue({
+      ...(await fake.api.getAgentStartChoices()),
+      profiles: [PERSONAL],
+    });
+    fake.api.startAgent.mockRejectedValueOnce(new Error('That profile no longer exists. It may have been deleted.'));
+    await user.click(dialog.getByRole('button', { name: /^Start/ }));
+
+    expect((await dialog.findByRole('alert')).textContent).toBe(
+      'That profile no longer exists. It may have been deleted.',
+    );
+    await waitFor(() => expect(project.selectedOptions[0]?.text).toBe(NO_PROJECT));
+  });
+
+  it('asks for the folder of another profile’s project without one, and keeps it in that profile', async () => {
+    const { dialog, fake, user } = await openWithTwoProfiles();
+    const project = dialog.getByRole('combobox', { name: 'Project' });
+    await waitFor(() => expect(project.querySelectorAll('optgroup')).toHaveLength(2));
+    await user.selectOptions(project, 'Shop');
+    expect(dialog.getByText('Shop has no folder yet. Choose it once, and mboard keeps it.')).toBeTruthy();
+
+    await user.click(dialog.getByRole('button', { name: 'Choose folder…' }));
+    expect(fake.api.chooseProjectFolder).toHaveBeenCalledWith('Shop', 'april9');
+    expect(await dialog.findByText('/Users/me/Projects/Shop')).toBeTruthy();
+  });
+
+  it.each([
+    ['no Claude config', null, ProfileConfigMessage.otherNone('April9')],
+    [
+      'a Claude config mboard no longer reads',
+      '/Users/me/.claude-gone',
+      ProfileConfigMessage.otherGone('April9', '/Users/me/.claude-gone'),
+    ],
+  ])('says so, and won’t start, for another profile’s project with %s', async (_case, claudeConfigDir, problem) => {
+    const { dialog, user } = await openWithTwoProfiles({ claudeConfigDir });
+    const project = dialog.getByRole('combobox', { name: 'Project' });
+    await waitFor(() => expect(project.querySelectorAll('optgroup')).toHaveLength(2));
+    await user.selectOptions(project, 'BSA');
+    expect(dialog.getByText(problem)).toBeTruthy();
+    expect((dialog.getByRole('button', { name: /^Start/ }) as HTMLButtonElement).disabled).toBe(true);
+    await user.selectOptions(project, 'Notes');
+    expect(dialog.queryByText(problem)).toBeNull();
+  });
+
   it('starts Claude in the chosen folder under the profile’s Claude config, which it names, then opens its chat', async () => {
     const { dialog, fake, user } = await openNewAgent({ agentStart: { claudeConfigDir: '/Users/me/.claude-work' } });
     expect(dialog.getByText('~/.claude-work')).toBeTruthy();
@@ -35,6 +173,7 @@ describe('the New agent dialog', () => {
       message: 'Fix the build',
       taskTitle: null,
       project: null,
+      profileId: null,
     });
     expect(await screen.findByRole('complementary', { name: /^Chat with/ })).toBeTruthy();
     await waitFor(() => expect(fake.api.watchAgentChat).toHaveBeenCalledWith('/Users/me/.claude:new'));
@@ -50,7 +189,7 @@ describe('the New agent dialog', () => {
     await user.type(message, 'Ship it');
 
     await user.click(dialog.getByRole('button', { name: 'Choose folder…' }));
-    expect(fake.api.chooseProjectFolder).toHaveBeenCalledWith('mboard');
+    expect(fake.api.chooseProjectFolder).toHaveBeenCalledWith('mboard', 'default');
     expect(await dialog.findByText('/Users/me/Projects/mboard')).toBeTruthy();
     await user.click(dialog.getByRole('button', { name: /^Start/ }));
 
@@ -59,10 +198,11 @@ describe('the New agent dialog', () => {
       message: 'Ship it',
       taskTitle: null,
       project: 'mboard',
+      profileId: 'default',
     });
   });
 
-  it('lists the board’s projects by name, without dividers, with an empty message', async () => {
+  it('lists the board’s projects by name, without dividers when no other profile has projects, with an empty message', async () => {
     const { dialog, user } = await openNewAgent({
       tasks: [
         buildTask({ title: 'One', project: 'mboard' }),
@@ -73,12 +213,7 @@ describe('the New agent dialog', () => {
     });
     const project = dialog.getByRole('combobox', { name: 'Project' });
     expect(project.querySelectorAll('optgroup')).toHaveLength(0);
-    expect([...project.querySelectorAll('option')].map((option) => option.value)).toEqual([
-      '',
-      'BSA',
-      'mboard',
-      'Notes',
-    ]);
+    expect(optionTexts(project)).toEqual([NO_PROJECT, 'BSA', 'mboard', 'Notes']);
     await user.selectOptions(project, 'mboard');
     expect((dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement).value).toBe('');
   });
