@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.48.0](https://github.com/marcusrohden/mboard/compare/v0.47.0...v0.48.0) (2026-12-16)
+
+### Features
+
+* list every profile's projects in New agent, and start each under its own profile ([#94](https://github.com/marcusrohden/mboard/pull/94)) ([d15aa77](https://github.com/marcusrohden/mboard/commit/d15aa77445d2ef418c22afdc4c7854427066aa1e))
+
 ## [0.47.0](https://github.com/marcusrohden/mboard/compare/v0.46.0...v0.47.0) (2026-12-16)
 
 ### Features
