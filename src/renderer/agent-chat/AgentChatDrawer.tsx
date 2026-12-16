@@ -643,7 +643,6 @@ function QuestionLine({ entry }: { entry: ChatQuestionEntry }) {
   );
 }
 
-/** The question Claude asked that the drawer shows as a card while Claude waits at a prompt. */
 /** Which question of which question call, as a key: to tell whether the drawer has just answered it, or for React. */
 function questionKey(toolUseId: string, questionIndex: number): string {
   return `${toolUseId}:${questionIndex}`;

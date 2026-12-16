@@ -817,6 +817,97 @@ describe('AgentChatService', () => {
       chat.close();
     });
 
+    it('reads the terminal afresh before Esc, a message or a command while Herdr says Claude works', async () => {
+      const fake = fakeHerdr('blocked');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = CALL_A_SCREEN;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+      await appendFile(transcript, answeredLine('toolu_a'));
+      fake.pane.status = 'working';
+      fake.terminal.screen = '✻ Thinking…';
+      await chat.poll();
+
+      fake.terminal.screen = CALL_B_SCREEN;
+      await expect(chat.send(KEY(), 'hello')).rejects.toThrow(ChatMessage.blocked);
+      await expect(chat.command(KEY(), 'clear')).rejects.toThrow(ChatMessage.blocked);
+
+      await chat.poll();
+      fake.terminal.screen = '✻ Thinking…';
+      await expect(chat.answer(KEY(), ['esc'], CALL_B_SCREEN)).rejects.toThrow(ChatMessage.notBlocked);
+      await expect(
+        chat.answerQuestion(KEY(), { toolUseId: 'toolu_b', questionIndex: 0, choice: { kind: 'decline' } }),
+      ).rejects.toThrow(ChatMessage.notBlocked);
+      expect(fake.pressed).toEqual([]);
+      expect(fake.typed).toEqual([]);
+      chat.close();
+    });
+
+    it('never counts an idle session as waiting, whatever the terminal shows', async () => {
+      const fake = fakeHerdr('idle');
+      await appendFile(transcript, askBothLine());
+      fake.terminal.screen = CALL_A_SCREEN;
+      const chat = createService(fake);
+
+      const snapshot = await chat.watch(KEY());
+
+      expect(snapshot).toMatchObject({ status: 'idle', screen: null });
+      await chat.send(KEY(), 'hello');
+      expect(fake.typed).toEqual(['hello']);
+      chat.close();
+    });
+
+    it('answers neither call when the terminal could be showing either', async () => {
+      const fake = fakeHerdr('blocked');
+      const askTwice = JSON.parse(askBothLine());
+      askTwice.message.content[0] = { ...askTwice.message.content[1], id: 'toolu_b_again' };
+      await appendFile(transcript, line(askTwice));
+      fake.terminal.screen = CALL_B_SCREEN;
+      const chat = createService(fake);
+      await chat.watch(KEY());
+
+      await expect(
+        chat.answerQuestion(KEY(), { toolUseId: 'toolu_b', questionIndex: 0, choice: { kind: 'option', index: 0 } }),
+      ).rejects.toThrow(ChatMessage.questionNotShown);
+      expect(fake.pressed).toEqual([]);
+      chat.close();
+    });
+
+    it('shows the question the hook saw that the terminal shows, of several it saved', async () => {
+      const fake = fakeHerdr('blocked');
+      fake.terminal.screen = CALL_B_SCREEN;
+      const question = (toolUseId: string, text: string): AskedQuestion => ({
+        sessionId: SESSION_ID,
+        toolUseId,
+        questions: [
+          {
+            header: 'Fruit',
+            question: text,
+            isMultiSelect: false,
+            options: [
+              { label: 'Apple', description: null },
+              { label: 'Pear', description: null },
+            ],
+          },
+        ],
+      });
+      const saved = [question('toolu_shown', 'Which fruit?'), question('toolu_later', 'Which other fruit?')];
+      const chat = createService(fake, undefined, {
+        askedQuestions: { open: async () => saved, sweep: async () => undefined },
+      });
+
+      const snapshot = await chat.watch(KEY());
+
+      expect(openQuestionsOf(snapshot.entries).map((entry) => entry.toolUseId)).toEqual(['toolu_shown']);
+      await chat.answerQuestion(KEY(), {
+        toolUseId: 'toolu_shown',
+        questionIndex: 0,
+        choice: { kind: 'option', index: 1 },
+      });
+      expect(fake.pressed).toEqual([['2']]);
+      chat.close();
+    });
+
     it('goes by Herdr again once the terminal shows none of the open questions', async () => {
       const fake = fakeHerdr('working');
       await appendFile(transcript, askBothLine());

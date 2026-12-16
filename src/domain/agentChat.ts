@@ -210,12 +210,12 @@ export function foldChat(previous: readonly ChatEntry[], entries: readonly unkno
 }
 
 /**
- * The question calls Claude is waiting on the person to answer, oldest first: each it made since the person last
- * wrote that has no answer yet. Claude can make several in one message, and Claude Code shows them one at a time
- * (ADR 0063).
+ * The question calls Claude is waiting on the person to answer, oldest first: each with no answer yet that Claude
+ * made since it last wrote to the person, as it writes nothing more until they are answered. Claude can make several
+ * in one message, and Claude Code shows them one at a time (ADR 0063).
  */
 export function openQuestionsOf(entries: readonly ChatEntry[]): ChatQuestionEntry[] {
-  const lastWritten = entries.findLastIndex((entry) => entry.kind === 'you');
+  const lastWritten = entries.findLastIndex((entry) => entry.kind === 'claude' || entry.kind === 'compacted');
   return entries
     .slice(lastWritten + 1)
     .filter(

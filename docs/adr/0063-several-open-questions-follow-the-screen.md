@@ -15,16 +15,17 @@ Reproduced in a real session with two calls in one message, call A (Colour, Size
 
 ## Decision
 
-- **Every question call Claude made since the person last wrote, with no answer yet, is an open question**, whether it came from the transcript or the hook. Claude Code shows one at a time, so **the card is for the open question whose question or review step the terminal shows now**, by the rules of ADR 0034 and ADR 0044. When none of them shows, the drawer shows the terminal and its keys, as before.
+- **Every question call with no answer yet that Claude made since it last wrote to the person is an open question**, whether it came from the transcript or the hook. Claude Code shows one at a time, so **the card is for the open question whose question or review step the terminal shows now**, by the rules of ADR 0034 and ADR 0044. When none of them shows, the drawer shows the terminal and its keys, as before.
 - **Main checks an answer against the open question the terminal shows**, not against the latest. An answer, tick, submit or decline goes through only while the call it names is still open and the terminal shows that very question or step.
-- **The hook's inbox keeps every saved question of a session until the transcript holds it**, and still removes any file older than a day. It is read while the terminal shows a prompt that none of the transcript's open questions accounts for, and of its questions only the latest the terminal shows counts.
-- **The screen counts as waiting.** A session is waiting on you while Herdr says it is blocked, or while the terminal shows one of its open questions or review steps. The card then shows and the reply box is locked, whatever Herdr reports. So the terminal is read while the session is blocked or the transcript has an open question.
-- **The drawer is never empty while Claude waits on a question.** It shows a card where it can read the prompt, and otherwise the live terminal and its keys. Screens captured from real Claude Code sessions with several open questions are kept as test fixtures.
+- **The hook's inbox keeps every saved question of a session until the transcript holds it**, and still removes any file older than a day. It is read while Herdr says the session is blocked at a prompt that none of the transcript's open questions accounts for, and of its questions only the latest the terminal shows counts.
+- **The screen counts as waiting.** A session is waiting on you while Herdr says it is blocked, or while Herdr says it is working and the terminal shows one of its open questions or review steps. The card then shows and the reply box is locked. A session Herdr says is idle or done is never taken as waiting. So the terminal is read while the session is blocked, or working with an open question. Before pressing Esc, sending a message or running a command while Herdr says it is working, main reads the terminal afresh rather than going by the last read.
+- **The drawer is never empty while Claude waits on a question.** It shows a card where it can read the prompt, and otherwise the live terminal and its keys. The screen captured from the session that showed the bug is kept as a test fixture.
 
 ## Consequences
 
 - A call made alone behaves as before: it is the only open question.
 - If Claude Code ever showed parallel calls in a different order, the card would still follow the screen. Nothing assumes the order.
 - The session's details still name its latest tool call, which can be a later question than the one on screen.
-- While the transcript holds an open question Claude never got an answer to, the terminal is read every second even while Claude works, until the person next writes.
+- While the transcript holds an open question Claude never got an answer to, the terminal is read every second while Claude works, until Claude next writes to the person.
+- Where Herdr says Claude works, the screen alone now decides that a question waits, so ADR 0034's remaining risk, a question quoted whole in Claude's text above a list carrying its answers, is no longer backed by Herdr's blocked status. Main still checks the call is open and the terminal shows it before pressing anything.
 - Prompts other than questions, such as permissions, still rely on Herdr's status to show the terminal.

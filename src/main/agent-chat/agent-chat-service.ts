@@ -19,6 +19,7 @@ import {
   type ChatEntry,
   type ChatKey,
   type ChatQuestion,
+  type ChatQuestionEntry,
   type HerdrAgentStatus,
   type QuestionAnswerRequest,
   type QuestionHookSetup,
@@ -273,7 +274,7 @@ export class AgentChatService {
     if (hasControlCharacters(trimmed)) throw new Error(ChatMessage.controlCharacters);
     await this.#act(key, async (agent) => {
       this.#refuseDuringHandoff(agent);
-      if (this.#isWaitingOnYou(key, agent)) throw new Error(ChatMessage.blocked);
+      if (await this.#isWaitingOnYou(key, agent)) throw new Error(ChatMessage.blocked);
       await this.#prompt(agent, trimmed);
       this.#handoffs.forgetUnsentNote(agent.paneId, agent.sessionId);
     });
@@ -301,7 +302,7 @@ export class AgentChatService {
   async answer(key: string, keys: readonly ChatKey[], shown: string): Promise<void> {
     if (keys.length !== 1) throw new Error(ChatMessage.oneKey);
     await this.#act(key, async (agent) => {
-      if (!this.#isWaitingOnYou(key, agent)) throw new Error(ChatMessage.notBlocked);
+      if (!(await this.#isWaitingOnYou(key, agent))) throw new Error(ChatMessage.notBlocked);
       if (keys[0] === 'esc') {
         this.#handoffs.cancel(agent.paneId);
       } else {
@@ -367,7 +368,7 @@ export class AgentChatService {
         return;
       }
       if (choice.kind === 'options') {
-        await this.#tickAnswers(agent, open.questions, request.questionIndex, choice.indexes);
+        await this.#tickAnswers(agent, entries, open, request.questionIndex, choice.indexes);
         return;
       }
       await this.#sendKeys(agent, [numberKey(question.options.length + 1)]);
@@ -391,19 +392,21 @@ export class AgentChatService {
    */
   async #tickAnswers(
     agent: HerdrAgent,
-    questions: readonly ChatQuestion[],
+    entries: readonly ChatEntry[],
+    open: ChatQuestionEntry,
     questionIndex: number,
     wanted: readonly number[],
   ): Promise<void> {
-    const question = questions[questionIndex];
+    const question = open.questions[questionIndex];
     if (question === undefined) throw new Error(ChatMessage.questionGone);
     if (wanted.length === 0 || wanted.some((index) => index >= question.options.length)) {
       throw new Error(ChatMessage.noSuchAnswer);
     }
     const readTicks = async (): Promise<TicksShown> => {
       const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
-      const shown =
-        screen === null || questionShownOn(questions, screen) !== questionIndex ? null : ticksShownOn(question, screen);
+      const onScreen = screen === null ? null : shownQuestionOf(entries, screen);
+      const isThisQuestion = onScreen?.toolUseId === open.toolUseId && onScreen.activeIndex === questionIndex;
+      const shown = screen !== null && isThisQuestion ? ticksShownOn(question, screen) : null;
       if (shown === null) throw new Error(ChatMessage.questionNotShown);
       return shown;
     };
@@ -470,7 +473,7 @@ export class AgentChatService {
   async command(key: string, command: ChatCommand): Promise<void> {
     await this.#act(key, async (agent) => {
       this.#refuseDuringHandoff(agent);
-      if (this.#isWaitingOnYou(key, agent)) throw new Error(ChatMessage.blocked);
+      if (await this.#isWaitingOnYou(key, agent)) throw new Error(ChatMessage.blocked);
       if (agent.status !== 'idle' && agent.status !== 'done') throw new Error(ChatMessage.busy);
       if (command === 'compact') await this.#prompt(agent, '/compact');
       if (command === 'clear') await this.#prompt(agent, '/clear');
@@ -593,15 +596,16 @@ export class AgentChatService {
   }
 
   /**
-   * Reads the question the hook saw the session ask, while the terminal shows a prompt that none of the transcript's
-   * open questions accounts for: Claude Code writes a question asked on its own to the transcript only once it is
+   * Reads the question the hook saw the session ask, while it waits at a prompt that none of the transcript's open
+   * questions accounts for: Claude Code writes a question asked on its own to the transcript only once it is
    * answered (ADR 0040). Of the questions the hook saw (ADR 0063), only the latest the terminal shows, or whose review
    * step it shows (ADR 0044), counts, so a question left over from a session that ended mid-question never stands in
    * for another prompt.
    */
   async #readAskedQuestion(watched: Watched): Promise<void> {
     const { screen } = watched;
-    const isUnaccounted = screen !== null && shownQuestionOf(watched.entries, screen) === null;
+    const isUnaccounted =
+      watched.agent?.status === 'blocked' && screen !== null && shownQuestionOf(watched.entries, screen) === null;
     const saved = isUnaccounted
       ? await this.#options.askedQuestions
           .open(watched.record.sessionId, (toolUseId) => isInConversation(watched.entries, toolUseId))
@@ -629,19 +633,27 @@ export class AgentChatService {
 
   /**
    * What the session is doing as the drawer tells it: blocked while the terminal shows one of its open questions,
-   * whatever Herdr says, as Herdr may not say so again for a second question call in the same turn (ADR 0063).
+   * though Herdr says it is working, as Herdr may not say so again for a second question call in the same turn
+   * (ADR 0063).
    */
   #statusOf(watched: Watched): HerdrAgentStatus | null {
     const status = watched.agent?.status ?? null;
-    if (status === null || status === 'blocked' || watched.screen === null) return status;
+    if (status !== 'working' || watched.screen === null) return status;
     return shownQuestionOf(this.#entriesOf(watched), watched.screen) === null ? status : 'blocked';
   }
 
-  /** Whether the session with `key`, run by `agent`, waits on the person: Herdr says so, or the screen does. */
-  #isWaitingOnYou(key: string, agent: HerdrAgent): boolean {
+  /**
+   * Whether the session with `key`, run by `agent`, waits on the person: Herdr says so, or, while Herdr says it is
+   * working, the terminal shows one of its open questions now, read afresh rather than from the last poll.
+   */
+  async #isWaitingOnYou(key: string, agent: HerdrAgent): Promise<boolean> {
     if (agent.status === 'blocked') return true;
     const watched = this.#watched?.key === key ? this.#watched : null;
-    return watched !== null && this.#statusOf(watched) === 'blocked';
+    if (agent.status !== 'working' || watched === null) return false;
+    const entries = this.#entriesOf(watched);
+    if (openQuestionsOf(entries).length === 0) return false;
+    const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+    return screen !== null && shownQuestionOf(entries, screen) !== null;
   }
 
   async #readTranscript(watched: Watched): Promise<void> {
@@ -680,7 +692,9 @@ export class AgentChatService {
       if (agent !== null) this.#noteContinuation(watched, agent);
       watched.agent = agent;
       watched.isHerdrAnswering = true;
-      const isScreenWanted = agent?.status === 'blocked' || openQuestionsOf(this.#entriesOf(watched)).length > 0;
+      const isScreenWanted =
+        agent?.status === 'blocked' ||
+        (agent?.status === 'working' && openQuestionsOf(this.#entriesOf(watched)).length > 0);
       const screen = agent !== null && isScreenWanted ? await herdr.screen(agent.paneId).catch(() => null) : null;
       watched.screen = screen?.trim() ? screen : null;
     } catch (error) {
@@ -802,11 +816,12 @@ export class AgentChatService {
         questionHook: null,
       };
     }
+    const status = this.#statusOf(watched);
     return {
       key: watched.key,
       entries: this.#entriesOf(watched),
-      status: this.#statusOf(watched),
-      screen: watched.screen,
+      status,
+      screen: status === 'blocked' ? watched.screen : null,
       handoff: this.#handoffs.stageOf(watched.paneId),
       continuedAs: watched.continuedAs,
       isHerdrAnswering: watched.isHerdrAnswering,

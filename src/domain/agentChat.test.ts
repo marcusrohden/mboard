@@ -290,7 +290,10 @@ const answered = (toolUseId: string) =>
   });
 
 describe('open questions', () => {
-  const bothAsked = foldChat([], [typed('u0', 'ask me'), reply('a1', [CALL_A, CALL_B])]);
+  const bothAsked = foldChat(
+    [],
+    [reply('a0', [{ type: 'text', text: 'Two calls coming.' }]), reply('a1', [CALL_A, CALL_B])],
+  );
 
   it('counts every question call Claude made that has no answer yet, oldest first', () => {
     expect(openQuestionsOf(bothAsked).map((entry) => entry.toolUseId)).toEqual(['call-a', 'call-b']);
@@ -299,9 +302,13 @@ describe('open questions', () => {
     expect(openQuestionsOf(foldChat(afterA, [answered('call-b')]))).toEqual([]);
   });
 
-  it('stops counting a question call left unanswered once the person writes again', () => {
-    const movedOn = foldChat(bothAsked, [typed('u2', 'never mind')]);
+  it('stops counting a question call left unanswered once Claude writes again, but not for a message the person queued', () => {
+    const queued = foldChat(bothAsked, [typed('u2', 'and also this')]);
+    expect(openQuestionsOf(queued).map((entry) => entry.toolUseId)).toEqual(['call-a', 'call-b']);
+    const movedOn = foldChat(queued, [reply('a2', [{ type: 'text', text: 'Carrying on without them.' }])]);
     expect(openQuestionsOf(movedOn)).toEqual([]);
+    const compacted = foldChat(bothAsked, [{ type: 'system', subtype: 'compact_boundary', uuid: 'c1' }]);
+    expect(openQuestionsOf(compacted)).toEqual([]);
   });
 
   it('shows whichever open call the terminal shows, whatever order the calls were made in', () => {
