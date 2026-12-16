@@ -3,7 +3,6 @@ import type {
   AgentChatSnapshot,
   AgentStartChoices,
   AgentStartRequest,
-  AgentWorkspaceDraft,
   AgentStartResult,
   AgentPromptDraft,
   AgentPromptId,
@@ -46,7 +45,6 @@ export type {
   AgentConfigChoice,
   AgentStartChoices,
   AgentStartRequest,
-  AgentWorkspaceDraft,
   AgentStartResult,
   ChatCommand,
   ChatEntry,
@@ -254,7 +252,7 @@ export interface MboardInvokeApi {
   /** Keeps the agents' system prompt, or none for `null` or a blank one, and resolves with it as kept. */
   setAgentSystemPrompt(prompt: string | null): Promise<string | null>;
   /**
-   * Starts the agent through Herdr in the board folder, on no project, under the profile's default workspace, with the
+   * Starts the agent through Herdr in the board folder, on no project, under the profile's Claude config, with the
    * latest version of the saved prompt `promptId` and the tasks in the agent's columns as its first message (ADR 0058).
    * Main reads the prompt's text itself.
    */
@@ -330,20 +328,13 @@ export interface MboardInvokeApi {
   chooseAgentStartFolder(): Promise<string | null>;
   /** Forgets the active profile's default folder for new agents. */
   clearAgentStartFolder(): Promise<void>;
-  /**
-   * Keeps the active profile's workspaces as listed (ADR 0051): a draft with `id: null` is a new one. Rejects one with
-   * no name, a name two share, or a config folder mboard doesn't read.
-   */
-  saveAgentWorkspaces(drafts: AgentWorkspaceDraft[]): Promise<AgentStartChoices>;
   /** Asks for the folder `project`'s agents start in with the system's folder picker, and keeps it. */
   chooseProjectFolder(project: string): Promise<AgentStartChoices>;
-  /** Keeps the workspace `project`'s agents start in, or none. */
-  setProjectWorkspace(project: string, workspaceId: string | null): Promise<AgentStartChoices>;
   /**
-   * Keeps the active profile's default workspace, or none (ADR 0057): that of every project without one of its own,
-   * and the one agents without a project and Open agent's run under.
+   * Keeps the Claude config folder every agent of the active profile runs under (ADR 0061). Rejects one mboard doesn't
+   * read.
    */
-  setDefaultWorkspace(workspaceId: string | null): Promise<AgentStartChoices>;
+  setProfileClaudeConfig(configDir: string): Promise<AgentStartChoices>;
   /** Forgets where `project`'s agents start. */
   forgetProjectHome(project: string): Promise<AgentStartChoices>;
   /**
@@ -377,7 +368,7 @@ export interface MboardEventApi {
   onPreferences(listener: (preferences: Preferences) => void): () => void;
   onAgeThresholds(listener: (thresholds: AgeThresholds) => void): () => void;
   onAgentSettings(listener: (settings: AgentSettings) => void): () => void;
-  /** Signals that the active profile's agent start choices changed, such as its workspaces; read them again. */
+  /** Signals that the active profile's agent start choices changed, such as its Claude config; read them again. */
   onAgentStartChoices(listener: () => void): () => void;
   onAppUpdateStatus(listener: (status: AppUpdateStatus) => void): () => void;
   onAgentSessions(listener: (snapshot: AgentSessionsSnapshot) => void): () => void;
@@ -510,10 +501,8 @@ export const IPC = {
     pickAgentFolder: 'agents:pickAgentFolder',
     chooseAgentStartFolder: 'agents:chooseAgentStartFolder',
     clearAgentStartFolder: 'agents:clearAgentStartFolder',
-    saveAgentWorkspaces: 'agents:saveAgentWorkspaces',
     chooseProjectFolder: 'agents:chooseProjectFolder',
-    setProjectWorkspace: 'agents:setProjectWorkspace',
-    setDefaultWorkspace: 'agents:setDefaultWorkspace',
+    setProfileClaudeConfig: 'agents:setProfileClaudeConfig',
     forgetProjectHome: 'agents:forgetProjectHome',
     startAgent: 'agents:startAgent',
     getAppUpdateStatus: 'app:getAppUpdateStatus',

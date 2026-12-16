@@ -39,8 +39,8 @@ interface AgentSessionCardProps {
   onStop: (force: boolean) => void;
   /** Runs `/clear` in the session, for one in a terminal, which Herdr hosts. */
   onClearContext?: () => void;
-  /** The name of the workspace the agent belongs to, shown in a tag beside its name (ADR 0057), or `null` for none. */
-  workspace?: string | null;
+  /** The name of the profile the agent belongs to, shown in a tag beside its name (ADR 0061), or `null` for none. */
+  profile?: string | null;
   isClearing?: boolean;
   /**
    * Opens the session's conversation in the chat drawer: from its name, or a click anywhere on the card that isn't on
@@ -85,7 +85,7 @@ export function chatOpenerFor(
  * doing, in the words and colour of its district in the city and HQ; and, for a terminal session, Clear context,
  * which runs `/clear`. Below: where it was started, its model, uptime, tool calls and pid, its folder on a line of its
  * own, its latest tool call and prompt, or what it asked when it waits on the person, and its subagents; and at its
- * foot a bin that stops it, once confirmed, beside Reply when it waits on the person. Its workspace shows in a tag
+ * foot a bin that stops it, once confirmed, beside Reply when it waits on the person. Its profile shows in a tag
  * beside its name, and above its chat, a hint of the system prompt mboard started it with (ADR 0057).
  */
 export function AgentSessionCard({
@@ -97,7 +97,7 @@ export function AgentSessionCard({
   onStop,
   onClearContext,
   isClearing = false,
-  workspace = null,
+  profile = null,
   onChat,
 }: AgentSessionCardProps) {
   const { record, activity, state } = session;
@@ -134,7 +134,7 @@ export function AgentSessionCard({
             {name}
           </button>
         )}
-        {workspace !== null && <WorkspaceTag name={workspace} />}
+        {profile !== null && <ProfileTag name={profile} />}
         <span className={styles.stage}>{doing}</span>
         {onChat !== undefined && shortcut !== null && (
           <kbd className={styles.agentKey} aria-hidden="true">
@@ -215,10 +215,10 @@ function ContextUse({ activity }: { activity: AgentSessionActivity }) {
   );
 }
 
-/** The small box beside an agent's name that names the workspace it belongs to (ADR 0057). */
-export function WorkspaceTag({ name }: { name: string }) {
+/** The small box beside an agent's name that names the profile it belongs to (ADR 0057, ADR 0061). */
+export function ProfileTag({ name }: { name: string }) {
   return (
-    <span className={styles.workspaceTag} title={`In the ${name} workspace`}>
+    <span className={styles.profileTag} title={`In the ${name} profile`}>
       {name}
     </span>
   );

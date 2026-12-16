@@ -1,5 +1,10 @@
 import { DEFAULT_AGENT_SETTINGS, sanitiseAgentSettings, type AgentSettings } from './agent';
-import { DEFAULT_AGENT_START_SETTINGS, sanitiseAgentStartSettings, type AgentStartSettings } from './agentStart';
+import {
+  DEFAULT_AGENT_START_SETTINGS,
+  sanitiseAgentStartSettings,
+  type AgentProfile,
+  type AgentStartSettings,
+} from './agentStart';
 import { isRecord } from './records';
 import { DEFAULT_AGE_THRESHOLDS, sanitiseAgeThresholds, type AgeThresholds } from './staleness';
 
@@ -233,6 +238,19 @@ export function otherProfileWithBoard(library: ProfileLibrary, boardPath: string
   return library.profiles.find((profile) => profile.id !== id && profile.boardPath === boardPath) ?? null;
 }
 
+/** Every profile as the Agents view tags agents with (ADR 0061), and the active one's id. */
+export function agentProfilesOf(library: ProfileLibrary): { profiles: AgentProfile[]; activeProfileId: ProfileId } {
+  return {
+    profiles: library.profiles.map(({ id, name, agentStart }) => ({
+      id,
+      name,
+      claudeConfigDir: agentStart.claudeConfigDir,
+      projectFolders: Object.values(agentStart.projects).map((home) => home.folder),
+    })),
+    activeProfileId: activeProfile(library).id,
+  };
+}
+
 /** The profiles as the renderer shows them. */
 export function summariseProfiles(library: ProfileLibrary): ProfileList {
   return {
@@ -253,15 +271,16 @@ export function readBoardPath(value: unknown): string | null {
 
 /**
  * Reads the board settings saved in `raw`. Each one that is missing or unusable falls back to its default on its
- * own, so one bad value never loses the others.
+ * own, so one bad value never loses the others. The profile's `profileName` tells which of the workspaces an earlier
+ * mboard kept gives it its Claude config folder (ADR 0061).
  */
-export function sanitiseBoardSettings(raw: unknown): BoardSettings {
+export function sanitiseBoardSettings(raw: unknown, profileName: string | null = null): BoardSettings {
   const source = isRecord(raw) ? raw : {};
   return {
     boardPath: readBoardPath(source['boardPath']),
     ageThresholds: sanitiseAgeThresholds(source['ageThresholds']),
     agent: sanitiseAgentSettings(source['agent']),
-    agentStart: sanitiseAgentStartSettings(source['agentStart']),
+    agentStart: sanitiseAgentStartSettings(source['agentStart'], profileName),
   };
 }
 
@@ -276,7 +295,8 @@ function readProfiles(raw: unknown): Profile[] {
   for (const candidate of raw) {
     if (!isRecord(candidate) || !isProfileId(candidate['id']) || profiles.has(candidate['id'])) continue;
     const id = candidate['id'];
-    profiles.set(id, { id, name: readName(candidate['name'], profiles.size + 1), ...sanitiseBoardSettings(candidate) });
+    const name = readName(candidate['name'], profiles.size + 1);
+    profiles.set(id, { id, name, ...sanitiseBoardSettings(candidate, name) });
   }
   return [...profiles.values()];
 }

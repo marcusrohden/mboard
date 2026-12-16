@@ -34,7 +34,7 @@ export const AgentMessage = {
 
 /**
  * Starts **Open agent**'s agent (ADR 0058) through Herdr, as New agent does, so it shows in the Agents view as an agent
- * on no project: in the board folder, under the profile's default workspace, with a saved prompt (ADR 0014) and the
+ * on no project: in the board folder, under the profile's Claude config, with a saved prompt (ADR 0014) and the
  * live tasks in the agent's columns and in the columns the prompt's column tags name (ADR 0021) as its first message.
  * Settings and the prompt are read from disk at every start, so a change applies straight away. It also keeps the
  * system prompt every agent mboard starts is given (ADR 0057), which every profile shares.

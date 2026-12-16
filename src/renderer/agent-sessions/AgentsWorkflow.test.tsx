@@ -55,7 +55,7 @@ const TASKS = () => [
 async function renderWithStartFolder(
   options: Parameters<typeof renderBoard>[0] = {},
   projects: AgentStartChoices['projects'] = {},
-  defaultWorkspaceId: string | null = null,
+  claudeConfigDir: string | null = '/Users/me/.claude-work',
 ) {
   const rendered = await renderBoard({ tasks: TASKS(), agentSessions: snapshot(), ...options });
   rendered.fake.api.getAgentStartChoices.mockResolvedValue({
@@ -64,10 +64,10 @@ async function renderWithStartFolder(
       { path: '/Users/me/.claude-work', label: '~/.claude-work' },
     ],
     folder: PROJECTS,
-    configDir: '/Users/me/.claude',
-    workspaces: [{ id: 'workspace-work', name: 'Work', configDir: '/Users/me/.claude-work' }],
+    claudeConfigDir,
     projects,
-    defaultWorkspaceId,
+    profiles: [],
+    activeProfileId: 'default',
   });
   return rendered;
 }
@@ -84,7 +84,7 @@ describe('starting an agent on a task', () => {
     expect(within(taskCard('All done')).queryByRole('button', { name: 'Start agent' })).toBeNull();
   });
 
-  it('opens New agent on the task’s project, and with none chosen uses the default folder, the last config and the task, then moves the task to In progress', async () => {
+  it('opens New agent on the task’s project, and with none chosen uses the default folder and the task, then moves the task to In progress', async () => {
     const { fake, user } = await renderWithStartFolder();
     await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
@@ -95,13 +95,11 @@ describe('starting an agent on a task', () => {
     expect(message.value).toContain('Task: Fix login');
     expect(message.value).toContain('Users get logged out.');
     expect(dialog.getByText(PROJECTS)).toBeTruthy();
-    await user.selectOptions(dialog.getByRole('combobox', { name: 'Claude config' }), '/Users/me/.claude-work');
 
     await user.click(dialog.getByRole('button', { name: /^Start/ }));
 
     expect(fake.api.startAgent).toHaveBeenCalledWith({
       folder: PROJECTS,
-      configDir: '/Users/me/.claude-work',
       message: message.value.trim(),
       taskTitle: 'Fix login',
       project: null,
@@ -112,17 +110,13 @@ describe('starting an agent on a task', () => {
     expect(await screen.findByRole('complementary', { name: /^Chat with/ })).toBeTruthy();
   });
 
-  it('starts a new agent session on the task straight away in its project’s folder under its workspace, then opens its chat', async () => {
-    const { fake, user } = await renderWithStartFolder(
-      {},
-      { Acme: { folder: '/Users/me/Projects/acme', workspaceId: 'workspace-work' } },
-    );
+  it('starts a new agent session on the task straight away in its project’s folder, then opens its chat', async () => {
+    const { fake, user } = await renderWithStartFolder({}, { Acme: { folder: '/Users/me/Projects/acme' } });
     await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
 
     await waitFor(() =>
       expect(fake.api.startAgent).toHaveBeenCalledWith({
         folder: '/Users/me/Projects/acme',
-        configDir: '/Users/me/.claude-work',
         message: 'Work on this task from my board.\n\nTask: Fix login\nProject: Acme\n\nUsers get logged out.',
         taskTitle: 'Fix login',
         project: 'Acme',
@@ -135,28 +129,25 @@ describe('starting an agent on a task', () => {
     expect(await screen.findByRole('complementary', { name: /^Chat with/ })).toBeTruthy();
   });
 
-  it('starts straight away under the default workspace for a project without its own, and from ⇧⌘J', async () => {
-    const { fake, user } = await renderWithStartFolder(
-      {},
-      { Acme: { folder: '/Users/me/Projects/acme', workspaceId: null } },
-      'workspace-work',
-    );
+  it('starts straight away from ⇧⌘J', async () => {
+    const { fake, user } = await renderWithStartFolder({}, { Acme: { folder: '/Users/me/Projects/acme' } });
     await user.click(taskCard('Fix login'));
     await screen.findByRole('complementary', { name: 'Task details' });
     await user.keyboard('{Shift>}{Meta>}j{/Meta}{/Shift}');
-    await waitFor(() =>
-      expect(fake.api.startAgent).toHaveBeenCalledWith(
-        expect.objectContaining({ project: 'Acme', configDir: '/Users/me/.claude-work' }),
-      ),
-    );
+    await waitFor(() => expect(fake.api.startAgent).toHaveBeenCalledWith(expect.objectContaining({ project: 'Acme' })));
     expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull();
   });
 
+  it('opens New agent, which says why, for a profile without a Claude config', async () => {
+    const { fake, user } = await renderWithStartFolder({}, { Acme: { folder: '/Users/me/Projects/acme' } }, null);
+    await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
+    expect(await dialog.findByText(/This profile has no Claude config yet/)).toBeTruthy();
+    expect(fake.api.startAgent).not.toHaveBeenCalled();
+  });
+
   it('waits on the card while the agent starts, blocks a profile switch, and leaves a task moved meanwhile alone', async () => {
-    const { fake, user } = await renderWithStartFolder(
-      {},
-      { Acme: { folder: '/Users/me/Projects/acme', workspaceId: 'workspace-work' } },
-    );
+    const { fake, user } = await renderWithStartFolder({}, { Acme: { folder: '/Users/me/Projects/acme' } });
     let finish: () => void = () => undefined;
     fake.api.startAgent.mockImplementationOnce(
       () => new Promise((resolve) => (finish = () => resolve({ kind: 'sent' }))),
@@ -183,10 +174,7 @@ describe('starting an agent on a task', () => {
   });
 
   it('says why a straight start failed, and leaves the task where it was', async () => {
-    const { fake, user } = await renderWithStartFolder(
-      {},
-      { Acme: { folder: '/Users/me/Projects/acme', workspaceId: 'workspace-work' } },
-    );
+    const { fake, user } = await renderWithStartFolder({}, { Acme: { folder: '/Users/me/Projects/acme' } });
     fake.api.startAgent.mockRejectedValueOnce(new Error("That folder isn't there any more. Choose another."));
     await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
     expect(await screen.findByText("That folder isn't there any more. Choose another.")).toBeTruthy();
@@ -194,7 +182,7 @@ describe('starting an agent on a task', () => {
   });
 
   it('asks for the folder of a project that has none before starting', async () => {
-    const { fake, user } = await renderWithStartFolder({}, { Acme: { folder: null, workspaceId: null } });
+    const { fake, user } = await renderWithStartFolder();
     await user.click(within(taskCard('Fix login')).getByRole('button', { name: 'Start agent' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
     const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
@@ -236,7 +224,7 @@ describe('starting an agent on a task', () => {
     await user.click(await screen.findByRole('button', { name: 'New agent' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'New agent' }));
     const message = dialog.getByRole('textbox', { name: 'First message' }) as HTMLTextAreaElement;
-    await waitFor(() => expect(dialog.getByRole('option', { name: '~/.claude-work' })).toBeTruthy());
+    await waitFor(() => expect(dialog.getByText('~/.claude-work')).toBeTruthy());
     expect(message.value).toBe('');
   });
 });
@@ -275,7 +263,7 @@ describe('the Agents view and its tasks', () => {
     window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
     const { fake, user } = await renderWithStartFolder(
       { agentSessions: snapshot(session('api')) },
-      { Acme: { folder: '/Users/me/Projects/acme', workspaceId: 'workspace-work' } },
+      { Acme: { folder: '/Users/me/Projects/acme' } },
     );
     let finish: () => void = () => undefined;
     fake.api.startAgent.mockImplementationOnce(
@@ -372,90 +360,52 @@ describe('the default folder for new agents in Settings', () => {
   });
 });
 
-describe('projects and workspaces in Settings', () => {
-  async function openSection(options: Parameters<typeof renderBoard>[0] = {}) {
+describe('the profile’s Claude config and project folders in Settings', () => {
+  async function openSettings(options: Parameters<typeof renderBoard>[0] = {}) {
     const rendered = await renderBoard({ tasks: [buildTask({ title: 'Ship', project: 'mboard' })], ...options });
     await rendered.user.click(screen.getByRole('button', { name: 'Settings' }));
     await rendered.user.click(await screen.findByRole('tab', { name: /^Agent/ }));
-    const section = within(await screen.findByRole('region', { name: 'Projects and workspaces' }));
-    await section.findByRole('list', { name: 'Workspaces' });
-    return { ...rendered, section };
+    const section = within(await screen.findByRole('region', { name: 'Project folders' }));
+    await section.findByRole('list', { name: 'Project folders' });
+    return { ...rendered, section, newAgents: within(screen.getByRole('region', { name: 'New agents' })) };
   }
 
-  it('keeps workspace changes as they are made, and puts back a name it can’t keep', async () => {
-    const { fake, user, section } = await openSection();
-    await user.click(section.getByRole('button', { name: /^Add workspace/ }));
-    expect(fake.api.saveAgentWorkspaces).toHaveBeenLastCalledWith([
-      { id: 'workspace-1', name: 'Default', configDir: '/Users/me/.claude' },
-      { id: 'workspace-2', name: 'Work', configDir: '/Users/me/.claude-work' },
-      { id: null, name: 'Workspace 3', configDir: '/Users/me/.claude' },
-    ]);
-    const name = (await section.findByRole('textbox', {
-      name: 'Name of the workspace Workspace 3',
-    })) as HTMLInputElement;
-    await user.clear(name);
-    await user.type(name, 'April9{Enter}');
-    expect(fake.api.saveAgentWorkspaces).toHaveBeenLastCalledWith(
-      expect.arrayContaining([{ id: 'workspace-new-2', name: 'April9', configDir: '/Users/me/.claude' }]),
-    );
-    await user.selectOptions(
-      section.getByRole('combobox', { name: 'Claude config folder of April9' }),
-      '/Users/me/.claude-work',
-    );
-    expect(fake.api.saveAgentWorkspaces).toHaveBeenLastCalledWith(
-      expect.arrayContaining([{ id: 'workspace-new-2', name: 'April9', configDir: '/Users/me/.claude-work' }]),
-    );
-
-    fake.api.saveAgentWorkspaces.mockRejectedValueOnce(new Error('Two workspaces can’t share a name.'));
-    const work = section.getByRole('textbox', { name: 'Name of the workspace Work' }) as HTMLInputElement;
-    await user.clear(work);
-    await user.type(work, 'April9');
-    await user.tab();
-    expect(await screen.findByText('Two workspaces can’t share a name.')).toBeTruthy();
-    await waitFor(() => expect(work.value).toBe('Work'));
-
-    await user.click(section.getByRole('button', { name: 'Remove the workspace April9' }));
-    expect(fake.api.saveAgentWorkspaces).toHaveBeenLastCalledWith([
-      { id: 'workspace-1', name: 'Default', configDir: '/Users/me/.claude' },
-      { id: 'workspace-2', name: 'Work', configDir: '/Users/me/.claude-work' },
-    ]);
+  it('picks the Claude config every agent of the profile runs under', async () => {
+    const { fake, user, newAgents } = await openSettings();
+    const picker = (await newAgents.findByRole('combobox', { name: 'Claude config' })) as HTMLSelectElement;
+    await waitFor(() => expect(picker.value).toBe('/Users/me/.claude'));
+    await user.selectOptions(picker, '~/.claude-work');
+    expect(fake.api.setProfileClaudeConfig).toHaveBeenCalledWith('/Users/me/.claude-work');
+    await waitFor(() => expect(picker.value).toBe('/Users/me/.claude-work'));
+    await user.keyboard('{Alt>}{Meta>}c{/Meta}{/Alt}');
+    expect(fake.api.setProfileClaudeConfig).toHaveBeenLastCalledWith('/Users/me/.claude');
   });
 
-  it('shows a workspace whose config folder mboard no longer reads as not found', async () => {
-    const { section } = await openSection({
-      agentStart: { workspaces: [{ id: 'workspace-old', name: 'Old', configDir: '/Users/me/.claude-gone' }] },
-    });
-    const select = section.getByRole('combobox', { name: 'Claude config folder of Old' }) as HTMLSelectElement;
-    expect(select.value).toBe('/Users/me/.claude-gone');
-    expect(within(select).getByRole('option', { name: '/Users/me/.claude-gone (not found)' })).toBeTruthy();
+  it('asks for a Claude config before one is chosen', async () => {
+    const { newAgents } = await openSettings({ agentStart: { claudeConfigDir: null } });
+    const picker = (await newAgents.findByRole('combobox', { name: 'Claude config' })) as HTMLSelectElement;
+    await waitFor(() => expect(picker.disabled).toBe(false));
+    expect(picker.selectedOptions[0]?.text).toBe('Choose one');
   });
 
-  it('keeps each board project’s folder and workspace, and forgets them', async () => {
-    const { fake, user, section } = await openSection();
+  it('shows a Claude config mboard no longer reads as not found', async () => {
+    const { newAgents } = await openSettings({ agentStart: { claudeConfigDir: '/Users/me/.claude-gone' } });
+    const picker = (await newAgents.findByRole('combobox', { name: 'Claude config' })) as HTMLSelectElement;
+    await waitFor(() => expect(picker.value).toBe('/Users/me/.claude-gone'));
+    expect(picker.selectedOptions[0]?.text).toBe('/Users/me/.claude-gone (not found)');
+  });
+
+  it('keeps each board project’s folder, and forgets it', async () => {
+    const { fake, user, section } = await openSettings();
+    expect(section.queryByRole('list', { name: 'Workspaces' })).toBeNull();
     const projects = within(section.getByRole('list', { name: 'Project folders' }));
     expect(projects.getByText('No folder yet')).toBeTruthy();
+    expect(projects.queryByRole('combobox')).toBeNull();
     await user.click(projects.getByRole('button', { name: 'Choose folder… for mboard' }));
     expect(fake.api.chooseProjectFolder).toHaveBeenCalledWith('mboard');
     expect(await projects.findByText('/Users/me/Projects/mboard')).toBeTruthy();
-    await user.selectOptions(projects.getByRole('combobox', { name: 'Workspace of mboard' }), 'workspace-2');
-    expect(fake.api.setProjectWorkspace).toHaveBeenCalledWith('mboard', 'workspace-2');
     await user.click(projects.getByRole('button', { name: "Forget where mboard's agents start" }));
     expect(fake.api.forgetProjectHome).toHaveBeenCalledWith('mboard');
     expect(await projects.findByText('No folder yet')).toBeTruthy();
-  });
-
-  it('picks the default workspace, which projects without their own then show', async () => {
-    const { fake, user } = await openSection();
-    const defaults = within(screen.getByRole('region', { name: 'New agents' }));
-    const picker = (await defaults.findByRole('combobox', { name: 'Default workspace' })) as HTMLSelectElement;
-    expect(picker.value).toBe('');
-    await user.selectOptions(picker, 'Work');
-    expect(fake.api.setDefaultWorkspace).toHaveBeenCalledWith('workspace-2');
-    const section = within(screen.getByRole('region', { name: 'Projects and workspaces' }));
-    const projectWorkspace = section.getByRole('combobox', { name: 'Workspace of mboard' }) as HTMLSelectElement;
-    await waitFor(() => expect(projectWorkspace.selectedOptions[0]?.text).toBe('Default (Work)'));
-    expect(section.queryByRole('textbox', { name: 'First message for mboard' })).toBeNull();
-    await user.keyboard('{Alt>}{Meta>}w{/Meta}{/Alt}');
-    expect(fake.api.setDefaultWorkspace).toHaveBeenLastCalledWith(null);
   });
 });

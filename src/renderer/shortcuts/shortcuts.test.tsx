@@ -20,7 +20,7 @@ function isExemptFromShortcuts(control: Element): boolean {
   return (
     control.getAttribute('aria-label') === 'Hide message' ||
     control.closest('table[aria-label="Archived tasks"]') !== null ||
-    control.closest('ul[aria-label="Workspaces"], ul[aria-label="Project folders"]') !== null ||
+    control.closest('ul[aria-label="Project folders"]') !== null ||
     control.closest('[role="group"][aria-label$=" options"]') !== null
   );
 }

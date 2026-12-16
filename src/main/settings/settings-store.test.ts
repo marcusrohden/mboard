@@ -91,7 +91,7 @@ describe('FileAppSettingsStore', () => {
       boardPath: LEGACY_SETTINGS.boardPath,
       ageThresholds: LEGACY_SETTINGS.ageThresholds,
       agent: { columns: ['Done'] },
-      agentStart: { folder: null, configDir: null, workspaces: null, projects: {}, defaultWorkspaceId: null },
+      agentStart: { folder: null, claudeConfigDir: null, projects: {} },
     });
   });
 
@@ -100,7 +100,7 @@ describe('FileAppSettingsStore', () => {
       boardPath: null,
       ageThresholds: DEFAULT_AGE_THRESHOLDS,
       agent: DEFAULT_AGENT_SETTINGS,
-      agentStart: { folder: null, configDir: null, workspaces: null, projects: {}, defaultWorkspaceId: null },
+      agentStart: { folder: null, claudeConfigDir: null, projects: {} },
     });
   });
 

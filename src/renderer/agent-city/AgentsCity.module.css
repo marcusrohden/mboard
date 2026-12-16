@@ -116,7 +116,7 @@
   white-space: nowrap;
 }
 
-.agentWorkspace {
+.agentProfile {
   flex: 0 3 auto;
   min-width: 2em;
   max-width: 8em;

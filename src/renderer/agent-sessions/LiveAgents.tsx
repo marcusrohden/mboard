@@ -5,7 +5,7 @@ import styles from './LiveAgents.module.css';
 interface LiveAgentsProps {
   /** How many sessions the box shows. */
   count: number;
-  /** What to say when it shows none because of the workspace filter (ADR 0057), or `null` when none are running. */
+  /** What to say when it shows none because of the profile filter (ADR 0061), or `null` when none are running. */
   emptyNote?: string | null;
   /** What sits beside the box's title, such as New agent and the layout picker. */
   actions?: ReactNode;
@@ -15,7 +15,7 @@ interface LiveAgentsProps {
 
 /**
  * The Agents view's box of the Claude Code sessions running on this Mac, under the tasks, saying so when there are
- * none, or when the workspace filter leaves none, with `actions` beside its title.
+ * none, or when the profile filter leaves none, with `actions` beside its title.
  */
 export function LiveAgents({ count, emptyNote = null, actions, children }: LiveAgentsProps) {
   return (

@@ -26,10 +26,10 @@ interface AgentsCityProps {
   onSelect: (key: string) => void;
   /** What sits in the Live agents box's heading, such as New agent and the layout picker. */
   liveAgentsActions?: ReactNode;
-  /** What the Live agents box says when it shows none because of the workspace filter (ADR 0057). */
+  /** What the Live agents box says when it shows none because of the profile filter (ADR 0057, ADR 0061). */
   emptyNote?: string | null;
-  /** The name of the workspace the session with this key belongs to, for its name box's tag, or `null`. */
-  workspaceOf?: (key: string) => string | null;
+  /** The name of the profile the session with this key belongs to, for its name box's tag, or `null`. */
+  profileOf?: (key: string) => string | null;
   /** What shows above the live agents' names, such as the tasks of a column. */
   children?: ReactNode;
 }
@@ -52,7 +52,7 @@ export function AgentsCity({
   onSelect,
   liveAgentsActions,
   emptyNote = null,
-  workspaceOf,
+  profileOf,
   children,
 }: AgentsCityProps) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -102,7 +102,7 @@ export function AgentsCity({
               label={scene === 'hq' ? 'Agents in the HQ' : 'Agents in the city'}
               sessions={sessions}
               hueOf={hueOf}
-              workspaceOf={workspaceOf}
+              profileOf={profileOf}
               selectedKey={selectedKey}
               onOpen={onSelect}
               onFocusChange={setFocusedKey}

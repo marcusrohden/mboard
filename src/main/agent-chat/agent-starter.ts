@@ -8,17 +8,14 @@ import {
   hasControlCharacters,
   herdrAgentName,
   withoutControlCharacters,
-  isEmptyProjectHome,
+  ProfileConfigMessage,
+  type AgentProfile,
   type AgentStartChoices,
   type AgentStartRequest,
   type AgentStartResult,
   type AgentStartSettings,
-  type AgentWorkspaceDraft,
   type ProjectHome,
-  MAX_WORKSPACES,
   projectHomeOf,
-  suggestedWorkspaces,
-  workspaceName,
 } from '../../domain';
 import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError, type RunHerdr } from '../agent-sessions/herdr';
 import { SerialQueue } from '../fs/serial-queue';
@@ -34,7 +31,7 @@ export function handOverMessage(file: string): string {
   return `Read ${file} and follow it. It holds my prompt and the tasks from my board, too long to send as a message.`;
 }
 
-/** The active profile's agent start settings: its default folder and the config folder its last agent used. */
+/** The active profile's agent start settings: its default folder, its Claude config folder and its project homes. */
 export interface AgentStartSettingsStore {
   read(): Promise<AgentStartSettings>;
   update(patch: Partial<AgentStartSettings>): Promise<void>;
@@ -44,6 +41,8 @@ export interface AgentStartSettingsStore {
 export interface AgentStarterOptions {
   runHerdr: RunHerdr;
   settings: AgentStartSettingsStore;
+  /** Every profile, as the Agents view tags agents with, and the active one's id (ADR 0061). */
+  profiles(): Promise<{ profiles: AgentProfile[]; activeProfileId: string }>;
   /** The Claude config folders the Agents view reads, by their real paths. */
   configDirs(): Promise<string[]>;
   home: string;
@@ -77,19 +76,17 @@ export interface AgentStarterOptions {
 }
 
 /**
- * `projects` with `project`'s home changed by `change`, matched without regard to case and kept under the name it
- * was first kept by. A home left with no folder or workspace is dropped.
+ * `projects` with `project`'s home set to `home`, or forgotten for `null`, matched without regard to case and kept
+ * under the name it was first kept by.
  */
 function withHome(
   projects: Readonly<Record<string, ProjectHome>>,
   project: string,
-  change: (home: ProjectHome) => ProjectHome,
+  home: ProjectHome | null,
 ): Record<string, ProjectHome> {
   const key = Object.keys(projects).find((known) => known.toLowerCase() === project.toLowerCase()) ?? project;
-  const current = Object.hasOwn(projects, key) ? projects[key] : undefined;
-  const next = change(current ?? { folder: null, workspaceId: null });
   const { [key]: _previous, ...rest } = projects;
-  return isEmptyProjectHome(next) ? rest : { ...rest, [key]: next };
+  return home === null ? rest : { ...rest, [key]: home };
 }
 
 const DEFAULTS = {
@@ -106,15 +103,10 @@ export const AgentStartMessage = {
   notPicked: 'Choose the folder again, with Choose folder.',
   notFolder: "That folder isn't there any more. Choose another.",
   unknownConfig: "mboard doesn't know that Claude config folder. Choose one from the list.",
-  workspaceUnnamed: 'Give every workspace a name.',
   projectWithoutFolder: 'Choose a folder for this project first.',
   projectFolderChanged: "This project's folder changed. Check it and start again.",
-  workspaceNameTaken: 'Two workspaces can’t share a name.',
-  workspaceUnknown: "That workspace isn't there any more. Open Settings again.",
-  workspaceDuplicate: 'Two workspaces were the same one. Open Settings again.',
-  workspaceConfigUnknown: (name: string) =>
-    `mboard doesn't read the Claude config folder of ${name} any more. Choose another for it.`,
-  tooManyWorkspaces: `mboard keeps up to ${MAX_WORKSPACES} workspaces.`,
+  noProfileConfig: ProfileConfigMessage.none,
+  profileConfigGone: ProfileConfigMessage.gone,
   empty: 'Write a first message for the agent.',
   tooLong: `The first message can be up to ${MAX_CHAT_MESSAGE_LENGTH.toLocaleString('en')} characters.`,
   controlCharacters: 'The first message can’t hold control characters.',
@@ -127,7 +119,6 @@ export const AgentStartMessage = {
     `mboard lost track of the new agent in ${label}, so it didn't send your first message. Type it in Herdr.`,
   openAgentTooLong:
     'The prompt and its tasks are too long to hand over in one go. Archive some of them, or choose fewer columns or column tags.',
-  noConfig: 'mboard found no Claude config folder, such as ~/.claude, to start Claude under.',
   otherConfig: (label: string) =>
     `Claude started under ${label}, not the Claude config you chose. Check CLAUDE_CONFIG_DIR in your shell profile.`,
 };
@@ -166,13 +157,13 @@ interface OpenedWorkspace {
 }
 
 /**
- * Starts new Claude Code agents in Herdr (ADR 0029, ADR 0030). The folder is the active profile's default folder, set
- * in Settings, or one the person picks with the system's folder picker, which main remembers, so the renderer can't
- * name a folder of its own. The config folder is one of those mboard reads, remembered for the next agent, and the
- * first message is the person's, since Herdr only knows a session once it has had one. mboard opens a workspace for
- * the agent without taking focus, starts Claude in it, sends the message, and returns the session's key for the chat
- * to open on. If Claude asks something first, such as whether to trust the folder, mboard shows that workspace in
- * Herdr and sends the message once Claude is ready.
+ * Starts new Claude Code agents in Herdr (ADR 0029, ADR 0030). The folder is the project's kept folder, the active
+ * profile's default folder, set in Settings, or one the person picks with the system's folder picker, which main
+ * remembers, so the renderer can't name a folder of its own. Every agent runs under the active profile's Claude config
+ * folder (ADR 0061), and the first message is the person's, since Herdr only knows a session once it has had one.
+ * mboard opens a Herdr workspace for the agent without taking focus, starts Claude in it, sends the message, and
+ * returns the session's key for the chat to open on. If Claude asks something first, such as whether to trust the
+ * folder, mboard shows that workspace in Herdr and sends the message once Claude is ready.
  */
 export class AgentStarter {
   readonly #options: Required<AgentStarterOptions>;
@@ -205,82 +196,33 @@ export class AgentStarter {
 
   /**
    * The Claude config folders an agent can run under, shown as the person knows them, with the active profile's
-   * default folder and the config folder its last agent started under, while mboard still reads it.
+   * default folder, Claude config folder and project homes, and every profile.
    */
   async choices(): Promise<AgentStartChoices> {
-    const [dirs, saved] = await Promise.all([this.#options.configDirs(), this.#options.settings.read()]);
+    const [dirs, saved, { profiles, activeProfileId }] = await Promise.all([
+      this.#options.configDirs(),
+      this.#options.settings.read(),
+      this.#options.profiles(),
+    ]);
     return {
       configDirs: dirs.map((dir) => ({ path: dir, label: configDirLabel(dir, this.#options.home) })),
       folder: saved.folder,
-      configDir: saved.configDir !== null && dirs.includes(saved.configDir) ? saved.configDir : null,
-      workspaces: saved.workspaces ?? suggestedWorkspaces(dirs),
+      claudeConfigDir: saved.claudeConfigDir,
       projects: saved.projects,
-      defaultWorkspaceId: saved.defaultWorkspaceId,
+      profiles,
+      activeProfileId,
     };
   }
 
   /**
-   * Keeps `workspaceId` as the active profile's default workspace (ADR 0057), or none for `null`: that of every
-   * project without one of its own, and the one agents without a project and Open agent's run under. Choosing one of
-   * the workspaces mboard suggests keeps them as the person's.
+   * Keeps `configDir` as the Claude config folder every agent of the active profile runs under (ADR 0061).
    *
-   * @throws Error with a user-presentable message when there is no such workspace.
+   * @throws Error with a user-presentable message when mboard doesn't read that folder.
    */
-  async setDefaultWorkspace(workspaceId: string | null): Promise<AgentStartChoices> {
+  async setClaudeConfigDir(configDir: string): Promise<AgentStartChoices> {
     await this.#edits.run(async () => {
-      const current = await this.choices();
-      if (workspaceId !== null && !current.workspaces.some((workspace) => workspace.id === workspaceId)) {
-        throw new Error(AgentStartMessage.workspaceUnknown);
-      }
-      const saved = await this.#options.settings.read();
-      await this.#options.settings.update({
-        workspaces: saved.workspaces ?? current.workspaces,
-        defaultWorkspaceId: workspaceId,
-      });
-    });
-    this.#announce();
-    return this.choices();
-  }
-
-  /**
-   * Keeps `drafts` as the active profile's workspaces (ADR 0051): each with a name and one of the Claude config
-   * folders mboard reads; a draft without an id is a new workspace. A project whose workspace is gone keeps its folder
-   * and has no workspace.
-   *
-   * @throws Error with a user-presentable message when a draft has no name, two share one, or one names a config
-   * folder mboard doesn't read.
-   */
-  async saveWorkspaces(drafts: readonly AgentWorkspaceDraft[]): Promise<AgentStartChoices> {
-    await this.#edits.run(async () => {
-      const dirs = await this.#options.configDirs();
-      const saved = await this.#options.settings.read();
-      const before = saved.workspaces ?? suggestedWorkspaces(dirs);
-      if (drafts.length > MAX_WORKSPACES) throw new Error(AgentStartMessage.tooManyWorkspaces);
-      const workspaces = drafts.map((draft) => {
-        const name = workspaceName(draft.name);
-        if (name === null) throw new Error(AgentStartMessage.workspaceUnnamed);
-        const isUnchanged = before.some((kept) => kept.id === draft.id && kept.configDir === draft.configDir);
-        if (!isUnchanged && !dirs.includes(draft.configDir)) {
-          throw new Error(AgentStartMessage.workspaceConfigUnknown(name));
-        }
-        return { id: draft.id ?? `workspace-${this.#options.randomSuffix()}`, name, configDir: draft.configDir };
-      });
-      const names = new Set(workspaces.map((workspace) => workspace.name.toLowerCase()));
-      if (names.size !== workspaces.length) throw new Error(AgentStartMessage.workspaceNameTaken);
-      if (new Set(workspaces.map((workspace) => workspace.id)).size !== workspaces.length) {
-        throw new Error(AgentStartMessage.workspaceDuplicate);
-      }
-      const ids = new Set(workspaces.map((workspace) => workspace.id));
-      const { projects } = saved;
-      const kept = Object.fromEntries(
-        Object.entries(projects).map(([project, home]) => [
-          project,
-          { ...home, workspaceId: home.workspaceId !== null && ids.has(home.workspaceId) ? home.workspaceId : null },
-        ]),
-      );
-      const defaultWorkspaceId =
-        saved.defaultWorkspaceId !== null && ids.has(saved.defaultWorkspaceId) ? saved.defaultWorkspaceId : null;
-      await this.#options.settings.update({ workspaces, projects: kept, defaultWorkspaceId });
+      if (!(await this.#options.configDirs()).includes(configDir)) throw new Error(AgentStartMessage.unknownConfig);
+      await this.#options.settings.update({ claudeConfigDir: configDir });
     });
     this.#announce();
     return this.choices();
@@ -294,34 +236,14 @@ export class AgentStarter {
     const folder = await this.#options.pickFolder();
     if (folder !== null) {
       const resolved = path.resolve(folder);
-      await this.#editProject(project, (home) => ({ ...home, folder: resolved }));
+      await this.#editProject(project, { folder: resolved });
     }
     return this.choices();
   }
 
   /**
-   * Keeps `workspaceId` as the workspace `project`'s agents start in, or none for `null`. Choosing one of the
-   * workspaces mboard suggests keeps them as the person's.
-   *
-   * @throws Error with a user-presentable message when there is no such workspace.
-   */
-  async setProjectWorkspace(project: string, workspaceId: string | null): Promise<AgentStartChoices> {
-    await this.#edits.run(async () => {
-      const current = await this.choices();
-      if (workspaceId !== null && !current.workspaces.some((workspace) => workspace.id === workspaceId)) {
-        throw new Error(AgentStartMessage.workspaceUnknown);
-      }
-      const saved = await this.#options.settings.read();
-      const projects = withHome(saved.projects, project, (home) => ({ ...home, workspaceId }));
-      await this.#options.settings.update({ workspaces: saved.workspaces ?? current.workspaces, projects });
-    });
-    this.#announce();
-    return this.choices();
-  }
-
-  /**
-   * Moves where `from`'s agents start to `to`, once the board renamed the project: its folder and workspace, matched
-   * without regard to case. A project `to` that already has a home keeps it, taking from `from`'s only what it lacks.
+   * Moves where `from`'s agents start to `to`, once the board renamed the project: its folder, matched without regard
+   * to case. A project `to` that already has a home keeps it.
    */
   async renameProject(from: string, to: string): Promise<AgentStartChoices> {
     const isMoved = await this.#edits.run(async () => {
@@ -330,10 +252,7 @@ export class AgentStarter {
       if (moving === null || from.toLowerCase() === to.toLowerCase()) return false;
       const fromKey = Object.keys(projects).find((known) => known.toLowerCase() === from.toLowerCase()) ?? from;
       const { [fromKey]: _moved, ...rest } = projects;
-      const merged = withHome(rest, to, (kept) => ({
-        folder: kept.folder ?? moving.folder,
-        workspaceId: kept.workspaceId ?? moving.workspaceId,
-      }));
+      const merged = withHome(rest, to, projectHomeOf(rest, to) ?? moving);
       await this.#options.settings.update({ projects: merged });
       return true;
     });
@@ -345,19 +264,17 @@ export class AgentStarter {
   async forgetProject(project: string): Promise<AgentStartChoices> {
     await this.#edits.run(async () => {
       const { projects } = await this.#options.settings.read();
-      const key = Object.keys(projects).find((known) => known.toLowerCase() === project.toLowerCase());
-      if (key === undefined) return;
-      const { [key]: _forgotten, ...rest } = projects;
-      await this.#options.settings.update({ projects: rest });
+      if (projectHomeOf(projects, project) === null) return;
+      await this.#options.settings.update({ projects: withHome(projects, project, null) });
     });
     this.#announce();
     return this.choices();
   }
 
-  async #editProject(project: string, change: (home: ProjectHome) => ProjectHome): Promise<void> {
+  async #editProject(project: string, home: ProjectHome): Promise<void> {
     await this.#edits.run(async () => {
       const { projects } = await this.#options.settings.read();
-      await this.#options.settings.update({ projects: withHome(projects, project, change) });
+      await this.#options.settings.update({ projects: withHome(projects, project, home) });
     });
     this.#announce();
   }
@@ -407,26 +324,18 @@ export class AgentStarter {
 
   /**
    * Starts Open agent's agent (ADR 0058) in `folder`, the board's, which main names, with `message`, the saved prompt
-   * and its tasks, under the profile's default workspace's config folder, or the last one used, or the first mboard
-   * reads. It runs on no project. A message too long for the chat is handed over in a file the agent is given access
+   * and its tasks, under the profile's Claude config folder (ADR 0061). It runs on no project. A message too long for the chat is handed over in a file the agent is given access
    * to and asked to read.
    *
-   * @throws Error with a user-presentable message when the message is too long, or there is no config to run under.
+   * @throws Error with a user-presentable message when the message is too long, or the profile has no Claude config
+   * folder that mboard reads.
    */
   async startInFolder(folder: string, message: string, label: string): Promise<AgentStartResult> {
     const trimmed = withoutControlCharacters(message).trim();
     if (trimmed === '') throw new Error(AgentStartMessage.empty);
     if (Buffer.byteLength(trimmed, 'utf8') > MAX_HANDED_OVER_BYTES) throw new Error(AgentStartMessage.openAgentTooLong);
     if (!(await this.#options.isDirectory(folder))) throw new Error(AgentStartMessage.notFolder);
-    const dirs = await this.#options.configDirs();
-    const saved = await this.#options.settings.read();
-    const workspace = (saved.workspaces ?? []).find((each) => each.id === saved.defaultWorkspaceId);
-    if (workspace !== undefined && !dirs.includes(workspace.configDir)) {
-      throw new Error(AgentStartMessage.workspaceConfigUnknown(workspace.name));
-    }
-    const lastUsed = saved.configDir !== null && dirs.includes(saved.configDir) ? saved.configDir : undefined;
-    const configDir = workspace?.configDir ?? lastUsed ?? dirs[0];
-    if (configDir === undefined) throw new Error(AgentStartMessage.noConfig);
+    const configDir = this.#profileConfig(await this.#options.settings.read(), await this.#options.configDirs());
     if (trimmed.length <= MAX_CHAT_MESSAGE_LENGTH) {
       return this.#launch(folder, configDir, trimmed, agentWorkspaceLabel(label));
     }
@@ -454,11 +363,6 @@ export class AgentStarter {
       ...claudeArguments,
     ];
     const workspace = await this.#openWorkspace(folder, configDir, label);
-    await this.#edits
-      .run(() => this.#options.settings.update({ configDir }))
-      .catch((error: unknown) => {
-        console.error('mboard could not remember the Claude config folder:', error);
-      });
     const name = herdrAgentName(path.basename(folder), this.#options.randomSuffix());
     try {
       await this.#options.runHerdr(
@@ -509,53 +413,51 @@ export class AgentStarter {
 
   /**
    * The folder and Claude config folder the agent starts in, and its first message trimmed: for an agent on a
-   * project, the project's kept folder under its workspace's config (ADR 0052); else a folder picked or the default
-   * one, under the config chosen. The folder must still be there, and the config one mboard reads.
+   * project, the project's kept folder (ADR 0052); else a folder picked or the default one. The folder must still be
+   * there. Every agent runs under the profile's Claude config folder (ADR 0061).
    */
   async #validate(request: AgentStartRequest): Promise<{ folder: string; configDir: string; message: string }> {
     const message = request.message.trim();
     if (message === '') throw new Error(AgentStartMessage.empty);
     if (message.length > MAX_CHAT_MESSAGE_LENGTH) throw new Error(AgentStartMessage.tooLong);
     if (hasControlCharacters(message)) throw new Error(AgentStartMessage.controlCharacters);
-    const dirs = await this.#options.configDirs();
     const saved = await this.#options.settings.read();
-    const { folder, configDir } =
+    const configDir = this.#profileConfig(saved, await this.#options.configDirs());
+    const folder =
       request.project === null
-        ? this.#pickedPlace(request, saved)
-        : this.#projectPlace(request.project, request, saved, dirs);
+        ? this.#pickedFolder(request, saved)
+        : this.#projectFolder(request.project, request.folder, saved);
     if (!(await this.#options.isDirectory(folder))) throw new Error(AgentStartMessage.notFolder);
-    if (!dirs.includes(configDir)) throw new Error(AgentStartMessage.unknownConfig);
     return { folder, configDir, message };
   }
 
-  /** The folder of an agent on no project: one the person picked or the default folder, under the config chosen. */
-  #pickedPlace(request: AgentStartRequest, saved: AgentStartSettings): { folder: string; configDir: string } {
-    const folder = [...this.#picked, saved.folder].find((known) => known === request.folder);
-    if (folder === undefined || folder === null) throw new Error(AgentStartMessage.notPicked);
-    return { folder, configDir: request.configDir };
+  /**
+   * The Claude config folder the active profile's agents run under (ADR 0061).
+   *
+   * @throws Error with a user-presentable message when none is chosen, or mboard no longer reads it.
+   */
+  #profileConfig(saved: AgentStartSettings, dirs: readonly string[]): string {
+    const configDir = saved.claudeConfigDir;
+    if (configDir === null) throw new Error(ProfileConfigMessage.none);
+    if (!dirs.includes(configDir)) {
+      throw new Error(ProfileConfigMessage.gone(configDirLabel(configDir, this.#options.home)));
+    }
+    return configDir;
   }
 
-  /**
-   * The folder of an agent on a project: the project's kept folder, which the request must name, under its
-   * workspace's config folder, else the profile's default workspace's (ADR 0057), or the config chosen when it has
-   * neither (ADR 0052).
-   */
-  #projectPlace(
-    project: string,
-    request: AgentStartRequest,
-    saved: AgentStartSettings,
-    dirs: readonly string[],
-  ): { folder: string; configDir: string } {
+  /** The folder of an agent on no project: one the person picked or the default folder. */
+  #pickedFolder(request: AgentStartRequest, saved: AgentStartSettings): string {
+    const folder = [...this.#picked, saved.folder].find((known) => known === request.folder);
+    if (folder === undefined || folder === null) throw new Error(AgentStartMessage.notPicked);
+    return folder;
+  }
+
+  /** The folder of an agent on `project`: the project's kept folder, which must be `requested`. */
+  #projectFolder(project: string, requested: string, saved: AgentStartSettings): string {
     const home = projectHomeOf(saved.projects, project);
-    if (home?.folder == null) throw new Error(AgentStartMessage.projectWithoutFolder);
-    if (home.folder !== request.folder) throw new Error(AgentStartMessage.projectFolderChanged);
-    const workspaces = saved.workspaces ?? suggestedWorkspaces(dirs);
-    const workspaceId = home.workspaceId ?? saved.defaultWorkspaceId;
-    const workspace = workspaces.find((each) => each.id === workspaceId);
-    if (workspace !== undefined && !dirs.includes(workspace.configDir)) {
-      throw new Error(AgentStartMessage.workspaceConfigUnknown(workspace.name));
-    }
-    return { folder: home.folder, configDir: workspace?.configDir ?? request.configDir };
+    if (home === null) throw new Error(AgentStartMessage.projectWithoutFolder);
+    if (home.folder !== requested) throw new Error(AgentStartMessage.projectFolderChanged);
+    return home.folder;
   }
 
   /**

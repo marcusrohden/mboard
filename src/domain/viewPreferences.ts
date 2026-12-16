@@ -13,7 +13,7 @@ export const VIEW_PREFERENCE_KEYS = [
   'mboard.agentsTasksColumn',
   'mboard.agentsWalkingSpeed',
   'mboard.agentChatWidth',
-  'mboard.agentsWorkspaceFilter',
+  'mboard.agentsProfileFilter',
 ] as const;
 
 export type ViewPreferenceKey = (typeof VIEW_PREFERENCE_KEYS)[number];

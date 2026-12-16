@@ -359,9 +359,3 @@
   font: inherit;
   resize: vertical;
 }
-
-.homeActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}

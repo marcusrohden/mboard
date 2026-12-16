@@ -24,7 +24,6 @@ import {
   normaliseProject,
   projectFolderName,
   type ProjectColour,
-  type ProjectHome,
   formatLogTimestamp,
   isSameRevertPoint,
   revertDocument,
@@ -72,7 +71,7 @@ export interface FakeMboardOptions {
   banner?: ReminderBannerItem[];
   preferences?: Preferences;
   ageThresholds?: AgeThresholds;
-  /** What starting agents offers: config folders, default folder, workspaces and project homes. */
+  /** What starting agents offers: config folders, default folder, the profile's Claude config and project homes. */
   agentStart?: Partial<AgentStartChoices>;
   /** The view preferences main keeps, as in its JSON file. None unless set. */
   viewPreferences?: ViewPreferences;
@@ -124,7 +123,6 @@ export interface FakeMboard {
   pressMenuShortcut(shortcut: MenuShortcut): void;
 }
 
-const EMPTY_HOME: ProjectHome = { folder: null, workspaceId: null };
 const READY_STATE: AppState = { kind: 'ready', boardPath: '/vault/Board', boardName: 'Board' };
 
 function libraryOf(list: ProfileList): ProfileLibrary {
@@ -192,13 +190,10 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
       { path: '/Users/me/.claude-work', label: '~/.claude-work' },
     ],
     folder: null,
-    configDir: null,
-    workspaces: [
-      { id: 'workspace-1', name: 'Default', configDir: '/Users/me/.claude' },
-      { id: 'workspace-2', name: 'Work', configDir: '/Users/me/.claude-work' },
-    ],
+    claudeConfigDir: '/Users/me/.claude',
     projects: {},
-    defaultWorkspaceId: null,
+    profiles: [],
+    activeProfileId: 'default',
     ...options.agentStart,
   };
   let agentSystemPrompt = options.agentSystemPrompt ?? null;
@@ -261,6 +256,23 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     appUpdateStatus = { ...appUpdateStatus, stage };
     emitAll(appUpdateListeners, appUpdateStatus);
     return appUpdateStatus;
+  }
+
+  /**
+   * The agent start choices as main gives them: those the test set, with every profile tagged by the active one's
+   * Claude config and project folders unless the test named the profiles itself.
+   */
+  function agentStartChoices(): AgentStartChoices {
+    const profiles =
+      options.agentStart?.profiles ??
+      profileLibrary.profiles.map(({ id, name }) => ({
+        id,
+        name,
+        claudeConfigDir: id === profileLibrary.activeId ? agentStart.claudeConfigDir : null,
+        projectFolders:
+          id === profileLibrary.activeId ? Object.values(agentStart.projects).map((home) => home.folder) : [],
+      }));
+    return structuredClone({ ...agentStart, profiles, activeProfileId: profileLibrary.activeId });
   }
 
   function changeProfiles(next: ProfileLibrary): ProfileList {
@@ -609,37 +621,19 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     ),
     answerAgentQuestion: vi.fn(async () => undefined),
     saveChatImage: vi.fn(async (type: string) => `/tmp/mboard-chat-images/pasted.${type.split('/')[1] ?? 'png'}`),
-    getAgentStartChoices: vi.fn(async (): Promise<AgentStartChoices> => structuredClone(agentStart)),
-    saveAgentWorkspaces: vi.fn(async (drafts): Promise<AgentStartChoices> => {
-      agentStart.workspaces = drafts.map((draft, index) => ({
-        id: draft.id ?? `workspace-new-${index}`,
-        name: draft.name.trim(),
-        configDir: draft.configDir,
-      }));
-      const ids = new Set(agentStart.workspaces.map((workspace) => workspace.id));
-      for (const home of Object.values(agentStart.projects)) {
-        if (home.workspaceId !== null && !ids.has(home.workspaceId)) home.workspaceId = null;
-      }
-      return structuredClone(agentStart);
-    }),
+    getAgentStartChoices: vi.fn(async (): Promise<AgentStartChoices> => agentStartChoices()),
     chooseProjectFolder: vi.fn(async (project: string): Promise<AgentStartChoices> => {
-      const home = agentStart.projects[project] ?? EMPTY_HOME;
-      agentStart.projects[project] = { ...home, folder: `/Users/me/Projects/${project}` };
-      return structuredClone(agentStart);
+      agentStart.projects[project] = { folder: `/Users/me/Projects/${project}` };
+      return agentStartChoices();
     }),
-    setProjectWorkspace: vi.fn(async (project: string, workspaceId: string | null): Promise<AgentStartChoices> => {
-      const home = agentStart.projects[project] ?? EMPTY_HOME;
-      agentStart.projects[project] = { ...home, workspaceId };
-      return structuredClone(agentStart);
-    }),
-    setDefaultWorkspace: vi.fn(async (workspaceId: string | null): Promise<AgentStartChoices> => {
-      agentStart.defaultWorkspaceId = workspaceId;
+    setProfileClaudeConfig: vi.fn(async (configDir: string): Promise<AgentStartChoices> => {
+      agentStart.claudeConfigDir = configDir;
       emitAll(agentStartChoicesListeners, undefined);
-      return structuredClone(agentStart);
+      return agentStartChoices();
     }),
     forgetProjectHome: vi.fn(async (project: string): Promise<AgentStartChoices> => {
       delete agentStart.projects[project];
-      return structuredClone(agentStart);
+      return agentStartChoices();
     }),
     pickAgentFolder: vi.fn(async (): Promise<string | null> => '/Users/me/Projects/mboard'),
     chooseAgentStartFolder: vi.fn(async (): Promise<string | null> => '/Users/me/Projects'),

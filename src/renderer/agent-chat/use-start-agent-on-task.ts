@@ -7,7 +7,7 @@ import { NEW_AGENT_NOTICES } from './NewAgentDialog';
 interface StartAgentOnTaskOptions {
   /** The board's projects, which the task's project is matched against. */
   projects: readonly string[];
-  /** Opens New agent on the task, when its project's folder or workspace isn't known yet. */
+  /** Opens New agent on the task, when its project's folder or the profile's Claude config isn't known yet. */
   onNeedsDialog: (taskId: TaskId) => void;
   /**
    * Called once the agent has its first message, with the task's id, as the task may have changed meanwhile: with its
@@ -17,9 +17,9 @@ interface StartAgentOnTaskOptions {
 }
 
 /**
- * Starts a new agent session on a task straight away (ADR 0057): in its project's folder, under its workspace, with the
- * task as its first message, or opens New agent when that place isn't known yet. A task whose agent is starting can't
- * be started again until that start ends; what goes wrong is told as a toast.
+ * Starts a new agent session on a task straight away (ADR 0057): in its project's folder, under the profile's Claude
+ * config (ADR 0061), with the task as its first message, or opens New agent when that place isn't known yet. A task
+ * whose agent is starting can't be started again until that start ends; what goes wrong is told as a toast.
  */
 export function useStartAgentOnTask({ projects, onNeedsDialog, onStarted }: StartAgentOnTaskOptions): {
   startingTaskIds: ReadonlySet<TaskId>;

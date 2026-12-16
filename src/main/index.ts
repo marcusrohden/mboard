@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { app, dialog, session, shell } from 'electron';
+import { agentProfilesOf } from '../domain';
 import type { TaskId } from '../shared/contract';
 import { OpenAgentLauncher } from './agent/agent-launcher';
 import { loginShell } from './agent/login-shell';
@@ -137,6 +138,7 @@ async function startApp(launchConfig: LaunchConfig, rendererSource: RendererSour
       now: () => clock.now().getTime(),
     }),
     pickAgentFolder: () => dialogs.pickAgentFolder(),
+    agentProfiles: async () => agentProfilesOf(await profileStore.load()),
     agentStartSettings: {
       read: async () => (await settings.read()).agentStart,
       update: async (patch) => {
