@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.48.1](https://github.com/marcusrohden/mboard/compare/v0.48.0...v0.48.1) (2026-12-16)
+
+### Bug Fixes
+
+* a card for each open question, and Esc before acting on a waiting agent ([#95](https://github.com/marcusrohden/mboard/pull/95)) ([5e1fdbe](https://github.com/marcusrohden/mboard/commit/5e1fdbe8fb4d9ec4c3613ea53b1ff18519566a2c))
+
 ## [0.48.0](https://github.com/marcusrohden/mboard/compare/v0.47.0...v0.48.0) (2026-12-16)
 
 ### Features
