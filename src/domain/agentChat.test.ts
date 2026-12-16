@@ -5,6 +5,7 @@ import {
   foldChat,
   handoffNoteOf,
   hasControlCharacters,
+  isPromptShownOn,
   openQuestionsOf,
   shownQuestionOf,
   readHandoffNote,
@@ -525,5 +526,21 @@ describe('promptRowCount', () => {
 
   it('gives the digit keys for those rows', () => {
     expect(promptDigitKeys('❯ 1. Yes\n  2. No')).toEqual(['1', '2']);
+  });
+});
+
+describe('isPromptShownOn', () => {
+  it('sees a prompt by a numbered row holding the cursor', () => {
+    expect(isPromptShownOn(CALL_A_SCREEN)).toBe(true);
+    expect(isPromptShownOn(CALL_A_REVIEW)).toBe(true);
+    expect(isPromptShownOn(' Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No')).toBe(true);
+  });
+
+  it('sees none at Claude Code’s input box, in an empty read, or while Claude works', () => {
+    expect(isPromptShownOn('')).toBe(false);
+    expect(isPromptShownOn('──────\n> \n──────\n  ? for shortcuts')).toBe(false);
+    expect(isPromptShownOn('Interrupted · What should Claude do instead?\n\n> ')).toBe(false);
+    expect(isPromptShownOn('Steps:\n  1. Read the file\n  2. Fix it\n\n✻ Working… (esc to interrupt)')).toBe(false);
+    expect(isPromptShownOn('Plan:\n❯ 1. Read the file\n✻ Thinking… (12s · esc to interrupt)')).toBe(false);
   });
 });

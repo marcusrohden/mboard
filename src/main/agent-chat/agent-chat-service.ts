@@ -5,6 +5,7 @@ import {
   foldChat,
   hasControlCharacters,
   isInConversation,
+  isPromptShownOn,
   isQuestionPickable,
   isQuestionTickable,
   openQuestionsOf,
@@ -90,6 +91,8 @@ const DEFAULTS = {
 const ESCAPE_CHECKS = 40;
 /** The most times Esc is pressed to back out of prompts in turn, as each question call of a message shows after the last. */
 const MAX_ESCAPES = 8;
+/** How many reads in a row must show no prompt after Esc before anything is typed, so a gap between prompts isn't taken for the end. */
+const SETTLED_READS = 2;
 /** How often to read again whether the followed session's profile runs the question hook, in milliseconds. */
 const QUESTION_HOOK_CHECK_MS = 30_000;
 const MAX_CONTINUATIONS = 16;
@@ -99,6 +102,7 @@ export const ChatMessage = {
   gone: 'That session has ended.',
   blocked: 'Claude is waiting at a prompt in the terminal. Answer it first.',
   stillWaiting: 'Claude is still waiting at a prompt after Esc. Answer it in the terminal first.',
+  escapedNotSent: "Herdr didn't answer after Esc was pressed, so nothing was sent. Check the terminal and try again.",
   busy: 'Wait for Claude to finish its turn first.',
   notWorking: "Claude isn't mid-turn, so there's nothing to stop.",
   notBlocked: "Claude isn't waiting at a prompt any more.",
@@ -507,8 +511,8 @@ export class AgentChatService {
       await action(agent);
     } finally {
       this.#busyPanes.delete(agent.paneId);
+      this.#pollSoon();
     }
-    this.#pollSoon();
   }
 
   /** Reads everything once. Polls never overlap. */
@@ -644,42 +648,73 @@ export class AgentChatService {
 
   /**
    * Backs out of the prompt the session waits at, as the person would at the terminal before doing something else
-   * (ADR 0064): presses Esc, then reads the pane a step apart until Claude Code stops waiting and `isReady` holds.
-   * Esc is pressed again only on a new prompt, as each question call of a message shows after the last, never twice
-   * on the same screen, where a second Esc could open Claude Code's rewind menu. Returns the agent as last read, at
-   * once when it wasn't waiting; throws when Claude still waits.
+   * (ADR 0064). Esc is pressed only while the screen itself shows a prompt, and Herdr says Claude is blocked or
+   * working: never at Claude Code's input box, where a second Esc could open its rewind menu, nor over a turn under
+   * way. It reads the pane a step apart, pressing Esc again only for a new prompt, as each question call of a message
+   * shows after the last, until two reads in a row show none and `isReady` holds. Returns the agent as last read, at
+   * once when it wasn't waiting. Throws when Herdr says blocked but the screen shows no prompt it can back out of,
+   * when Claude still waits, or when Herdr stops answering after Esc.
    */
   async #backOutOfPrompts(
     key: string,
     agent: HerdrAgent,
     isReady: (agent: HerdrAgent) => boolean,
   ): Promise<HerdrAgent> {
-    if (!(await this.#isWaitingOnYou(key, agent))) return agent;
-    const { herdr } = this.#options;
+    const first = await this.#promptOf(key, agent);
+    if (first === null) {
+      if (agent.status === 'blocked') throw new Error(ChatMessage.blocked);
+      return agent;
+    }
     let current = agent;
+    let prompt: string | null = first;
     let escapedFrom: string | null = null;
     let escapes = 0;
+    let settledReads = 0;
     for (let check = 0; check < ESCAPE_CHECKS; check += 1) {
-      const isWaiting = await this.#isWaitingOnYou(key, current);
-      if (!isWaiting && isReady(current)) return current;
-      if (isWaiting && escapes < MAX_ESCAPES) {
-        const screen = await herdr.screen(current.paneId).catch(() => null);
-        const isNewPrompt = screen !== null && (escapedFrom === null || !sameScreen(screen, escapedFrom));
-        if (isNewPrompt) {
+      if (prompt === null) {
+        settledReads = isReady(current) ? settledReads + 1 : 0;
+        if (settledReads >= SETTLED_READS) return current;
+      } else {
+        settledReads = 0;
+        const isNewPrompt = escapedFrom === null || !sameScreen(prompt, escapedFrom);
+        if (isNewPrompt && escapes < MAX_ESCAPES) {
           await this.#sendKeys(current, ['esc']);
-          escapedFrom = screen;
+          escapedFrom = prompt;
           escapes += 1;
         }
       }
       await this.#pause();
-      const read = await herdr.get(current.paneId).catch((error: unknown) => {
-        throw messageOf(error);
-      });
-      if (read === null) throw new Error(ChatMessage.gone);
-      current = read;
+      current = await this.#readAfterEscape(current);
+      prompt = await this.#promptOf(key, current);
     }
-    if (await this.#isWaitingOnYou(key, current)) throw new Error(ChatMessage.stillWaiting);
+    if (prompt !== null) throw new Error(ChatMessage.stillWaiting);
     return current;
+  }
+
+  /**
+   * The screen of the pane `agent` runs in while it shows a prompt waiting on the person, by its own evidence: a
+   * numbered row holding the cursor, or a question of the followed session's the card would show, while Herdr says
+   * Claude is blocked or working. `null` otherwise, as at the input box, on an empty read, or while Claude is idle.
+   */
+  async #promptOf(key: string, agent: HerdrAgent): Promise<string | null> {
+    if (agent.status !== 'blocked' && agent.status !== 'working') return null;
+    const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+    if (screen === null || screen.trim() === '') return null;
+    const watched = this.#watched?.key === key ? this.#watched : null;
+    const isQuestion = watched !== null && shownQuestionOf(this.#entriesOf(watched), screen) !== null;
+    return isQuestion || isPromptShownOn(screen) ? screen : null;
+  }
+
+  /** The agent read afresh after Esc was pressed, saying nothing was sent when Herdr doesn't answer. */
+  async #readAfterEscape(agent: HerdrAgent): Promise<HerdrAgent> {
+    let read: HerdrAgent | null;
+    try {
+      read = await this.#options.herdr.get(agent.paneId);
+    } catch {
+      throw new Error(ChatMessage.escapedNotSent);
+    }
+    if (read === null) throw new Error(ChatMessage.gone);
+    return read;
   }
 
   /** The conversation as the drawer shows it: the transcript's, with the question the hook saw Claude ask. */

@@ -559,6 +559,7 @@ describe('the chat drawer', () => {
     );
     const box = drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
     expect(box.readOnly).toBe(false);
+    expect(box.placeholder).toBe('Sending declines what Claude asked first. Answer above to reply to it.');
     await user.type(box, 'do this instead{Enter}');
     expect(fake.api.sendAgentChat).toHaveBeenCalledWith(KEY, 'do this instead');
 
@@ -572,8 +573,10 @@ describe('the chat drawer', () => {
   it('hands off after asking, and follows the conversation to the fresh session', async () => {
     const { drawer, fake, user } = await openChat();
     await user.click(drawer.getByRole('button', { name: 'Hand off & clear' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Hand off and clear?' });
+    expect(within(dialog).queryByText(/presses Esc first/)).toBeNull();
     await user.click(
-      within(await screen.findByRole('alertdialog', { name: 'Hand off and clear?' })).getByRole('button', {
+      within(dialog).getByRole('button', {
         name: /^Hand off/,
       }),
     );

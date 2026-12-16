@@ -436,6 +436,20 @@ export function promptRowCount(screen: string): number {
   return Math.min(count, MAX_ROW_COUNT);
 }
 
+const CURSOR_ROW = /^[\s│|]*❯\s*[1-9]\.\s/u;
+const WORKING_HINT = 'esc to interrupt';
+
+/**
+ * Whether `screen` shows one of Claude Code's prompts waiting on the person, by its own evidence: a numbered row
+ * holding the cursor, as a question, a permission or a review step shows, while nothing says Claude is working.
+ * Claude Code's input box, an empty read, or a turn under way shows none (ADR 0064).
+ */
+export function isPromptShownOn(screen: string): boolean {
+  const lines = screen.split('\n');
+  if (lines.some((line) => line.toLowerCase().includes(WORKING_HINT))) return false;
+  return lines.some((line) => CURSOR_ROW.test(line));
+}
+
 /** The digit keys that pick each of a prompt's rows, one per row the `screen` shows. */
 export function promptDigitKeys(screen: string): ChatKey[] {
   return CHAT_KEYS.filter((key) => /^[1-9]$/.test(key)).slice(0, promptRowCount(screen));

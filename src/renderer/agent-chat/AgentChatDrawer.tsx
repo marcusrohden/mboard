@@ -450,6 +450,7 @@ export function AgentChatDrawer({
           attachments={attachments}
           onAttachmentsChange={setAttachments}
           isEnabled={canSend}
+          isClaudeWaiting={status === 'blocked'}
           onSend={send}
           onProblem={notify}
           stop={
@@ -823,6 +824,7 @@ function Composer({
   attachments,
   onAttachmentsChange,
   isEnabled,
+  isClaudeWaiting,
   onSend,
   onProblem,
   stop,
@@ -835,6 +837,8 @@ function Composer({
   attachments: readonly ChatAttachment[];
   onAttachmentsChange: (attachments: ChatAttachment[]) => void;
   isEnabled: boolean;
+  /** Whether Claude waits on the person, so sending presses Esc first, declining what it asked (ADR 0064). */
+  isClaudeWaiting: boolean;
   onSend: (text: string) => Promise<boolean>;
   onProblem: (problem: string) => void;
   /** Stops Claude's turn, as Esc in the terminal does, for a session in Herdr; usable only while Claude works. */
@@ -964,9 +968,11 @@ function Composer({
           aria-controls={hasPickerList ? picker.listId : undefined}
           aria-activedescendant={hasPickerList ? picker.optionId(picker.activeIndex) : undefined}
           placeholder={
-            isEnabled
-              ? 'Reply to Claude… / for skills, paste or drop files to attach them'
-              : 'Claude can’t take a message right now'
+            !isEnabled
+              ? 'Claude can’t take a message right now'
+              : isClaudeWaiting
+                ? 'Sending declines what Claude asked first. Answer above to reply to it.'
+                : 'Reply to Claude… / for skills, paste or drop files to attach them'
           }
           value={draft}
           readOnly={!isEnabled}
