@@ -45,7 +45,7 @@ test.afterEach(async () => {
   await rm(folder, { recursive: true, force: true });
 });
 
-test('starts an agent in a chosen folder, and sends its first message once Claude is ready', async ({
+test('starts an agent in a chosen folder under the profile’s Claude config, and sends its first message once Claude is ready', async ({
   userDataDir,
 }) => {
   const app = await launchMboard(userDataDir, { MBOARD_CLAUDE_CONFIG_DIRS: configDir, MBOARD_HERDR_BIN: herdr });
@@ -54,6 +54,14 @@ test('starts an agent in a chosen folder, and sends its first message once Claud
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [picked] })) as typeof dialog.showOpenDialog;
     }, project);
     const page = await app.firstWindow();
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await page.getByRole('tab', { name: /^Agent/ }).click();
+    const claudeConfig = page
+      .getByRole('region', { name: 'New agents' })
+      .getByRole('combobox', { name: 'Claude config' });
+    await claudeConfig.selectOption(configDir);
+    await expect(claudeConfig).toHaveValue(configDir);
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: /^Agents/ }).click();
     await page.getByRole('button', { name: 'New agent' }).click();
     const dialog = page.getByRole('dialog', { name: 'New agent' });

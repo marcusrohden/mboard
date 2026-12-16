@@ -459,6 +459,9 @@ describe('createInvokeHandlers', () => {
     await expect(handlers.startAgent({ ...request, extra: 1 })).rejects.toThrow(
       'exactly folder, message, project, taskTitle',
     );
+    await expect(handlers.startAgent({ ...request, configDir: '/Users/me/.claude' })).rejects.toThrow(
+      'exactly folder, message, project, taskTitle',
+    );
     await handlers.startAgent({ ...request, project: ' mboard ' });
     expect(dependencies.agentStarter.start).toHaveBeenLastCalledWith({ ...request, project: 'mboard' });
     await expect(handlers.startAgent({ ...request, project: 'a\nb' })).rejects.toThrow(/one line/);

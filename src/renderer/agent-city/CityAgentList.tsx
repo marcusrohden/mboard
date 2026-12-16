@@ -19,7 +19,7 @@ interface CityAgentListProps {
   selectedKey: string | null;
   /** The colour the agent with this key is drawn in. */
   hueOf: (key: string) => string;
-  /** The name of the profile the session with this key belongs to, tagged beside its name (ADR 0057, ADR 0061), or `null`. */
+  /** The name of the profile the session with this key belongs to, tagged beside its name (ADR 0061), or `null`. */
   profileOf?: (key: string) => string | null;
   onOpen: (key: string) => void;
   onFocusChange: (key: string | null) => void;
@@ -44,8 +44,8 @@ interface AgentEntry {
 /**
  * Every agent in the city and what it is doing, as a row of name boxes above the scene, each in the agent's colour:
  * clicking one, or choosing it with the keyboard, selects the agent as clicking it in the scene does (ADR 0030). A
- * subagent's box is smaller and follows its session's. A session's box tags the profile it belongs to (ADR 0057, ADR 0061). The
- * agent in focus is outlined in the scene.
+ * subagent's box is smaller and follows its session's. A session's box tags the profile it belongs to (ADR 0061).
+ * The agent in focus is outlined in the scene.
  */
 export function CityAgentList({
   label,

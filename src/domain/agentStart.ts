@@ -271,6 +271,25 @@ export function isReadableConfig(choices: Pick<AgentStartChoices, 'claudeConfigD
   return choices.configDirs.some((dir) => dir.path === choices.claudeConfigDir);
 }
 
+/** What the person is told when the active profile's agents can't start under its Claude config (ADR 0061). */
+export const ProfileConfigMessage = {
+  none: 'This profile has no Claude config yet. Choose one in Settings › Agent.',
+  gone: (label: string) =>
+    `mboard doesn't read ${label}, this profile's Claude config, any more. Choose another in Settings › Agent.`,
+};
+
+/**
+ * Why the active profile's agents can't start under its Claude config, or `null` when they can: none is chosen, or
+ * mboard no longer reads the one chosen.
+ */
+export function profileConfigProblem(
+  choices: Pick<AgentStartChoices, 'claudeConfigDir' | 'configDirs'>,
+  label: (configDir: string) => string,
+): string | null {
+  if (choices.claudeConfigDir === null) return ProfileConfigMessage.none;
+  return isReadableConfig(choices) ? null : ProfileConfigMessage.gone(label(choices.claudeConfigDir));
+}
+
 /** Whether `folder` is `parent` or inside it. */
 function isWithin(folder: string, parent: string): boolean {
   const base = parent.endsWith('/') ? parent.slice(0, -1) : parent;
@@ -287,7 +306,7 @@ export interface AgentPlace {
 /**
  * The profile a running agent belongs to (ADR 0061): the one whose Claude config folder it runs under. When several
  * share that folder, the one with a project whose kept folder holds the folder the agent works in, the deepest such
- * folder first; else the active profile, if it is one of them; else `null`, as for an agent under a config folder no
+ * folder first, and the active profile's when two keep the same folder; else the active profile, if it is one of them; else `null`, as for an agent under a config folder no
  * profile uses.
  */
 export function profileOfAgent(
@@ -299,7 +318,11 @@ export function profileOfAgent(
   if (sharing.length <= 1) return sharing[0] ?? null;
   const homes = sharing
     .flatMap((profile) => profile.projectFolders.map((folder) => ({ profile, folder })))
-    .sort((a, b) => b.folder.length - a.folder.length);
+    .sort(
+      (a, b) =>
+        b.folder.length - a.folder.length ||
+        Number(b.profile.id === activeProfileId) - Number(a.profile.id === activeProfileId),
+    );
   for (const folder of [agent.projectFolder, agent.cwd]) {
     if (folder === null) continue;
     const home = homes.find((candidate) => isWithin(folder, candidate.folder));

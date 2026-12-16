@@ -76,7 +76,7 @@ interface ShownChat {
  * agent (⌘`, ADR 0048) and the choice of layout. It shows them as a neon street (ADR 0024) or a top-down HQ room (ADR 0028), where agents walk to
  * what they are doing, or as cards grouped by what they are doing, waiting on the person first, under a bar and a count
  * of each stage (ADR 0047), remembered between launches. Each agent's profile is tagged beside its name, and a
- * filter, remembered too, shows every agent or one profile's (ADR 0057, ADR 0061). Every layout, and the agents' keys, take
+ * filter, remembered too, shows every agent or one profile's (ADR 0061). Every layout, and the agents' keys, take
  * the agents shown in the cards' order. Each session keeps one colour in the city, the HQ and its chat; its card shows its stage's. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
  * agent's details and Stop on top; Stop asks first (ADR 0037).
  */

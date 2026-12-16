@@ -3,7 +3,7 @@ import {
   MAX_CHAT_MESSAGE_LENGTH,
   canonicalProject,
   configDirLabelIn,
-  isReadableConfig,
+  profileConfigProblem,
   offeredAgentMessage,
   projectHomeOf,
   type AgentStartChoices,
@@ -80,7 +80,8 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
 
   const home = project === null || choices === null ? null : projectHomeOf(choices.projects, project);
   const folder = project === null ? pickedFolder : (home?.folder ?? null);
-  const configProblem = choices === null || isReadableConfig(choices) ? null : profileConfigProblem(choices);
+  const configProblem =
+    choices === null ? null : profileConfigProblem(choices, (configDir) => configDirLabelIn(choices, configDir));
 
   async function update(change: (api: MboardApi) => Promise<AgentStartChoices>): Promise<void> {
     try {
@@ -250,11 +251,4 @@ export function NewAgentDialog({ task, projects, onStarted, onClose }: NewAgentD
       </div>
     </Modal>
   );
-}
-
-/** Why the profile's agents can't start under its Claude config: none is chosen, or mboard no longer reads it. */
-function profileConfigProblem(choices: AgentStartChoices): string {
-  return choices.claudeConfigDir === null
-    ? 'This profile has no Claude config yet. Choose one in Settings, under Agent.'
-    : `mboard doesn't read ${configDirLabelIn(choices, choices.claudeConfigDir)}, this profile's Claude config, any more. Choose another in Settings, under Agent.`;
 }

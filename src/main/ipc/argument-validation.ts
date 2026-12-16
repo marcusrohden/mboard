@@ -363,7 +363,7 @@ const AGENT_START_PATH_MAX_LENGTH = 4096;
 const AGENT_START_TITLE_MAX_LENGTH = 1000;
 const AGENT_START_REQUEST_KEYS = ['folder', 'message', 'project', 'taskTitle'] as const;
 
-/** Where to start an agent and its first message. Whether the folder is one the person picked is the starter's to say. */
+/** Where to start an agent and its first message. Whether the folder is one the person picked is the starter's call. */
 export function readAgentStartRequest(value: unknown): AgentStartRequest {
   if (!isPlainObject(value) || !hasExactKeys(value, AGENT_START_REQUEST_KEYS)) {
     throw invalidRequest(`a start request needs exactly ${AGENT_START_REQUEST_KEYS.join(', ')}`);
@@ -512,14 +512,12 @@ export function readProjectHomeName(value: unknown): string {
  * the starter's to say.
  */
 export function readConfigDir(value: unknown): string {
-  const path = readString(value, 'the Claude config folder');
-  if (
-    path.length > AGENT_START_PATH_MAX_LENGTH ||
-    !path.startsWith('/') ||
-    /[\n\t]/.test(path) ||
-    hasControlCharacters(path)
-  ) {
-    throw invalidRequest('the Claude config folder must be an absolute path on one line');
-  }
-  return path;
+  const configDir = readString(value, 'the Claude config folder');
+  const isOneAbsolutePath =
+    configDir.length <= AGENT_START_PATH_MAX_LENGTH &&
+    configDir.startsWith('/') &&
+    !/[\n\t]/.test(configDir) &&
+    !hasControlCharacters(configDir);
+  if (!isOneAbsolutePath) throw invalidRequest('the Claude config folder must be an absolute path on one line');
+  return configDir;
 }

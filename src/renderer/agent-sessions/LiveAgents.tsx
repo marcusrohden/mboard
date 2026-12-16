@@ -5,7 +5,7 @@ import styles from './LiveAgents.module.css';
 interface LiveAgentsProps {
   /** How many sessions the box shows. */
   count: number;
-  /** What to say when it shows none because of the profile filter (ADR 0057, ADR 0061), or `null` when none are running. */
+  /** What to say when it shows none because of the profile filter (ADR 0061), or `null` when none are running. */
   emptyNote?: string | null;
   /** What sits beside the box's title, such as New agent and the layout picker. */
   actions?: ReactNode;

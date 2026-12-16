@@ -39,7 +39,7 @@ interface AgentSessionCardProps {
   onStop: (force: boolean) => void;
   /** Runs `/clear` in the session, for one in a terminal, which Herdr hosts. */
   onClearContext?: () => void;
-  /** The name of the profile the agent belongs to, shown in a tag beside its name (ADR 0057, ADR 0061), or `null` for none. */
+  /** The name of the profile the agent belongs to, shown in a tag beside its name (ADR 0061), or `null` for none. */
   profile?: string | null;
   isClearing?: boolean;
   /**

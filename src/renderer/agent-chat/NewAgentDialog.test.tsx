@@ -4,6 +4,7 @@ import { AGENTS_LAYOUT_STORAGE_KEY } from '../agent-sessions/use-agents-layout';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
 import { buildTask } from '../testing/builders';
+import { ProfileConfigMessage } from '../../domain';
 import { NEW_AGENT_NOTICES } from './NewAgentDialog';
 
 useDomEnvironment();
@@ -128,11 +129,11 @@ describe('the New agent dialog', () => {
   });
 
   it.each([
-    ['no Claude config', null, 'This profile has no Claude config yet. Choose one in Settings, under Agent.'],
+    ['no Claude config', null, ProfileConfigMessage.none],
     [
       'a Claude config mboard no longer reads',
       '/Users/me/.claude-gone',
-      "mboard doesn't read /Users/me/.claude-gone, this profile's Claude config, any more. Choose another in Settings, under Agent.",
+      ProfileConfigMessage.gone('/Users/me/.claude-gone'),
     ],
   ])('says so, and won’t start, for a profile with %s', async (_case, claudeConfigDir, problem) => {
     const { dialog } = await openNewAgent({ agentStart: { claudeConfigDir } });

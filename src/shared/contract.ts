@@ -252,7 +252,7 @@ export interface MboardInvokeApi {
   /** Keeps the agents' system prompt, or none for `null` or a blank one, and resolves with it as kept. */
   setAgentSystemPrompt(prompt: string | null): Promise<string | null>;
   /**
-   * Starts the agent through Herdr in the board folder, on no project, under the profile's Claude config,  with the
+   * Starts the agent through Herdr in the board folder, on no project, under the profile's Claude config, with the
    * latest version of the saved prompt `promptId` and the tasks in the agent's columns as its first message (ADR 0058).
    * Main reads the prompt's text itself.
    */

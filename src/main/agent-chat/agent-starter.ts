@@ -8,6 +8,7 @@ import {
   hasControlCharacters,
   herdrAgentName,
   withoutControlCharacters,
+  ProfileConfigMessage,
   type AgentProfile,
   type AgentStartChoices,
   type AgentStartRequest,
@@ -104,9 +105,8 @@ export const AgentStartMessage = {
   unknownConfig: "mboard doesn't know that Claude config folder. Choose one from the list.",
   projectWithoutFolder: 'Choose a folder for this project first.',
   projectFolderChanged: "This project's folder changed. Check it and start again.",
-  noProfileConfig: 'Choose the Claude config this profile’s agents run under, in Settings › Agent.',
-  profileConfigGone: (label: string) =>
-    `mboard doesn't read ${label}, this profile’s Claude config folder, any more. Choose another in Settings › Agent.`,
+  noProfileConfig: ProfileConfigMessage.none,
+  profileConfigGone: ProfileConfigMessage.gone,
   empty: 'Write a first message for the agent.',
   tooLong: `The first message can be up to ${MAX_CHAT_MESSAGE_LENGTH.toLocaleString('en')} characters.`,
   controlCharacters: 'The first message can’t hold control characters.',
@@ -438,9 +438,9 @@ export class AgentStarter {
    */
   #profileConfig(saved: AgentStartSettings, dirs: readonly string[]): string {
     const configDir = saved.claudeConfigDir;
-    if (configDir === null) throw new Error(AgentStartMessage.noProfileConfig);
+    if (configDir === null) throw new Error(ProfileConfigMessage.none);
     if (!dirs.includes(configDir)) {
-      throw new Error(AgentStartMessage.profileConfigGone(configDirLabel(configDir, this.#options.home)));
+      throw new Error(ProfileConfigMessage.gone(configDirLabel(configDir, this.#options.home)));
     }
     return configDir;
   }

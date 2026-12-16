@@ -116,6 +116,17 @@ describe('sanitiseAgentStartSettings, from an earlier mboard’s workspaces', ()
     expect(sanitiseAgentStartSettings({ workspaces }, null).claudeConfigDir).toBeNull();
   });
 
+  it('passes over a named workspace without an absolute config, and matches a name with spaces around it', () => {
+    const relative = [{ id: 'workspace-personal', name: ' Personal ', configDir: 'claude-personal' }, ...workspaces];
+    expect(
+      sanitiseAgentStartSettings({ workspaces: relative, defaultWorkspaceId: 'workspace-april9' }, 'Personal')
+        .claudeConfigDir,
+    ).toBe('/Users/me/.claude-april9');
+    expect(sanitiseAgentStartSettings({ workspaces }, '  personal  ').claudeConfigDir).toBe(
+      '/Users/me/.claude-personal',
+    );
+  });
+
   it('keeps a config chosen since, or none chosen, over the old workspaces', () => {
     expect(sanitiseAgentStartSettings({ ...legacy, claudeConfigDir: '/Users/me/.claude' }, 'Personal')).toEqual(
       expect.objectContaining({ claudeConfigDir: '/Users/me/.claude' }),
@@ -207,6 +218,13 @@ describe('profileOfAgent', () => {
     expect(profileOfAgent(inBsa, [april9, work], 'work')).toEqual(april9);
     const deeper = profile('deeper', '/Users/me/.claude-april9', ['/Users/me/April9/BSA/src']);
     expect(profileOfAgent(inBsa, [april9, deeper], 'april9')).toEqual(deeper);
+  });
+
+  it('takes the active profile when two keep the same project folder', () => {
+    const twin = profile('twin', '/Users/me/.claude-april9', ['/Users/me/April9/BSA']);
+    const inBsa = agent('/Users/me/April9/BSA', '/Users/me/.claude-april9');
+    expect(profileOfAgent(inBsa, [april9, twin], 'twin')).toEqual(twin);
+    expect(profileOfAgent(inBsa, [april9, twin], 'april9')).toEqual(april9);
   });
 
   it('else takes the active profile when it shares the config, or none', () => {

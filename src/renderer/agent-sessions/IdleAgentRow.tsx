@@ -18,7 +18,7 @@ interface IdleAgentRowProps {
   /** Runs `/clear` in the session, for one in a terminal, which Herdr hosts. */
   onClearContext: () => void;
   isClearing: boolean;
-  /** The name of the profile the agent belongs to, shown in a tag beside its name (ADR 0057, ADR 0061), or `null` for none. */
+  /** The name of the profile the agent belongs to, shown in a tag beside its name (ADR 0061), or `null` for none. */
   profile: string | null;
   /** Opens the session's conversation in the chat drawer, from its name or a click anywhere on the row. */
   onChat: () => void;
@@ -26,7 +26,7 @@ interface IdleAgentRowProps {
 
 /**
  * An idle session in the Cards view, on one line (ADR 0047): its dot in the idle colour, its name, which opens its
- * chat as a click anywhere else on the row does, and its profile's tag (ADR 0057, ADR 0061), how long it has run and its tool
+ * chat as a click anywhere else on the row does, and its profile's tag (ADR 0061), how long it has run and its tool
  * calls, Clear context for a terminal session, and the bin that stops it.
  */
 export function IdleAgentRow({
