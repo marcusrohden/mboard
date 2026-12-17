@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.49.0](https://github.com/marcusrohden/mboard/compare/v0.48.1...v0.49.0) (2026-12-17)
+
+### Features
+
+* ring the agent whose chat is open in its own colour in the Cards view ([#100](https://github.com/marcusrohden/mboard/pull/100)) ([7af7ee2](https://github.com/marcusrohden/mboard/commit/7af7ee28a86c31ec3bba269d4e8639f548bf149f))
+
 ## [0.48.1](https://github.com/marcusrohden/mboard/compare/v0.48.0...v0.48.1) (2026-12-16)
 
 ### Bug Fixes
