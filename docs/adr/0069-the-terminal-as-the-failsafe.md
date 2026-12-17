@@ -6,6 +6,7 @@
 ## Context
 
 ADR 0068 shows a menu only when it marks itself, with the `▔` border or a keys hint mboard can read, and only while Claude is at rest, so that a screen it misreads never locks the reply box. Anything else that took the input box's place left the drawer showing nothing:
+
 - a menu drawn another way, or one opened while Claude works;
 - a full-screen program run with `!`;
 - a prompt while Herdr says idle;
@@ -21,6 +22,7 @@ The person asked for a failsafe: when the chat doesn't know how to show what the
   - Anything else, while Herdr says Claude is idle, done or working: the **terminal fallback**, the bottom 30 lines of the screen as they are, live.
 
   A prompt Herdr says Claude waits at keeps the drawer's own terminal and keys (ADR 0027). The fallback shows only once two reads in a row would show it, whatever showed before (a menu, a prompt Claude waited at, or a failed read), so a redraw caught midway doesn't flash it. It doesn't show during a handoff.
+
 - **Main reads the screen while Claude works too**, as it does at rest (ADR 0068): every 5 seconds, every second for 10 seconds after the drawer opens the session or acts on it, and every second while the screen shows something other than the input box. A failed read keeps the last screen only at rest. While Claude works it drops it, so a stale question never stands for the screen.
 - **What the fallback offers is the least that can do harm**, decided by main on the screen it reads, for what it shows and what it lets main press alike.
   - **At rest:** a keypad (↑ ↓ ← → Enter Esc Tab Space Backspace, no Ctrl chords) and a box to type one line.
