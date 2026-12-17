@@ -1,11 +1,13 @@
-import { herdrAgentForSession, type HerdrAgentStatus } from '../../domain';
+import type { HerdrAgentStatus } from '../../domain';
+import { HerdrCommandError } from './herdr';
 
 /** The few Herdr commands closing an agent's pane needs. */
 export interface HerdrPanes {
   list(options?: {
     timeoutMs?: number;
   }): Promise<{ paneId: string; sessionId: string | null; status: HerdrAgentStatus }[]>;
-  get(paneId: string): Promise<{ sessionId: string | null } | null>;
+  /** The processes in a pane's foreground, or `null` once the pane is gone. */
+  foregroundProcesses(paneId: string): Promise<{ pid: number; name: string }[] | null>;
   closePane(paneId: string): Promise<void>;
 }
 
@@ -23,51 +25,65 @@ export interface HerdrPaneCloserOptions {
 }
 
 const DEFAULTS = { exitWaitMs: 10_000, exitStepMs: 250, listTimeoutMs: 2_000 };
+/** The name Claude Code runs as, which marks a pane that runs an agent again. */
+const AGENT_PROCESS = 'claude';
 
 /**
- * Closes the Herdr pane an agent session ran in once the session is stopped from the Agents view (ADR 0071). The pane
- * is found before the stop, while Herdr still names the session in it, and closed only once the session's process has
- * ended, so Claude Code has saved its session, and only while the pane runs no other session, so a pane someone
- * reused is left alone. A session Herdr doesn't run, or a process that hasn't ended in time, leaves everything open.
+ * Closes the Herdr pane the process of a session stopped from the Agents view ran in (ADR 0071). The pane is the one
+ * whose foreground holds that very process, found before the stop, among the panes Herdr says run the session; a
+ * session also running in another pane, or outside Herdr, never has the wrong pane closed. It is closed only once the
+ * process has ended, so Claude Code has saved its session, and only while no other Claude Code has started in it.
+ * Anything else leaves the pane open.
  */
 export class HerdrPaneCloser {
   readonly #options: Required<HerdrPaneCloserOptions>;
+  readonly #closing = new Map<string, Promise<boolean>>();
 
   constructor(options: HerdrPaneCloserOptions) {
     this.#options = { ...DEFAULTS, ...options };
   }
 
-  /** The pane Herdr runs the session `sessionId` in, or `null` when it runs it in none or can't say. */
-  async paneOf(sessionId: string): Promise<string | null> {
+  /**
+   * The pane whose foreground holds the process `pid` of the session `sessionId`, or `null` when no pane Herdr says
+   * runs the session holds it, or Herdr can't say.
+   */
+  async paneOf(sessionId: string, pid: number): Promise<string | null> {
     try {
       const agents = await this.#options.herdr.list({ timeoutMs: this.#options.listTimeoutMs });
-      return herdrAgentForSession(agents, sessionId)?.paneId ?? null;
+      for (const agent of agents.filter((candidate) => candidate.sessionId === sessionId)) {
+        const processes = await this.#options.herdr.foregroundProcesses(agent.paneId);
+        if (processes?.some((process) => process.pid === pid) === true) return agent.paneId;
+      }
+      return null;
     } catch {
       return null;
     }
   }
 
   /**
-   * Closes the pane `paneId` once the process `pid` of the session `sessionId` has ended, unless the pane runs
-   * another session by then. Resolves whether it closed the pane; never rejects.
+   * Closes the pane `paneId` once the process `pid` has ended, unless another Claude Code runs in it by then. A
+   * second call for a pane already being closed waits on the first. Resolves whether the pane is closed, or already
+   * gone; never rejects.
    */
-  async closeOnceEnded({
-    paneId,
-    sessionId,
-    pid,
-  }: {
-    paneId: string;
-    sessionId: string;
-    pid: number;
-  }): Promise<boolean> {
-    if (!(await this.#hasEnded(pid))) return false;
+  closeOnceEnded({ paneId, pid }: { paneId: string; pid: number }): Promise<boolean> {
+    const pending = this.#closing.get(paneId);
+    if (pending !== undefined) return pending;
+    const closing = this.#close(paneId, pid).finally(() => this.#closing.delete(paneId));
+    this.#closing.set(paneId, closing);
+    return closing;
+  }
+
+  async #close(paneId: string, pid: number): Promise<boolean> {
     try {
-      const agent = await this.#options.herdr.get(paneId);
-      const isReused = agent !== null && agent.sessionId !== null && agent.sessionId !== sessionId;
-      if (isReused) return false;
+      if (!(await this.#hasEnded(pid))) return false;
+      const processes = await this.#options.herdr.foregroundProcesses(paneId);
+      if (processes === null) return true;
+      const isAgentAgain = processes.some((process) => process.pid !== pid && process.name === AGENT_PROCESS);
+      if (isAgentAgain) return false;
       await this.#options.herdr.closePane(paneId);
       return true;
     } catch (error) {
+      if (error instanceof HerdrCommandError && error.code?.endsWith('_not_found') === true) return true;
       console.error('mboard could not close the agent’s Herdr pane:', error instanceof Error ? error.message : error);
       return false;
     }
@@ -75,10 +91,11 @@ export class HerdrPaneCloser {
 
   async #hasEnded(pid: number): Promise<boolean> {
     const { exists, exitWaitMs, exitStepMs } = this.#options;
-    for (let waited = 0; waited <= exitWaitMs; waited += exitStepMs) {
-      if (!exists(pid)) return true;
+    const deadline = Date.now() + exitWaitMs;
+    while (exists(pid)) {
+      if (Date.now() >= deadline) return false;
       await new Promise((resolve) => setTimeout(resolve, exitStepMs));
     }
-    return !exists(pid);
+    return true;
   }
 }

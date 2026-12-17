@@ -58,14 +58,11 @@ describe('AgentSessionService', () => {
 
   it('closes the Herdr pane the stopped session ran in, found before the stop', async () => {
     const session = sessionWith();
-    const { service, panes } = createService(session, 'w1:p1');
+    const { service, panes, stopper } = createService(session, 'w1:p1');
     await service.stop(KEY, 4242, false);
-    expect(panes.paneOf).toHaveBeenCalledWith(session.record.sessionId);
-    expect(panes.closeOnceEnded).toHaveBeenCalledWith({
-      paneId: 'w1:p1',
-      sessionId: session.record.sessionId,
-      pid: 4242,
-    });
+    expect(panes.paneOf).toHaveBeenCalledWith(session.record.sessionId, 4242);
+    expect(panes.paneOf.mock.invocationCallOrder[0]).toBeLessThan(stopper.stop.mock.invocationCallOrder[0] ?? 0);
+    expect(panes.closeOnceEnded).toHaveBeenCalledWith({ paneId: 'w1:p1', pid: 4242 });
   });
 
   it('closes no pane for a session Herdr doesn’t run, nor when the stop fails', async () => {

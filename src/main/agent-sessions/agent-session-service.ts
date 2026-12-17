@@ -48,17 +48,17 @@ export class AgentSessionService implements AgentSessions {
   }
 
   /**
-   * Stops the session, and once its process has ended closes the Herdr pane it ran in, in the background, so the
-   * stop resolves as soon as the signal is sent. A stop that fails closes nothing.
+   * Stops the session, and once its process has ended closes the Herdr pane that process ran in, in the background, so
+   * the stop resolves as soon as the signal is sent. A stop that fails closes nothing.
    */
   async stop(key: string, pid: number, force: boolean): Promise<void> {
     const session = this.#find(key);
     if (session.record.pid !== pid) throw new Error(SessionMessage.restarted);
     const { sessionId } = session.record;
-    const paneId = this.#panes === null ? null : await this.#panes.paneOf(sessionId);
+    const paneId = this.#panes === null ? null : await this.#panes.paneOf(sessionId, pid);
     await this.#stopper.stop(session.record, force);
     this.#monitor.poll().catch((error: unknown) => console.error('mboard could not read the agent sessions:', error));
-    if (paneId !== null) void this.#panes?.closeOnceEnded({ paneId, sessionId, pid });
+    if (paneId !== null) void this.#panes?.closeOnceEnded({ paneId, pid });
   }
 
   close(): void {

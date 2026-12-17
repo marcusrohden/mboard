@@ -90,6 +90,26 @@ export class HerdrAgents {
     await this.#run(['agent', 'send-keys', paneId, ...keys]);
   }
 
+  /**
+   * The processes in the foreground of the pane `paneId`, by pid and the name they were started as, such as `claude`,
+   * or `null` when Herdr says the pane is gone.
+   */
+  async foregroundProcesses(paneId: string): Promise<{ pid: number; name: string }[] | null> {
+    try {
+      const info = resultOf(await this.#run(['pane', 'process-info', '--pane', paneId]))?.['process_info'];
+      const processes = isRecord(info) ? info['foreground_processes'] : undefined;
+      if (!Array.isArray(processes)) return [];
+      return processes.flatMap((process) => {
+        if (!isRecord(process) || typeof process['pid'] !== 'number') return [];
+        const name = typeof process['argv0'] === 'string' ? process['argv0'] : '';
+        return [{ pid: process['pid'], name }];
+      });
+    } catch (error) {
+      if (error instanceof HerdrCommandError && error.code?.endsWith('_not_found') === true) return null;
+      throw error;
+    }
+  }
+
   /** Closes the pane `paneId`, and whatever still runs in it. */
   async closePane(paneId: string): Promise<void> {
     await this.#run(['pane', 'close', paneId]);

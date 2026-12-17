@@ -9,18 +9,23 @@ The bin on an agent's card or row stops the agent's process (ADR 0022). For an a
 
 ## Decision
 
-- **Stopping an agent Herdr runs closes its pane, once the agent has ended.**
-  - The pane is found before the signal, while Herdr still names the session in it. When several panes report the session, mboard picks one the same way as everywhere else (ADR 0070).
+- **Stopping an agent closes the Herdr pane its process ran in, once the process has ended.**
+  - The pane is found before the signal. It is the pane, among those Herdr says run the session, whose foreground holds that very process, by pid (`herdr pane process-info`).
+  - A session also running in another pane, or outside Herdr, so never has the wrong pane closed.
   - After the signal, main waits up to 10 seconds for the process to end, so Claude Code has saved its session, then runs `herdr pane close`.
   - The stop resolves as soon as the signal is sent. Closing the pane happens in the background.
 - **The pane is left open:**
-  - when Herdr doesn't run the session, as with the Claude app or a plain terminal;
-  - when Herdr can't say which pane runs it;
+  - when no pane Herdr knows holds the process, as with the Claude app or a plain terminal;
+  - when Herdr can't say which pane holds it;
   - when the process hasn't ended within 10 seconds. A forced stop then finds the pane again and closes it once the process ends;
-  - when the pane runs another session by then, as when someone resumed a session in it.
-- **A pane that can't be closed is logged.** The stop still counts as done.
+  - when another Claude Code has started in the pane by then, as when someone resumed a session there.
+- **Closing happens once per pane.**
+  - A second stop while one is closing waits on the first.
+  - A pane already gone, or one that goes as it is closed, counts as closed.
+  - A pane that can't be closed for another reason is logged, and the stop still counts as done.
+- **The stop's confirmation says so.** For an agent Herdr runs, it says the pane closes once the agent has ended, with anything still running in it.
 
 ## Consequences
 
-- Whatever else ran in the pane is closed with it, such as the shell the agent was started from, as `herdr pane close` does. Closing a workspace's last pane is Herdr's business.
-- Stop asks Herdr for its agents once before signalling, waiting at most 2 seconds.
+- Whatever else runs in the pane is closed with it: the shell the agent was started from, and anything the agent left running there, such as servers, as `herdr pane close` does. Closing a workspace's last pane is Herdr's business.
+- Stop asks Herdr for its agents, and the candidate panes for their processes, before signalling, waiting at most 2 seconds for the list.
