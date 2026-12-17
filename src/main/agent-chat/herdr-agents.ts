@@ -1,4 +1,4 @@
-import type { HerdrAgentStatus, TerminalKey } from '../../domain';
+import { herdrAgentForSession, type HerdrAgentStatus, type TerminalKey } from '../../domain';
 import { HerdrCommandError, type RunHerdr } from '../agent-sessions/herdr';
 
 /** A coding agent Herdr sees in one of its panes. */
@@ -48,15 +48,15 @@ export class HerdrAgents {
     this.#run = run;
   }
 
-  /** The Claude agents in every Herdr pane. */
-  async list(): Promise<HerdrAgent[]> {
-    const agents = resultOf(await this.#run(['agent', 'list']))?.['agents'];
+  /** The Claude agents in every Herdr pane, within `timeoutMs` when given. */
+  async list(options?: { timeoutMs?: number }): Promise<HerdrAgent[]> {
+    const agents = resultOf(await this.#run(['agent', 'list'], options))?.['agents'];
     return Array.isArray(agents) ? agents.flatMap((agent) => agentOf(agent) ?? []) : [];
   }
 
-  /** The agent running the Claude Code session `sessionId`, if one is. */
+  /** The agent running the Claude Code session `sessionId`, if one is, picked as every view picks it (ADR 0070). */
   async findBySession(sessionId: string): Promise<HerdrAgent | null> {
-    return (await this.list()).find((agent) => agent.sessionId === sessionId) ?? null;
+    return herdrAgentForSession(await this.list(), sessionId);
   }
 
   /**

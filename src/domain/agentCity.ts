@@ -2,7 +2,7 @@
  * The agents city: the Agents view drawn as a street, where each agent session and subagent walks to the district
  * for what it is doing (ADR 0024). These are the pure rules; the renderer draws them.
  */
-import type { AgentSession, Subagent } from './agentSessions';
+import { isClaudeStatusIdle, knownHerdrStatus, type AgentSession, type Subagent } from './agentSessions';
 
 /**
  * What an agent is doing, as the city shows it: one district each. `inactive` is an idle session left idle past the
@@ -54,15 +54,17 @@ function toolStage(tool: string | null): CityStage | null {
 }
 
 /**
- * Whether a session has ended its turn but still waits on work it started in the background, such as a build it
- * will be told about when it finishes. Claude Code and Herdr both call it idle; it isn't on a break.
+ * Whether a session has ended its turn but still waits on work it started in the background, such as a build or a
+ * server. Claude Code and Herdr both call it idle, and so does its stage (ADR 0070); the views show the work apart.
  */
 export function isAwaitingBackground({
   record,
   state,
   activity,
-}: Pick<AgentSession, 'record' | 'state' | 'activity'>): boolean {
-  return state === 'idle' && record.status !== 'waiting' && activity.backgroundTasks.length > 0;
+  herdrStatus,
+}: Pick<AgentSession, 'record' | 'state' | 'activity' | 'herdrStatus'>): boolean {
+  const isWaiting = knownHerdrStatus(herdrStatus) === null && record.status === 'waiting';
+  return state === 'idle' && !isWaiting && activity.backgroundTasks.length > 0;
 }
 
 /**
@@ -72,23 +74,29 @@ export function isAwaitingBackground({
  */
 export function hasRunningSubagent({ record, subagents }: Pick<AgentSession, 'record' | 'subagents'>): boolean {
   return subagents.some(
-    (subagent) => subagent.state === 'running' && (subagent.background || record.status !== 'idle'),
+    (subagent) => subagent.state === 'running' && (subagent.background || !isClaudeStatusIdle(record.status)),
   );
 }
 
 /**
- * A session's stage. Waiting on the person, when Claude Code says so or a question it asked is unanswered;
- * orchestrating when Claude is idle but a subagent it started still runs (ADR 0046); idle when Claude is and nothing it
- * started runs in the background; otherwise what its latest tool call does, so one waiting on background work stays
- * where it worked; and planning when it has no tool yet or one the city doesn't know.
+ * A session's stage, from one source (ADR 0070). For a session Herdr runs, what Herdr says, as its sidebar shows it:
+ * waiting on the person while it says blocked, idle while it says idle or done. For any other, Claude Code's own
+ * status: waiting while it says so, and orchestrating when it is idle but a subagent it started still runs (ADR 0046).
+ * A question Claude asked that is still unanswered waits on the person, unless Herdr says idle or done, as it may not
+ * flag a second question while Claude works (ADR 0063); an idle session is idle, whatever
+ * it left running in the background; and a working one goes by what its latest tool call does, planning when it has
+ * no tool yet or one the city doesn't know.
  */
 export function sessionCityStage(
-  session: Pick<AgentSession, 'record' | 'state' | 'activity' | 'subagents'>,
+  session: Pick<AgentSession, 'record' | 'state' | 'activity' | 'subagents' | 'herdrStatus'>,
 ): CityStage {
   const { record, state, activity } = session;
-  if (record.status === 'waiting' || activity.openQuestionId !== null) return 'waiting';
-  if (state === 'idle' && hasRunningSubagent(session)) return 'delegate';
-  if (state === 'idle' && !isAwaitingBackground(session)) return 'idle';
+  const herdr = knownHerdrStatus(session.herdrStatus);
+  const isWaiting = herdr === null ? record.status === 'waiting' : herdr === 'blocked';
+  const isQuestionOpen = activity.openQuestionId !== null && (herdr === null || herdr === 'working');
+  if (isWaiting || isQuestionOpen) return 'waiting';
+  if (state === 'idle' && herdr === null && hasRunningSubagent(session)) return 'delegate';
+  if (state === 'idle') return 'idle';
   return toolStage(activity.lastTool) ?? 'plan';
 }
 
@@ -112,7 +120,7 @@ export interface SettledStage {
  * (ADR 0067), so a session just resumed on an old transcript isn't. With no limit, `null`, no session is.
  */
 export function sessionStage(
-  session: Pick<AgentSession, 'record' | 'state' | 'activity' | 'subagents'>,
+  session: Pick<AgentSession, 'record' | 'state' | 'activity' | 'subagents' | 'herdrStatus'>,
   now: number,
   inactiveAfterMs: number | null,
 ): CityStage {
@@ -155,7 +163,7 @@ export function cityHueIndex(key: string, count: number): number {
 
 /** How many sessions are waiting on the person: the ones the Agents button flags. */
 export function agentsWaitingOnYou(
-  sessions: readonly Pick<AgentSession, 'record' | 'state' | 'activity' | 'subagents'>[],
+  sessions: readonly Pick<AgentSession, 'record' | 'state' | 'activity' | 'subagents' | 'herdrStatus'>[],
 ): number {
   return sessions.filter((session) => sessionCityStage(session) === 'waiting').length;
 }

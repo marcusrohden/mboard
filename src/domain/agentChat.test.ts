@@ -5,6 +5,8 @@ import {
   foldChat,
   handoffNoteOf,
   hasControlCharacters,
+  herdrAgentForSession,
+  herdrStatusesBySession,
   isInputBoxShownOn,
   isSameScreenExactly,
   terminalFallbackOf,
@@ -18,6 +20,7 @@ import {
   withoutControlCharacters,
   promptDigitKeys,
   promptRowCount,
+  type HerdrAgentStatus,
 } from './agentChat';
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 11, 13, 9, 0, seconds)).toISOString();
@@ -803,5 +806,31 @@ describe('isSameScreenExactly', () => {
   it('ignores only trailing spaces and blank lines, not digits that tick', () => {
     expect(isSameScreenExactly('Page 1/3\n\n  ', 'Page 1/3  ')).toBe(true);
     expect(isSameScreenExactly('Page 1/3', 'Page 2/3')).toBe(false);
+  });
+});
+
+describe('herdrAgentForSession', () => {
+  const pane = (paneId: string, sessionId: string | null, status: HerdrAgentStatus) => ({ paneId, sessionId, status });
+
+  it('picks the pane doing the most pressing thing when several report a session, then the first', () => {
+    const agents = [pane('a', 's1', 'idle'), pane('b', 's1', 'blocked'), pane('c', 's1', 'working')];
+    expect(herdrAgentForSession(agents, 's1')?.paneId).toBe('b');
+    expect(herdrAgentForSession([pane('a', 's1', 'idle'), pane('b', 's1', 'idle')], 's1')?.paneId).toBe('a');
+    expect(herdrAgentForSession(agents, 's2')).toBeNull();
+  });
+
+  it('gives every view the same status for a session, by its pane', () => {
+    const agents = [
+      pane('a', 's1', 'done'),
+      pane('b', 's1', 'working'),
+      pane('c', 's2', 'idle'),
+      pane('d', null, 'idle'),
+    ];
+    expect(herdrStatusesBySession(agents)).toEqual(
+      new Map<string, HerdrAgentStatus>([
+        ['s1', 'working'],
+        ['s2', 'idle'],
+      ]),
+    );
   });
 });

@@ -3,7 +3,7 @@ import type { CityStage } from '../../domain';
 import type { AgentSession } from '../../shared/contract';
 import { CITY_STAGE_WORDS } from '../agent-city/city-text';
 import { Button } from '../ui/Button';
-import { formatUptime, sessionName } from './agent-session-text';
+import { backgroundTasksLabel, formatUptime, sessionName } from './agent-session-text';
 import { OPEN_AGENT_RING } from './agent-layout';
 import { agentEntryStyle, chatOpenerFor, StopControl, ProfileTag, type StopProgress } from './AgentSessionCard';
 import styles from './AgentsView.module.css';
@@ -29,10 +29,11 @@ interface IdleAgentRowProps {
 }
 
 /**
- * An idle or not active session in the Cards view, on one line (ADR 0047, ADR 0067): its dot in its stage's colour, its name, which opens its
- * chat as a click anywhere else on the row does, and its profile's tag (ADR 0061), how long it has run and its tool
- * calls, Clear context for a terminal session, and the bin that stops it. While its chat is open, the row is ringed
- * and tinted in the agent's own colour, the chat's.
+ * An idle or not active session in the Cards view, on one line (ADR 0047, ADR 0067): its dot in its stage's colour,
+ * its name, which opens its chat as a click anywhere else on the row does, and its profile's tag (ADR 0061), how long
+ * it has run and its tool calls, what it left running in the background (ADR 0070), Clear context for a terminal
+ * session, and the bin that stops it. While its chat is open, the row is ringed and tinted in the agent's own colour,
+ * the chat's.
  */
 export function IdleAgentRow({
   session,
@@ -49,6 +50,7 @@ export function IdleAgentRow({
 }: IdleAgentRowProps) {
   const nameRef = useRef<HTMLButtonElement>(null);
   const name = sessionName(session);
+  const background = backgroundTasksLabel(session);
   const { toolCalls } = session.activity;
   const details = [
     formatUptime(session.record.startedAt, now),
@@ -76,6 +78,7 @@ export function IdleAgentRow({
       </button>
       {profile !== null && <ProfileTag name={profile} />}
       <span className={styles.idleDetails}>{details.join(' · ')}</span>
+      {background !== null && <span className={styles.background}>{background}</span>}
       {session.record.entrypoint === 'cli' && (
         <Button
           variant="quiet"
