@@ -33,6 +33,7 @@ export const PASTEL_NIGHT_THEME: CityTheme = {
     plan: { name: 'THINK TANK', tower: 'IDEA', neon: '#86dcae' },
     waiting: { name: 'NEEDS YOU', tower: 'WAIT', neon: '#eab868' },
     idle: { name: 'KAFE 24/7', tower: 'CAFE', neon: '#f3a07e' },
+    inactive: { name: 'POOL CLUB', tower: 'SWIM', neon: '#7aa7f5' },
   },
   hq: {
     backdrop: '#0e0f17',

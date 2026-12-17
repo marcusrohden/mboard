@@ -1,7 +1,18 @@
 import { settleCityStage, type CityStage, type SettledStage } from '../../domain';
 
-/** The order the Cards view groups agents in: the ones that need the person first, the ones at rest last. */
-export const CARD_STAGE_ORDER: readonly CityStage[] = ['waiting', 'execute', 'research', 'plan', 'delegate', 'idle'];
+/**
+ * The order the Cards view groups agents in: the ones that need the person first, the ones at rest after, and those
+ * not active, at the pool, always last (ADR 0067).
+ */
+export const CARD_STAGE_ORDER: readonly CityStage[] = [
+  'waiting',
+  'execute',
+  'research',
+  'plan',
+  'delegate',
+  'idle',
+  'inactive',
+];
 
 /** The agents in one stage, in the order they came. */
 export interface StageGroup<T> {

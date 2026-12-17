@@ -33,6 +33,7 @@ export function AgentsCity({
   sessions,
   containers,
   colours,
+  observedStageOf,
   hueOf,
   open,
   onOpen,
@@ -52,6 +53,7 @@ export function AgentsCity({
     scene,
     sessions,
     colours,
+    stageOf: observedStageOf,
     containers,
     theme,
     selectedKey: focusedKey ?? openKey,
@@ -88,6 +90,7 @@ export function AgentsCity({
             <CityAgentList
               label={scene === 'hq' ? 'Agents in the HQ' : 'Agents in the city'}
               sessions={sessions}
+              stageOf={observedStageOf}
               hueOf={hueOf}
               profileOf={profileOf}
               openKey={openKey}

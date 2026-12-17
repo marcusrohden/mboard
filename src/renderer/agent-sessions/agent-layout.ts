@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { subagentCityKey } from '../../domain';
+import { subagentCityKey, type CityStage } from '../../domain';
 import type { AgentSession } from '../../shared/contract';
 import type { SelectedAgent } from './selected-agent';
 import styles from './OpenAgent.module.css';
@@ -14,6 +14,11 @@ export interface AgentLayoutProps {
   sessions: readonly AgentSession[];
   /** The agent whose chat is open, a session or a subagent of one picked in the city, or `null`. */
   open: SelectedAgent | null;
+  /**
+   * What the session is doing now, before any settling, with an idle one past the person's limit not active
+   * (ADR 0067): the one rule every layout places its agents by.
+   */
+  observedStageOf: (session: AgentSession) => CityStage;
   /** The colour of the agent with this key, as in the city, the HQ and its chat. */
   hueOf: (key: string) => string;
   /** Opens the chat on the agent with this key: a session, or a subagent, whose session's chat opens. */

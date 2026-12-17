@@ -122,9 +122,9 @@ describe('CityEngine', () => {
     engine.frame(0.5);
     const onStreet = engine.anchorOf('a');
 
-    engine.resize(680, 370);
-    expect({ width: canvas.width, height: canvas.height }).toEqual({ width: 680, height: 370 });
-    expect(engine.size).toEqual({ width: 680, height: 370 });
+    engine.resize(760, 370);
+    expect({ width: canvas.width, height: canvas.height }).toEqual({ width: 760, height: 370 });
+    expect(engine.size).toEqual({ width: 760, height: 370 });
     const anchor = engine.anchorOf('a');
     expect(anchor).toEqual({ x: (onStreet?.x ?? 0) + 100, y: (onStreet?.y ?? 0) + 100 });
     expect(engine.agentAt({ x: anchor?.x ?? 0, y: (anchor?.y ?? 0) - 8 })).toBe('a');
@@ -137,15 +137,15 @@ describe('CityEngine', () => {
       ...options(),
       createCanvas: () => (made++ === 0 ? fakeCanvas() : null),
     });
-    engine.resize(480, 270, 3);
-    expect({ width: canvas.width, height: canvas.height }).toEqual({ width: 480, height: 270 });
+    engine.resize(560, 270, 3);
+    expect({ width: canvas.width, height: canvas.height }).toEqual({ width: 560, height: 270 });
   });
 
   it('never shrinks the canvas below the street', () => {
     const canvas = fakeCanvas();
     const engine = new CityEngine(canvas, options());
     engine.resize(100, 50);
-    expect({ width: canvas.width, height: canvas.height }).toEqual({ width: 480, height: 270 });
+    expect({ width: canvas.width, height: canvas.height }).toEqual({ width: 560, height: 270 });
   });
 
   it('tracks agents without running where the canvas cannot be drawn on', () => {
@@ -180,7 +180,7 @@ describe('CityEngine in the HQ', () => {
     engine.frame(0.5);
     const inRoom = engine.anchorOf('a');
 
-    engine.resize(680, 370);
+    engine.resize(760, 370);
     const anchor = engine.anchorOf('a');
     expect(anchor).toEqual({ x: (inRoom?.x ?? 0) + 100, y: (inRoom?.y ?? 0) + 50 });
     expect(engine.agentAt({ x: anchor?.x ?? 0, y: (anchor?.y ?? 0) - 8 })).toBe('a');

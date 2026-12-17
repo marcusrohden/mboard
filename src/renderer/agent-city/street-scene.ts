@@ -6,10 +6,10 @@ import { mix, seededRandom, toRgb } from './colour';
 import { drawNeonText, drawText, textWidth } from './pixel-font';
 
 /**
- * The street's own size in pixels: the six shops, the pavement and the road. The city is at least this big, and
+ * The street's own size in pixels: the seven shops, the pavement and the road. The city is at least this big, and
  * grows to fill the view, the street kept centred and on the ground (ADR 0025).
  */
-export const CITY_WIDTH = 480;
+export const CITY_WIDTH = 560;
 export const CITY_HEIGHT = 270;
 
 /** The line under a district's name, saying what an agent there is doing. Not themed: it explains the stage. */
@@ -29,7 +29,7 @@ const ROAD_TOP = 240;
 const SKY_BOTTOM = 230;
 const RAIN_DRIFT = 0.15;
 const PUDDLES_PER_STREET = 9;
-const BUILDING_HEIGHTS = [150, 172, 138, 184, 128, 160] as const;
+const BUILDING_HEIGHTS = [150, 172, 138, 184, 128, 160, 142] as const;
 
 interface Car {
   x: number;
@@ -51,8 +51,8 @@ function districtLeft(stage: CityStage): number {
 }
 
 /**
- * The neon street: six shops side by side, one per stage, each with its name and status on a sign. It works in
- * the street's own pixels, 480×270; on a bigger canvas the sky, skyline, road, traffic and rain reach out to
+ * The neon street: seven shops side by side, one per stage, each with its name and status on a sign, the pool club
+ * last, where agents idle past the person's limit lounge (ADR 0067). It works in the street's own pixels, 560×270; on a bigger canvas the sky, skyline, road, traffic and rain reach out to
  * `bounds` around it. Everything that never moves is painted once by `paintStatic`; `paintBehind` and
  * `paintInFront` add the few moving pixels each frame, around the agents.
  */
@@ -411,6 +411,8 @@ export class StreetScene implements CityScene {
       context.fillStyle = neon;
       context.fillRect(right - 12, y + 6, 1, 4);
       context.fillRect(right - 12, y + 9, 3, 1);
+    } else if (stage === 'inactive') {
+      this.#paintPoolInterior(context, neon, dim, x, y, right, floor);
     } else {
       context.fillStyle = dim;
       context.fillRect(right - 58, floor - 12, 40, 3);
@@ -423,6 +425,37 @@ export class StreetScene implements CityScene {
       context.fillRect(right - 40, floor - 14, 2, 2);
       context.fillRect(right - 30, floor - 14, 2, 2);
     }
+  }
+
+  /** The pool club's shop: a strip of water with a ladder, a lounger and a parasol in the district's colour. */
+  #paintPoolInterior(
+    context: CanvasRenderingContext2D,
+    neon: string,
+    dim: string,
+    x: number,
+    y: number,
+    right: number,
+    floor: number,
+  ): void {
+    context.fillStyle = '#d8e0e8';
+    context.fillRect(x + 3, floor - 13, 40, 1);
+    context.fillStyle = mix(neon, this.#theme.ink, 0.35);
+    context.fillRect(x + 3, floor - 12, 40, 9);
+    context.fillStyle = mix(neon, '#ffffff', 0.35);
+    for (let lane = 0; lane < 2; lane++) context.fillRect(x + 5, floor - 9 + lane * 3, 36, 1);
+    context.fillStyle = '#d8e0e8';
+    context.fillRect(x + 38, floor - 17, 1, 6);
+    context.fillRect(x + 41, floor - 17, 1, 6);
+    context.fillRect(x + 38, floor - 15, 4, 1);
+    context.fillStyle = dim;
+    context.fillRect(right - 17, floor - 6, 12, 2);
+    context.fillRect(right - 6, floor - 10, 2, 5);
+    context.fillRect(right - 16, floor - 4, 1, 2);
+    context.fillStyle = neon;
+    context.fillRect(right - 18, y + 4, 14, 2);
+    context.fillRect(right - 15, y + 2, 8, 2);
+    context.fillStyle = dim;
+    context.fillRect(right - 11, y + 6, 1, 14);
   }
 
   #paintStreet(context: CanvasRenderingContext2D): void {
@@ -506,6 +539,12 @@ export class StreetScene implements CityScene {
       }
     } else if (stage === 'waiting') {
       if (frame % 12 < 7) drawNeonText(context, '!', x - 6, y + 3, neon);
+    } else if (stage === 'inactive') {
+      context.fillStyle = 'rgba(255, 255, 255, 0.7)';
+      for (let glint = 0; glint < 3; glint++) {
+        const drift = (Math.floor(frame / 2) + glint * 13) % 34;
+        context.fillRect(x - 8 + drift, y + 20 + (glint % 2) * 3, 2, 1);
+      }
     } else {
       context.fillStyle = 'rgba(255, 255, 255, 0.55)';
       for (let puff = 0; puff < 3; puff++) {

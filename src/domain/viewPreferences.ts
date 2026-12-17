@@ -14,6 +14,8 @@ export const VIEW_PREFERENCE_KEYS = [
   'mboard.agentsWalkingSpeed',
   'mboard.agentChatWidth',
   'mboard.agentsProfileFilter',
+  'mboard.agentsInactiveAfter',
+  'mboard.agentsInactiveOpen',
 ] as const;
 
 export type ViewPreferenceKey = (typeof VIEW_PREFERENCE_KEYS)[number];

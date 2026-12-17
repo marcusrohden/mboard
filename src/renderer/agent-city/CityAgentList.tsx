@@ -1,10 +1,10 @@
 import type { CSSProperties } from 'react';
 import {
   isAwaitingBackground,
-  sessionCityStage,
   subagentCityKey,
   subagentCityStage,
   type AgentSession,
+  type CityStage,
   type Subagent,
 } from '../../domain';
 import { sessionName } from '../agent-sessions/agent-session-text';
@@ -16,6 +16,8 @@ interface CityAgentListProps {
   /** The list's name for screen readers, after the scene it lists the agents of. */
   label: string;
   sessions: readonly AgentSession[];
+  /** What each session is doing, as the scene places it. */
+  stageOf: (session: AgentSession) => CityStage;
   /** The key of the open agent's own box: a subagent's where one was picked, else its session's, or `null`. */
   openKey: string | null;
   /** The colour the agent with this key is drawn in. */
@@ -51,6 +53,7 @@ interface AgentEntry {
 export function CityAgentList({
   label,
   sessions,
+  stageOf,
   hueOf,
   profileOf = () => null,
   openKey,
@@ -58,7 +61,7 @@ export function CityAgentList({
   onFocusChange,
 }: CityAgentListProps) {
   const entries = sessions.flatMap((session): AgentEntry[] => {
-    const stage = sessionCityStage(session);
+    const stage = stageOf(session);
     const hue = hueOf(session.key);
     return [
       {

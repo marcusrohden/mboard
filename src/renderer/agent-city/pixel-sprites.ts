@@ -41,6 +41,7 @@ const STAGE_ICON_MAPS: Readonly<Record<CityStage, readonly string[]>> = {
   plan: ['01110', '11111', '11111', '01110', '00100'],
   waiting: ['00100', '00100', '00100', '00000', '00100'],
   idle: ['01010', '00000', '11110', '11101', '01110'],
+  inactive: ['00000', '01001', '10110', '00000', '01001'],
 };
 
 /** Makes an offscreen canvas, or `null` where canvases can't be drawn on. */

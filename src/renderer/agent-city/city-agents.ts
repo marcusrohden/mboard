@@ -1,10 +1,10 @@
 import {
   contextShare,
   isAwaitingBackground,
-  sessionCityStage,
   subagentCityKey,
   subagentCityStage,
   type AgentSession,
+  type CityStage,
 } from '../../domain';
 import { sessionName } from '../agent-sessions/agent-session-text';
 import type { CityTheme } from './city-theme';
@@ -14,13 +14,14 @@ import { drawableText } from './pixel-font';
 
 /**
  * The agents the city shows for a snapshot: each session, in the colour `colours` gave it (see `assignCityColours`),
- * and each of its subagents as a drone in the same colour. A name the pixel font can't draw falls back to the session
- * id.
+ * and each of its subagents as a drone in the same colour, each session where `stageOf` places it. A name the pixel
+ * font can't draw falls back to the session id.
  */
 export function cityAgentsOf(
   sessions: readonly AgentSession[],
   theme: CityTheme,
   colours: ReadonlyMap<string, number>,
+  stageOf: (session: AgentSession) => CityStage,
 ): CityAgent[] {
   return sessions.flatMap((session) => {
     const hue = agentHue(theme.agent.hues, colours.get(session.key) ?? 0) ?? theme.billboard.neon;
@@ -31,7 +32,7 @@ export function cityAgentsOf(
       sessionKey: session.key,
       name: drawableText(name).trim() === '' ? session.record.sessionId.slice(0, 8) : name,
       hue,
-      observed: sessionCityStage(session),
+      observed: stageOf(session),
       context: contextShare(session.activity),
       isAwaitingBackground: isAwaitingBackground(session),
     };

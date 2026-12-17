@@ -6,7 +6,7 @@ import { mix, seededRandom } from './colour';
 import { drawNeonText, drawText, textWidth } from './pixel-font';
 
 /** The HQ's own size in pixels, the same as the street's, so switching scenes keeps the scale (ADR 0028). */
-export const HQ_WIDTH = 480;
+export const HQ_WIDTH = 560;
 export const HQ_HEIGHT = 270;
 
 const WALL = 6;
@@ -62,6 +62,7 @@ const STATIONS: Readonly<Record<CityStage, Station>> = {
   plan: { centre: 90, deskTop: 184, deskBottom: 202, deskHalfWidth: 50, standY: 168, hoverY: 190, pillY: 208 },
   waiting: { centre: 240, deskTop: 184, deskBottom: 202, deskHalfWidth: 50, standY: 168, hoverY: 190, pillY: 208 },
   delegate: { centre: HOLO.x, deskTop: 210, deskBottom: 238, deskHalfWidth: 14, standY: 198, hoverY: 216, pillY: 244 },
+  inactive: { centre: 510, deskTop: 50, deskBottom: 80, deskHalfWidth: 30, standY: 92, hoverY: 62, pillY: 102 },
 };
 
 function isInAnnex(point: Point): boolean {
@@ -100,8 +101,8 @@ export interface HqRect {
 }
 
 /**
- * What no one walks through in the 480×270 room: the desks, the lounge table, the holo table, the kitchen, the AI
- * core and its tank, the server wall, and the annex's walls either side of its door.
+ * What no one walks through in the 560×270 room: the desks, the lounge table, the pool, the holo table, the kitchen,
+ * the AI core and its tank, the server wall, and the annex's walls either side of its door.
  */
 export function hqObstacles(): readonly HqRect[] {
   const desks = CITY_STAGES.map((stage): HqRect => {
@@ -138,9 +139,14 @@ export function hqPill(stage: CityStage, textWidthOf: (text: string) => number =
 /** The idle station's name: the kitchen corner where agents with nothing to do take a break. */
 const IDLE_STATION_NAME = 'Coffee break - idle';
 
-/** The words on a station's pill: what an agent there is doing, and for the idle station its coffee break. */
+/** The pool's name: where agents idle past the person's limit lounge (ADR 0067). */
+const INACTIVE_STATION_NAME = 'Pool - not active';
+
+/** The words on a station's pill: what an agent there is doing, and for the idle and pool stations their names. */
 export function hqPillText(stage: CityStage): string {
-  return (stage === 'idle' ? IDLE_STATION_NAME : CITY_STAGE_WORDS[stage]).toUpperCase();
+  if (stage === 'idle') return IDLE_STATION_NAME.toUpperCase();
+  if (stage === 'inactive') return INACTIVE_STATION_NAME.toUpperCase();
+  return CITY_STAGE_WORDS[stage].toUpperCase();
 }
 
 /**
@@ -173,6 +179,7 @@ export class HqScene implements CityScene {
       plan: bright('plan'),
       waiting: bright('waiting'),
       idle: bright('idle'),
+      inactive: bright('inactive'),
     };
   }
 
@@ -226,6 +233,7 @@ export class HqScene implements CityScene {
     this.#paintDesk(context, 'plan');
     this.#paintDesk(context, 'waiting');
     this.#paintLounge(context);
+    this.#paintPool(context);
     this.#paintHoloTable(context);
     for (const stage of CITY_STAGES) this.#paintPill(context, stage);
   }
@@ -239,6 +247,7 @@ export class HqScene implements CityScene {
     this.#paintScreens(context, frame, seconds);
     this.#paintSteam(context, frame);
     this.#paintHoloNodes(context, seconds);
+    this.#paintPoolGlints(context, frame);
   }
 
   /** Nothing passes in front of agents in the room. */
@@ -445,6 +454,43 @@ export class HqScene implements CityScene {
     context.fillRect(station.centre + 8, station.deskTop + 6, 3, 3);
     context.fillStyle = hq.metal;
     for (const offset of [-34, 30]) this.#paintDisc(context, station.centre + offset, station.deskTop + 7, 3, hq.metal);
+  }
+
+  /** The pool: water in the station's colour inside a tiled rim, with lane lines, a ladder and a lounger each side. */
+  #paintPool(context: CanvasRenderingContext2D): void {
+    const { hq, ink } = this.#theme;
+    const neon = this.#theme.districts.inactive.neon;
+    const station = STATIONS.inactive;
+    const left = station.centre - station.deskHalfWidth;
+    const width = station.deskHalfWidth * 2;
+    const height = station.deskBottom - station.deskTop;
+    context.fillStyle = '#d8e0e8';
+    context.fillRect(left, station.deskTop, width, height);
+    context.fillStyle = mix(neon, ink, 0.35);
+    context.fillRect(left + 2, station.deskTop + 2, width - 4, height - 4);
+    context.fillStyle = mix(neon, '#ffffff', 0.3);
+    for (let lane = 1; lane < 3; lane++) context.fillRect(left + 4, station.deskTop + lane * 9, width - 8, 1);
+    context.fillStyle = hq.metal;
+    context.fillRect(left + width - 8, station.deskTop - 3, 1, 6);
+    context.fillRect(left + width - 5, station.deskTop - 3, 1, 6);
+    for (const loungerX of [left - 10, left + width + 3]) {
+      context.fillStyle = hq.desk;
+      context.fillRect(loungerX, station.deskTop + 6, 7, 18);
+      context.fillStyle = hq.deskEdge;
+      context.fillRect(loungerX, station.deskTop + 6, 7, 4);
+    }
+  }
+
+  /** Light catching the pool's water, drifting along its lanes. */
+  #paintPoolGlints(context: CanvasRenderingContext2D, frame: number): void {
+    const station = STATIONS.inactive;
+    const left = station.centre - station.deskHalfWidth + 4;
+    const span = station.deskHalfWidth * 2 - 10;
+    context.fillStyle = 'rgba(255, 255, 255, 0.7)';
+    for (let glint = 0; glint < 4; glint++) {
+      const drift = (Math.floor(frame / 2) + glint * 11) % span;
+      context.fillRect(left + drift, station.deskTop + 5 + glint * 6, 2, 1);
+    }
   }
 
   #paintSteam(context: CanvasRenderingContext2D, frame: number): void {

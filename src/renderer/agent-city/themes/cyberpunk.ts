@@ -33,6 +33,7 @@ export const CYBERPUNK_THEME: CityTheme = {
     plan: { name: 'THINK TANK', tower: 'IDEA', neon: '#5dff9a' },
     waiting: { name: 'NEEDS YOU', tower: 'WAIT', neon: '#ffe600' },
     idle: { name: 'KAFE 24/7', tower: 'CAFE', neon: '#ff8a3d' },
+    inactive: { name: 'POOL CLUB', tower: 'SWIM', neon: '#3d7bff' },
   },
   hq: {
     backdrop: '#05020c',

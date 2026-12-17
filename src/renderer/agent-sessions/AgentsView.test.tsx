@@ -6,6 +6,7 @@ import type { AgentChatSnapshot, AgentSession, AgentSessionsSnapshot } from '../
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
 import { OPEN_AGENT_RING } from './agent-layout';
+import { INACTIVE_AFTER_STORAGE_KEY, INACTIVE_OPEN_STORAGE_KEY } from './inactive-after';
 import { FORCE_STOP_AFTER_MS } from './use-agent-session-actions';
 import { AGENTS_LAYOUT_STORAGE_KEY } from './use-agents-layout';
 import { PROFILE_FILTER_KEY } from './use-profile-filter';
@@ -431,7 +432,15 @@ describe('the Agents view', () => {
       within(legend)
         .getAllByRole('listitem')
         .map((item) => item.textContent),
-    ).toEqual(['Waiting on you 1', 'Executing 1', 'Researching 0', 'Planning 0', 'Orchestrating 0', 'Idle 1']);
+    ).toEqual([
+      'Waiting on you 1',
+      'Executing 1',
+      'Researching 0',
+      'Planning 0',
+      'Orchestrating 0',
+      'Idle 1',
+      'Not active 0',
+    ]);
     const tidy = card('Tidy the list');
     expect(within(tidy).getByText('Shall I add those three points to the client list?')).toBeTruthy();
     expect(within(tidy).queryByText('tidy the list')).toBeNull();
@@ -592,6 +601,65 @@ describe('the Agents view', () => {
       (within(card('Deploy the API')).getByRole('button', { name: 'Stop Deploy the API' }) as HTMLButtonElement)
         .disabled,
     ).toBe(false);
+  });
+});
+
+describe('agents not active', () => {
+  const HOUR = 3_600_000;
+  const oldChore = session({
+    name: 'Old chore',
+    pid: 6161,
+    state: 'idle',
+    activity: { ...emptyAgentSessionActivity(), lastEventAt: NOW - 9 * HOUR, toolCalls: 2 },
+  });
+  const WITH_OLD_CHORE: AgentSessionsSnapshot = { ...SESSIONS, sessions: [...SESSIONS.sessions, oldChore] };
+  const toggle = () => screen.getByRole('button', { name: /^not active/ });
+
+  it('sit in a last group, closed until opened, which is remembered', async () => {
+    const { user, fake } = await openAgentsView(WITH_OLD_CHORE);
+    const groups = screen
+      .getAllByRole('region')
+      .filter((region) => /, \d+$/.test(region.getAttribute('aria-label') ?? ''));
+    expect(groups.at(-1)?.getAttribute('aria-label')).toBe('Not active, 1');
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('article', { name: /^Old chore,/ })).toBeNull();
+    expect(screen.getByRole('article', { name: 'Plan the release, idle' })).toBeTruthy();
+
+    await user.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(listedCard('Old chore').getAttribute('aria-label')).toBe('Old chore, not active');
+    await waitFor(() => expect(fake.viewPreferences()[INACTIVE_OPEN_STORAGE_KEY]).toBe('true'));
+  });
+
+  it('keep their group open while one has its chat open, and are skipped by Next agent', async () => {
+    const { user } = await openAgentsView(WITH_OLD_CHORE);
+    await user.click(toggle());
+    await user.click(within(listedCard('Old chore')).getByRole('button', { name: 'Chat with Old chore' }));
+    await screen.findByRole('complementary', { name: 'Chat with Old chore' });
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect((toggle() as HTMLButtonElement).disabled).toBe(true);
+    expect(listedCard('Old chore').getAttribute('aria-current')).toBe('true');
+
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
+    expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
+    expect(await screen.findByRole('complementary', { name: 'Chat with Plan the release' })).toBeTruthy();
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
+    expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+  });
+
+  it('stay idle when the limit is never', async () => {
+    window.localStorage.setItem(INACTIVE_AFTER_STORAGE_KEY, 'never');
+    await openAgentsView(WITH_OLD_CHORE);
+    expect(screen.queryByRole('button', { name: /^not active/ })).toBeNull();
+    expect(screen.getByRole('article', { name: 'Old chore, idle' })).toBeTruthy();
+  });
+
+  it('go to the pool in the city, named not active', async () => {
+    await openAgentsView(WITH_OLD_CHORE, 'city');
+    const list = within(screen.getByRole('list', { name: 'Agents in the city' }));
+    expect(list.getByRole('button', { name: 'Old chore, not active' })).toBeTruthy();
+    expect(list.getByRole('button', { name: /^Plan the release, idle/ })).toBeTruthy();
   });
 });
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { profileOfAgent, type AgentProfile, type LocalDate, type Task, type TaskId } from '../../domain';
-import type { AgentSessionsSnapshot } from '../../shared/contract';
+import { profileOfAgent, sessionStage, type AgentProfile, type LocalDate, type Task, type TaskId } from '../../domain';
+import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { AgentChatDrawer } from '../agent-chat/AgentChatDrawer';
 import { useAgentStartChoices } from '../agent-chat/use-agent-start-choices';
 import { Button } from '../ui/Button';
@@ -16,6 +16,7 @@ import { findSelectedAgent } from './selected-agent';
 import { groupByStage } from './stage-groups';
 import { SubagentDetails } from './SubagentDetails';
 import { useAgentSessionActions } from './use-agent-session-actions';
+import { useInactiveAfter } from './inactive-after';
 import { useAgentsLayout, type AgentsLayout } from './use-agents-layout';
 import { useSettledStages } from './use-settled-stages';
 import { SHOW_ALL_AGENTS, useProfileFilter } from './use-profile-filter';
@@ -91,7 +92,13 @@ export function AgentsView({
   const { layout, setLayout } = useAgentsLayout();
   const actions = useAgentSessionActions(snapshot?.sessions);
   const { colours, hueOf } = useAgentColours(snapshot?.sessions, ACTIVE_CITY_THEME);
-  const stageOf = useSettledStages(snapshot?.sessions);
+  const { limitMs: inactiveAfterMs } = useInactiveAfter();
+  const snapshotNow = snapshot?.now ?? null;
+  const observedStageOf = useCallback(
+    (session: AgentSession) => sessionStage(session, snapshotNow ?? Date.now(), inactiveAfterMs),
+    [snapshotNow, inactiveAfterMs],
+  );
+  const stageOf = useSettledStages(snapshot?.sessions, observedStageOf);
   const choices = useAgentStartChoices();
   const { filter: storedFilter, setFilter } = useProfileFilter();
   const profiles = useMemo(() => choices?.profiles ?? [], [choices]);
@@ -144,7 +151,7 @@ export function AgentsView({
   useEffect(() => {
     if (chatRequest !== null) showChatFor(chatRequest.key, chatRequest.key, newAgentButton.current);
   }, [chatRequest, showChatFor]);
-  const sessionKeys = ordered.map((session) => session.key);
+  const sessionKeys = ordered.filter((session) => stageOf(session) !== 'inactive').map((session) => session.key);
   const showNextAgent = (): void => {
     if (sessionKeys.length === 0) return;
     const current = chat === null ? -1 : sessionKeys.indexOf(chat.key);
@@ -250,6 +257,7 @@ export function AgentsView({
   const layoutProps: AgentLayoutProps = {
     sessions,
     open: shownAgent,
+    observedStageOf,
     hueOf: (key) => hueOf(key) ?? ACTIVE_CITY_THEME.billboard.neon,
     onOpen: openAgent,
     profileOf: profileNameOf,

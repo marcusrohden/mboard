@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import type { CityStage } from '../../domain';
 import type { AgentSession } from '../../shared/contract';
 import { CITY_STAGE_WORDS } from '../agent-city/city-text';
 import { Button } from '../ui/Button';
@@ -9,6 +10,8 @@ import styles from './AgentsView.module.css';
 
 interface IdleAgentRowProps {
   session: AgentSession;
+  /** The resting stage the row shows: idle, or not active once idle past the person's limit (ADR 0067). */
+  stage: Extract<CityStage, 'idle' | 'inactive'>;
   now: number;
   stopProgress: StopProgress;
   onStop: (force: boolean) => void;
@@ -26,13 +29,14 @@ interface IdleAgentRowProps {
 }
 
 /**
- * An idle session in the Cards view, on one line (ADR 0047): its dot in the idle colour, its name, which opens its
+ * An idle or not active session in the Cards view, on one line (ADR 0047, ADR 0067): its dot in its stage's colour, its name, which opens its
  * chat as a click anywhere else on the row does, and its profile's tag (ADR 0061), how long it has run and its tool
  * calls, Clear context for a terminal session, and the bin that stops it. While its chat is open, the row is ringed
  * and tinted in the agent's own colour, the chat's.
  */
 export function IdleAgentRow({
   session,
+  stage,
   now,
   stopProgress,
   onStop,
@@ -54,8 +58,8 @@ export function IdleAgentRow({
     <article
       className={`${styles.idleRow} ${OPEN_AGENT_RING}`}
       data-opens-chat="true"
-      style={agentEntryStyle('idle', isChatOpen, hue)}
-      aria-label={`${name}, ${CITY_STAGE_WORDS.idle}`}
+      style={agentEntryStyle(stage, isChatOpen, hue)}
+      aria-label={`${name}, ${CITY_STAGE_WORDS[stage]}`}
       aria-current={isChatOpen || undefined}
       onClick={chatOpenerFor(onChat, nameRef)}
     >

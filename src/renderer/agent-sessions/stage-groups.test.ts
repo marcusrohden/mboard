@@ -33,6 +33,7 @@ describe('countByStage', () => {
       plan: 2,
       delegate: 0,
       idle: 1,
+      inactive: 0,
     });
   });
 });
