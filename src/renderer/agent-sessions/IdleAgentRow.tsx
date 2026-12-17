@@ -1,7 +1,6 @@
 import { useRef } from 'react';
 import type { AgentSession } from '../../shared/contract';
 import { CITY_STAGE_WORDS } from '../agent-city/city-text';
-import { ariaShortcut, formatShortcut, type ShortcutId } from '../shortcuts/keymap';
 import { Button } from '../ui/Button';
 import { formatUptime, sessionName } from './agent-session-text';
 import { OPEN_AGENT_RING } from './agent-layout';
@@ -12,8 +11,6 @@ interface IdleAgentRowProps {
   session: AgentSession;
   now: number;
   stopProgress: StopProgress;
-  /** The key that opens its chat, ⌘1 to ⌘9 by its place in the Cards view (ADR 0039). */
-  shortcut: ShortcutId | null;
   onStop: (force: boolean) => void;
   /** Runs `/clear` in the session, for one in a terminal, which Herdr hosts. */
   onClearContext: () => void;
@@ -38,7 +35,6 @@ export function IdleAgentRow({
   session,
   now,
   stopProgress,
-  shortcut,
   onStop,
   onClearContext,
   isClearing,
@@ -69,18 +65,12 @@ export function IdleAgentRow({
         type="button"
         className={styles.titleButton}
         aria-label={`Chat with ${name}`}
-        aria-keyshortcuts={shortcut === null ? undefined : ariaShortcut(shortcut)}
         data-chat-opener={session.key}
         onClick={onChat}
       >
         {name}
       </button>
       {profile !== null && <ProfileTag name={profile} />}
-      {shortcut !== null && (
-        <kbd className={styles.agentKey} aria-hidden="true">
-          {formatShortcut(shortcut)}
-        </kbd>
-      )}
       <span className={styles.idleDetails}>{details.join(' · ')}</span>
       {session.record.entrypoint === 'cli' && (
         <Button

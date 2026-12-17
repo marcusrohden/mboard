@@ -10,7 +10,6 @@ import {
 } from '../../domain';
 import type { AgentSession, AgentSessionActivity, Subagent } from '../../shared/contract';
 import { CITY_STAGE_WORDS } from '../agent-city/city-text';
-import { ariaShortcut, formatShortcut, type ShortcutId } from '../shortcuts/keymap';
 import { Button } from '../ui/Button';
 import { TrashIcon } from '../ui/TrashIcon';
 import {
@@ -35,8 +34,6 @@ interface AgentSessionCardProps {
   stopProgress: StopProgress;
   /** What the agent is doing, as its group in the Cards view and its place in the city show it. */
   stage: CityStage;
-  /** The key that opens its chat, ⌘1 to ⌘9 by its place among the cards (ADR 0039). */
-  shortcut?: ShortcutId | null;
   onStop: (force: boolean) => void;
   /** Runs `/clear` in the session, for one in a terminal, which Herdr hosts. */
   onClearContext?: () => void;
@@ -108,7 +105,6 @@ export function AgentSessionCard({
   now,
   stopProgress,
   stage,
-  shortcut = null,
   onStop,
   onClearContext,
   isClearing = false,
@@ -145,7 +141,6 @@ export function AgentSessionCard({
             type="button"
             className={styles.titleButton}
             aria-label={`Chat with ${name}`}
-            aria-keyshortcuts={shortcut === null ? undefined : ariaShortcut(shortcut)}
             data-chat-opener={session.key}
             onClick={onChat}
           >
@@ -154,11 +149,6 @@ export function AgentSessionCard({
         )}
         {profile !== null && <ProfileTag name={profile} />}
         <span className={styles.stage}>{doing}</span>
-        {onChat !== undefined && shortcut !== null && (
-          <kbd className={styles.agentKey} aria-hidden="true">
-            {formatShortcut(shortcut)}
-          </kbd>
-        )}
         {onClearContext !== undefined && record.entrypoint === 'cli' && (
           <Button
             variant="quiet"

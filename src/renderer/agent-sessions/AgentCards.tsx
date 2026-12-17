@@ -2,7 +2,6 @@ import { useMemo } from 'react';
 import type { CityStage } from '../../domain';
 import type { AgentSession } from '../../shared/contract';
 import { CITY_STAGE_WORDS } from '../agent-city/city-text';
-import type { ShortcutId } from '../shortcuts/keymap';
 import { isSessionOpen, type AgentLayoutProps } from './agent-layout';
 import { AgentSessionCard } from './AgentSessionCard';
 import { IdleAgentRow } from './IdleAgentRow';
@@ -16,8 +15,6 @@ interface AgentCardsProps extends AgentLayoutProps {
   now: number;
   /** What each agent is doing, settled so a card doesn't jump between groups (ADR 0047). */
   stageOf: (session: AgentSession) => CityStage;
-  /** The key that opens the session's chat, ⌘1 to ⌘9 by its place among the cards (ADR 0039), or `null`. */
-  shortcutOf: (session: AgentSession) => ShortcutId | null;
   actions: AgentSessionActions;
 }
 
@@ -37,7 +34,6 @@ export function AgentCards({
   children,
   now,
   stageOf,
-  shortcutOf,
   actions,
 }: AgentCardsProps) {
   const groups = useMemo(() => groupByStage(sessions, stageOf), [sessions, stageOf]);
@@ -60,7 +56,6 @@ export function AgentCards({
                       key={session.key}
                       session={session}
                       now={now}
-                      shortcut={shortcutOf(session)}
                       stopProgress={actions.stopProgressOf(session)}
                       onStop={(force) => actions.requestStop(session, force)}
                       profile={profileOf(session.key)}
@@ -77,7 +72,6 @@ export function AgentCards({
                   {items.map((session) => (
                     <AgentSessionCard
                       key={session.key}
-                      shortcut={shortcutOf(session)}
                       session={session}
                       now={now}
                       stopProgress={actions.stopProgressOf(session)}

@@ -27,14 +27,11 @@ const REMINDER_LINK_COUNT = 9;
 const SETTINGS_TAB_COUNT = 5;
 /** How many profiles have a shortcut of their own: the first nine. */
 export const PROFILE_SHORTCUT_COUNT = 9;
-/** How many agents have a shortcut of their own in the Agents view: the first nine. */
-export const AGENT_SHORTCUT_COUNT = 9;
 
 type ColumnShortcutId = `moveToColumn${1 | 2 | 3 | 4 | 5}`;
 type ReminderShortcutId = `openReminder${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
 type SettingsTabShortcutId = `settingsTab${1 | 2 | 3 | 4 | 5}`;
 type ProfileShortcutId = `switchProfile${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
-type AgentShortcutId = `showAgent${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
 
 function letter(key: string, modifiers: Omit<Chord, 'code'> = {}): Chord {
   return { code: `Key${key}`, ...modifiers };
@@ -139,11 +136,6 @@ export const SHORTCUTS: Readonly<Record<ShortcutId, ShortcutDefinition>> = {
     (n) => `switchProfile${n}` as ProfileShortcutId,
     (n) => ({ chord: { code: `Digit${n}`, ctrl: true }, scopes: ['app'] }),
   ),
-  ...numbered<AgentShortcutId>(
-    AGENT_SHORTCUT_COUNT,
-    (n) => `showAgent${n}` as AgentShortcutId,
-    (n) => ({ chord: { code: `Digit${n}` }, scopes: ['agents'] }),
-  ),
 };
 
 export type ShortcutId =
@@ -151,8 +143,7 @@ export type ShortcutId =
   | ColumnShortcutId
   | ReminderShortcutId
   | SettingsTabShortcutId
-  | ProfileShortcutId
-  | AgentShortcutId;
+  | ProfileShortcutId;
 
 /** The shortcut that moves a task to the column at `position` (1 to 5), left to right. */
 export function columnShortcut(position: number): ColumnShortcutId {
@@ -167,11 +158,6 @@ export function settingsTabShortcut(position: number): SettingsTabShortcutId {
 /** The shortcut that switches to the profile at `position` (1 to 9), or `null` beyond the ninth. */
 export function profileShortcut(position: number): ProfileShortcutId | null {
   return position >= 1 && position <= PROFILE_SHORTCUT_COUNT ? (`switchProfile${position}` as ProfileShortcutId) : null;
-}
-
-/** The shortcut that shows the agent at `position` (1 to 9) in the Agents view, or `null` beyond the ninth. */
-export function agentShortcut(position: number): AgentShortcutId | null {
-  return position >= 1 && position <= AGENT_SHORTCUT_COUNT ? (`showAgent${position}` as AgentShortcutId) : null;
 }
 
 /** The shortcut that opens the reminder at `position` (1 to 9), or `null` beyond the ninth. */

@@ -322,13 +322,18 @@ describe('the Agents view', () => {
     expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
   });
 
-  it('opens an agent’s chat with ⌘ and its number, and steps to the next with ⌘`, Next agent or the menu', async () => {
+  it('has no key of its own for each agent, and steps to the next with ⌘`, Next agent or the menu', async () => {
     const { user, fake } = await openAgentsView();
-    expect(within(card('Plan the release')).getByText('⌘2')).toBeTruthy();
+    expect(card('Plan the release').querySelector('kbd')).toBeNull();
+    expect(
+      within(card('Plan the release'))
+        .getByRole('button', { name: 'Chat with Plan the release' })
+        .getAttribute('aria-keyshortcuts'),
+    ).toBeNull();
     const chatWith = (name: string) => screen.findByRole('complementary', { name: `Chat with ${name}` });
 
     await user.keyboard('{Meta>}2{/Meta}');
-    expect(await chatWith('Plan the release')).toBeTruthy();
+    expect(screen.queryByRole('complementary', { name: /^Chat with/ })).toBeNull();
     await user.keyboard('{Meta>}[Backquote]{/Meta}');
     expect(await chatWith('Deploy the API')).toBeTruthy();
     act(() => fake.pressMenuShortcut('nextAgent'));
@@ -336,8 +341,6 @@ describe('the Agents view', () => {
     const next = screen.getByRole('button', { name: /^Next agent/ });
     expect(next.getAttribute('aria-keyshortcuts')).toBe('Meta+`');
     await user.click(next);
-    expect(await chatWith('Deploy the API')).toBeTruthy();
-    await user.keyboard('{Meta>}9{/Meta}');
     expect(await chatWith('Deploy the API')).toBeTruthy();
   });
 
@@ -347,7 +350,7 @@ describe('the Agents view', () => {
     const hueOf = (element: HTMLElement) => element.style.getPropertyValue('--agent-hue');
     expect(isMarked('Deploy the API') || isMarked('Plan the release')).toBe(false);
 
-    await user.keyboard('{Meta>}1{/Meta}');
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
     const deployChat = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
     expect(isMarked('Deploy the API')).toBe(true);
     expect(isMarked('Plan the release')).toBe(false);
@@ -372,15 +375,15 @@ describe('the Agents view', () => {
     const { user } = await renderBoard({ agentSessions: SESSIONS, agentChat: IDLE_CHAT });
     await user.click(screen.getByRole('button', { name: /^Agents/ }));
     await screen.findByText('Deploy the API');
-    await user.keyboard('{Meta>}1{/Meta}');
+    await user.click(screen.getByRole('button', { name: 'Chat with Deploy the API' }));
     const first = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
     await user.type(within(first).getByRole('textbox', { name: 'Message' }), 'half a thought');
-    await user.keyboard('{Meta>}2{/Meta}');
+    await user.click(screen.getByRole('button', { name: 'Chat with Plan the release' }));
     const second = await screen.findByRole('complementary', { name: 'Chat with Plan the release' });
     expect(
       (within(second).queryByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement | null)?.value ?? '',
     ).toBe('');
-    await user.keyboard('{Meta>}1{/Meta}');
+    await user.click(screen.getByRole('button', { name: 'Chat with Deploy the API' }));
     const back = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
     expect((within(back).getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toBe(
       'half a thought',
@@ -432,7 +435,6 @@ describe('the Agents view', () => {
     const tidy = card('Tidy the list');
     expect(within(tidy).getByText('Shall I add those three points to the client list?')).toBeTruthy();
     expect(within(tidy).queryByText('tidy the list')).toBeNull();
-    expect(within(tidy).getByText('⌘1')).toBeTruthy();
     expect(within(card('Deploy the API')).getByText('fix the build')).toBeTruthy();
   });
 
@@ -473,7 +475,6 @@ describe('the Agents view', () => {
     ]);
     await user.selectOptions(filter, 'Work');
     expect(screen.queryByRole('article', { name: /^Deploy the API,/ })).toBeNull();
-    expect(within(card('Plan the release')).getByText('⌘1')).toBeTruthy();
     await waitFor(() => expect(fake.viewPreferences()[PROFILE_FILTER_KEY]).toBe('work'));
 
     await user.selectOptions(filter, 'Show all');
@@ -605,7 +606,7 @@ describe.each(['cards', 'city', 'hq'] as const)('the open agent in the %s layout
     const { user } = await openAgentsView(SESSIONS, layout);
     expect(markedEntries()).toEqual([]);
 
-    await user.keyboard('{Meta>}1{/Meta}');
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
     const deployChat = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
     const [deploy, ...othersWithDeploy] = markedEntries();
     expect(othersWithDeploy).toEqual([]);

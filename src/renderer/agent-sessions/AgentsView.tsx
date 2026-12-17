@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { profileOfAgent, type AgentProfile, type LocalDate, type Task, type TaskId } from '../../domain';
-import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
+import type { AgentSessionsSnapshot } from '../../shared/contract';
 import { AgentChatDrawer } from '../agent-chat/AgentChatDrawer';
 import { useAgentStartChoices } from '../agent-chat/use-agent-start-choices';
 import { Button } from '../ui/Button';
 import { AgentsCity } from '../agent-city/AgentsCity';
 import { ACTIVE_CITY_THEME } from '../agent-city/themes';
 import { useAgentColours } from '../agent-city/use-agent-colours';
-import { AGENT_SHORTCUT_COUNT, agentShortcut } from '../shortcuts/keymap';
 import { useShortcuts } from '../shortcuts/shortcuts';
 import type { AgentLayoutProps } from './agent-layout';
 import { AgentCards } from './AgentCards';
@@ -146,25 +145,13 @@ export function AgentsView({
     if (chatRequest !== null) showChatFor(chatRequest.key, chatRequest.key, newAgentButton.current);
   }, [chatRequest, showChatFor]);
   const sessionKeys = ordered.map((session) => session.key);
-  const showAgentAt = (index: number): void => {
-    const key = sessionKeys[index];
-    if (key !== undefined) openChat(key);
-  };
   const showNextAgent = (): void => {
     if (sessionKeys.length === 0) return;
     const current = chat === null ? -1 : sessionKeys.indexOf(chat.key);
-    showAgentAt((current + 1) % sessionKeys.length);
+    const next = sessionKeys[(current + 1) % sessionKeys.length];
+    if (next !== undefined) openChat(next);
   };
-  useShortcuts(
-    [
-      ...Array.from({ length: AGENT_SHORTCUT_COUNT }, (_, index) => {
-        const id = agentShortcut(index + 1);
-        return id === null ? [] : [[id, () => showAgentAt(index)] as const];
-      }).flat(),
-      ['nextAgent', showNextAgent],
-    ],
-    !isTaskOpen,
-  );
+  useShortcuts([['nextAgent', showNextAgent]], !isTaskOpen);
   const closeChat = useCallback((key: string) => {
     setChat(null);
     const opener = chatOpener.current?.isConnected === true ? chatOpener.current : chatOpenerOf(key);
@@ -186,7 +173,6 @@ export function AgentsView({
     filteredProfile === null || allSessions.length === 0
       ? null
       : `No agents are running in ${filteredProfile.name}. Choose Show all to see the ${allSessions.length === 1 ? 'one' : allSessions.length} running elsewhere.`;
-  const shortcutOf = (session: AgentSession) => agentShortcut(sessionKeys.indexOf(session.key) + 1);
   const openAgent = (agentKey: string): void => {
     const picked = findSelectedAgent(sessions, agentKey);
     if (picked === null) return;
@@ -275,9 +261,7 @@ export function AgentsView({
   const layoutViews: Record<AgentsLayout, () => ReactNode> = {
     city: () => <AgentsCity {...cityProps} scene="street" />,
     hq: () => <AgentsCity {...cityProps} scene="hq" />,
-    cards: () => (
-      <AgentCards {...layoutProps} now={snapshot.now} stageOf={stageOf} shortcutOf={shortcutOf} actions={actions} />
-    ),
+    cards: () => <AgentCards {...layoutProps} now={snapshot.now} stageOf={stageOf} actions={actions} />,
   };
 
   return (
