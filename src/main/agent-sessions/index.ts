@@ -13,6 +13,7 @@ import { AgentSessionStopper } from './agent-session-stopper';
 import { findClaudeConfigDirs } from './claude-config-dirs';
 import { herdrStatusesBySession } from '../../domain';
 import { createHerdrRunner } from './herdr';
+import { HerdrPaneCloser } from './herdr-pane-closer';
 import { HerdrStatusReader } from './herdr-statuses';
 import { commandLineOf, systemProcessInspector, type ProcessInspector } from './process-inspector';
 import type { HandOverFiles } from '../agent-chat/hand-over-files';
@@ -125,6 +126,10 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     systemPromptFile: () => options.systemPrompts.fileForCurrent(),
     handOver: (text) => options.handOvers.write(text),
   });
-  const sessions = new AgentSessionService({ monitor, stopper: new AgentSessionStopper(inspector) });
+  const sessions = new AgentSessionService({
+    monitor,
+    stopper: new AgentSessionStopper(inspector),
+    panes: new HerdrPaneCloser({ herdr: herdrAgents, exists: (pid) => inspector.exists(pid) }),
+  });
   return { sessions, chat, starter };
 }

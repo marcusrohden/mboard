@@ -132,10 +132,12 @@ export function useAgentSessionActions(sessions: readonly AgentSession[] | undef
 
 function stopMessage(session: AgentSession, force: boolean): string {
   const which = `Process ${session.record.pid}, in ${shortenPath(workingFolder(session)) || 'an unknown folder'}.`;
-  if (force) return `${which} It ends at once, so Claude Code can't save or clean up.`;
+  const pane =
+    session.herdrStatus === null ? '' : ' Its Herdr pane closes once it has, with anything still running in it.';
+  if (force) return `${which} It ends at once, so Claude Code can't save or clean up.${pane}`;
   const owner =
     session.record.entrypoint === 'claude-desktop'
       ? ' The Claude app owns this process, and may start it again or show an error.'
       : '';
-  return `${which} Claude Code exits, and whatever it is doing stops.${owner}`;
+  return `${which} Claude Code exits, and whatever it is doing stops.${owner}${pane}`;
 }

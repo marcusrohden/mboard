@@ -555,6 +555,17 @@ describe('the Agents view', () => {
     expect(dialog.textContent).toContain('Process 4242, in ~/Projects/web.');
   });
 
+  it('says a stop closes the agent’s Herdr pane too, for one Herdr runs', async () => {
+    const inHerdr = {
+      ...SESSIONS,
+      sessions: SESSIONS.sessions.map((each) => ({ ...each, herdrStatus: 'idle' as const })),
+    };
+    const { user } = await openAgentsView(inHerdr);
+    await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Stop Deploy the API' }));
+    const dialog = await screen.findByRole('alertdialog', { name: 'Stop Deploy the API?' });
+    expect(dialog.textContent).toContain('Its Herdr pane closes once it has, with anything still running in it.');
+  });
+
   it('asks before stopping, then sends the pid it showed', async () => {
     const { fake, user } = await openAgentsView();
     await user.click(within(card('Deploy the API')).getByRole('button', { name: 'Stop Deploy the API' }));
