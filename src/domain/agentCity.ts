@@ -108,8 +108,8 @@ export interface SettledStage {
 
 /**
  * A session's stage as every layout of the Agents view shows it: its city stage, except that an idle session whose
- * last transcript event, or its start when its transcript has none, is `inactiveAfterMs` or more before `now` is
- * not active (ADR 0067). With no limit, `null`, no session is.
+ * last transcript event and start, whichever is later, are `inactiveAfterMs` or more before `now` is not active
+ * (ADR 0067), so a session just resumed on an old transcript isn't. With no limit, `null`, no session is.
  */
 export function sessionStage(
   session: Pick<AgentSession, 'record' | 'state' | 'activity' | 'subagents'>,
@@ -118,8 +118,11 @@ export function sessionStage(
 ): CityStage {
   const stage = sessionCityStage(session);
   if (stage !== 'idle' || inactiveAfterMs === null) return stage;
-  const idleSince = session.activity.lastEventAt ?? session.record.startedAt;
-  return idleSince !== null && now - idleSince >= inactiveAfterMs ? 'inactive' : stage;
+  const { lastEventAt } = session.activity;
+  const { startedAt } = session.record;
+  if (lastEventAt === null && startedAt === null) return stage;
+  const idleSince = Math.max(lastEventAt ?? Number.NEGATIVE_INFINITY, startedAt ?? Number.NEGATIVE_INFINITY);
+  return now - idleSince >= inactiveAfterMs ? 'inactive' : stage;
 }
 
 /**

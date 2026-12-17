@@ -233,6 +233,11 @@ describe('an agent idle past the limit', () => {
     expect(sessionStage(idleFor(null, { startedAt: null }), NOW, 2 * HOUR)).toBe('idle');
   });
 
+  it('counts from when it started when it was resumed on an older transcript', () => {
+    expect(sessionStage(idleFor(30 * HOUR, { startedAt: NOW - HOUR }), NOW, 8 * HOUR)).toBe('idle');
+    expect(sessionStage(idleFor(30 * HOUR, { startedAt: NOW - 9 * HOUR }), NOW, 8 * HOUR)).toBe('inactive');
+  });
+
   it('stays idle with no limit, and only an idle agent can be not active', () => {
     expect(sessionStage(idleFor(30 * HOUR), NOW, null)).toBe('idle');
     expect(sessionStage(idleFor(30 * HOUR, { status: 'waiting' }), NOW, HOUR)).toBe('waiting');

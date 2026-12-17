@@ -98,8 +98,13 @@
   cursor: pointer;
 }
 
-.groupToggle:disabled {
+.groupToggle[aria-disabled='true'] {
   cursor: default;
+}
+
+.groupNote {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
 }
 
 .groupToggle:focus-visible {

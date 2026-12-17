@@ -153,7 +153,8 @@ export function hqPillText(stage: CityStage): string {
  * The HQ (ADR 0028): a top-down room at night with one station per stage, each named on a pill in its stage's
  * colour, a wall of servers around an AI core, a kitchen corner, and a server annex where drones gather over a
  * holo table. Sessions come in by the left door along the middle aisle and leave by the right one; drones fly in
- * and out over the top. It works in its own pixels, 480×270; on a wider canvas the room grows sideways to `bounds`,
+ * and out over the top, and a pool in the top-right corner for agents not active (ADR 0067). It works in its own
+ * pixels, 560×270; on a wider canvas the room grows sideways to `bounds`,
  * its floor, walls and servers reaching the edges with the furniture kept in the middle, and on a taller one it sits
  * in the middle of a dark backdrop.
  */

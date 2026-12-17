@@ -1,4 +1,4 @@
-import { useId, useMemo, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, type ReactNode } from 'react';
 import type { CityStage } from '../../domain';
 import type { AgentSession } from '../../shared/contract';
 import { CITY_STAGE_WORDS } from '../agent-city/city-text';
@@ -114,12 +114,17 @@ export function AgentCards({
 }
 
 /**
- * The last group, of agents not active: its head a button that opens and closes it, remembered, and kept open while
- * one of its agents has its chat open, so the ring on that agent can be seen.
+ * The last group, of agents not active: its head a button that opens and closes it, remembered. Opening one of its
+ * agents' chats opens it, and it can't be closed while that chat is open, so the ring on the agent can be seen and
+ * focus can go back to the agent's name when the chat closes.
  */
 function InactiveGroup({ count, hasOpenChat, children }: { count: number; hasOpenChat: boolean; children: ReactNode }) {
   const { isOpen: isKeptOpen, setOpen } = useInactiveGroupOpen();
   const bodyId = useId();
+  const lockedNoteId = useId();
+  useEffect(() => {
+    if (hasOpenChat && !isKeptOpen) setOpen(true);
+  }, [hasOpenChat, isKeptOpen, setOpen]);
   const isOpen = isKeptOpen || hasOpenChat;
   const title = stageTitle('inactive');
   return (
@@ -130,15 +135,22 @@ function InactiveGroup({ count, hasOpenChat, children }: { count: number; hasOpe
         style={stageColourStyle('inactive')}
         aria-expanded={isOpen}
         aria-controls={bodyId}
-        disabled={hasOpenChat}
-        title={hasOpenChat ? 'Stays open while one of these agents has its chat open' : undefined}
-        onClick={() => setOpen(!isOpen)}
+        aria-disabled={hasOpenChat || undefined}
+        aria-describedby={hasOpenChat ? lockedNoteId : undefined}
+        onClick={() => {
+          if (!hasOpenChat) setOpen(!isOpen);
+        }}
       >
         <span className={styles.groupChevron} aria-hidden="true">
           {isOpen ? '▾' : '▸'}
         </span>
         <span className={styles.stage}>{CITY_STAGE_WORDS.inactive}</span>
         <span className={styles.groupCount}>{count}</span>
+        {hasOpenChat && (
+          <span id={lockedNoteId} className={styles.groupNote}>
+            Stays open while one of these agents has its chat open
+          </span>
+        )}
       </button>
       <div id={bodyId} hidden={!isOpen}>
         {children}

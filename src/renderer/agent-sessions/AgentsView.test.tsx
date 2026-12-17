@@ -606,12 +606,13 @@ describe('the Agents view', () => {
 
 describe('agents not active', () => {
   const HOUR = 3_600_000;
-  const oldChore = session({
-    name: 'Old chore',
-    pid: 6161,
-    state: 'idle',
+  const started = session({ name: 'Old chore', pid: 6161 });
+  const oldChore = {
+    ...started,
+    state: 'idle' as const,
     activity: { ...emptyAgentSessionActivity(), lastEventAt: NOW - 9 * HOUR, toolCalls: 2 },
-  });
+    record: { ...started.record, status: 'idle', startedAt: NOW - 10 * HOUR },
+  };
   const WITH_OLD_CHORE: AgentSessionsSnapshot = { ...SESSIONS, sessions: [...SESSIONS.sessions, oldChore] };
   const toggle = () => screen.getByRole('button', { name: /^not active/ });
 
@@ -635,10 +636,19 @@ describe('agents not active', () => {
     const { user } = await openAgentsView(WITH_OLD_CHORE);
     await user.click(toggle());
     await user.click(within(listedCard('Old chore')).getByRole('button', { name: 'Chat with Old chore' }));
-    await screen.findByRole('complementary', { name: 'Chat with Old chore' });
+    const chat = await screen.findByRole('complementary', { name: 'Chat with Old chore' });
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
-    expect((toggle() as HTMLButtonElement).disabled).toBe(true);
+    expect(toggle().getAttribute('aria-disabled')).toBe('true');
+    expect(toggle().getAttribute('aria-describedby')).not.toBeNull();
+    await user.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
     expect(listedCard('Old chore').getAttribute('aria-current')).toBe('true');
+
+    await user.click(within(chat).getByRole('button', { name: 'Close chat' }));
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(
+      within(listedCard('Old chore')).getByRole('button', { name: 'Chat with Old chore' }),
+    );
 
     await user.keyboard('{Meta>}[Backquote]{/Meta}');
     expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
@@ -646,6 +656,16 @@ describe('agents not active', () => {
     expect(await screen.findByRole('complementary', { name: 'Chat with Plan the release' })).toBeTruthy();
     await user.keyboard('{Meta>}[Backquote]{/Meta}');
     expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+  });
+
+  it('leave Next agent nothing to step to when every agent is not active', async () => {
+    const { user } = await renderBoard({
+      agentSessions: { ...SESSIONS, sessions: [oldChore] },
+      viewPreferences: { [AGENTS_LAYOUT_STORAGE_KEY]: 'cards' },
+    });
+    await user.click(screen.getByRole('button', { name: /^Agents/ }));
+    await screen.findByRole('button', { name: /^not active/ });
+    expect((screen.getByRole('button', { name: /^Next agent/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('stay idle when the limit is never', async () => {
