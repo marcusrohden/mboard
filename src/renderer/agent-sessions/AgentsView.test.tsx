@@ -749,7 +749,7 @@ describe('the agents city', () => {
     expect(liveAgents.textContent).toContain('2');
   });
 
-  it("drops a subagent's details once it is done, keeping its session's", async () => {
+  it("drops a subagent's details once it is done, keeping its session's, which stays ringed", async () => {
     const { fake, user } = await openAgentsView(SESSIONS, 'city');
     await user.click(cityEntry(/^Explore of Deploy the API,/));
     const [deploy, plan] = SESSIONS.sessions;
@@ -764,6 +764,10 @@ describe('the agents city', () => {
     );
     await waitFor(() => expect(screen.queryByRole('article', { name: 'Explore of Deploy the API' })).toBeNull());
     expect(within(await aboutAgent('Deploy the API')).getByRole('article', { name: /^Deploy the API,/ })).toBeTruthy();
+    expect(cityEntry(/^Deploy the API,/).getAttribute('aria-current')).toBe('true');
+
+    await chooseLayout(user, 'Cards');
+    expect(listedCard('Deploy the API').getAttribute('aria-current')).toBe('true');
   });
 
   it('drops the details of a session that leaves', async () => {

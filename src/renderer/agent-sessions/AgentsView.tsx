@@ -245,7 +245,8 @@ export function AgentsView({
     </>
   );
   const shownSession = chat === null ? undefined : allSessions.find((session) => session.key === chat.key);
-  const shownAgent = chat === null ? null : findSelectedAgent(allSessions, chat.agentKey);
+  const shownAgent =
+    chat === null ? null : (findSelectedAgent(allSessions, chat.agentKey) ?? findSelectedAgent(allSessions, chat.key));
   const chatDetails = shownSession !== undefined && (
     <>
       {shownAgent?.kind === 'subagent' && <SubagentDetails subagent={shownAgent.subagent} parent={shownSession} />}
