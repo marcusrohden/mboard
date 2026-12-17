@@ -35,14 +35,16 @@ function sessionWith(overrides: Partial<AgentSession> = {}): AgentSession {
   };
 }
 
-function createService(session: AgentSession | undefined) {
+function createService(session: AgentSession | undefined, paneId: string | null = null) {
   const monitor = { session: vi.fn(() => session), poll: vi.fn(async () => undefined), unwatch: vi.fn() };
   const stopper = { stop: vi.fn(async () => 'SIGTERM' as const) };
+  const panes = { paneOf: vi.fn(async () => paneId), closeOnceEnded: vi.fn(async () => true) };
   const service = new AgentSessionService({
     monitor: monitor as unknown as AgentSessionMonitor,
     stopper: stopper as unknown as AgentSessionStopper,
+    panes,
   });
-  return { service, monitor, stopper };
+  return { service, monitor, stopper, panes };
 }
 
 describe('AgentSessionService', () => {
@@ -52,6 +54,29 @@ describe('AgentSessionService', () => {
     await service.stop(KEY, 4242, true);
     expect(stopper.stop).toHaveBeenCalledWith(session.record, true);
     expect(monitor.poll).toHaveBeenCalled();
+  });
+
+  it('closes the Herdr pane the stopped session ran in, found before the stop', async () => {
+    const session = sessionWith();
+    const { service, panes } = createService(session, 'w1:p1');
+    await service.stop(KEY, 4242, false);
+    expect(panes.paneOf).toHaveBeenCalledWith(session.record.sessionId);
+    expect(panes.closeOnceEnded).toHaveBeenCalledWith({
+      paneId: 'w1:p1',
+      sessionId: session.record.sessionId,
+      pid: 4242,
+    });
+  });
+
+  it('closes no pane for a session Herdr doesn’t run, nor when the stop fails', async () => {
+    const outside = createService(sessionWith(), null);
+    await outside.service.stop(KEY, 4242, false);
+    expect(outside.panes.closeOnceEnded).not.toHaveBeenCalled();
+
+    const refused = createService(sessionWith(), 'w1:p1');
+    refused.stopper.stop.mockRejectedValueOnce(new Error('mboard isn’t allowed to stop process 4242.'));
+    await expect(refused.service.stop(KEY, 4242, false)).rejects.toThrow('allowed');
+    expect(refused.panes.closeOnceEnded).not.toHaveBeenCalled();
   });
 
   it.each([

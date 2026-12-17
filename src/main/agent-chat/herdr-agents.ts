@@ -90,6 +90,11 @@ export class HerdrAgents {
     await this.#run(['agent', 'send-keys', paneId, ...keys]);
   }
 
+  /** Closes the pane `paneId`, and whatever still runs in it. */
+  async closePane(paneId: string): Promise<void> {
+    await this.#run(['pane', 'close', paneId]);
+  }
+
   /** The agent's screen as it shows now, as text. */
   async screen(paneId: string): Promise<string> {
     const reply = await this.#run(['agent', 'read', paneId, '--source', 'visible', '--lines', String(SCREEN_LINES)]);
