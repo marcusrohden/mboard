@@ -1,6 +1,6 @@
 # 39. Keys to move between agents
 
-- Status: accepted (asked for by the user, 2026-12-14)
+- Status: superseded: ⌘] and ⌘[ by ADR 0048, ⌘1 to ⌘9 by ADR 0066 (asked for by the user, 2026-12-14)
 - Qualifies: ADR 0037 (clicking an agent opens its chat)
 
 ## Context

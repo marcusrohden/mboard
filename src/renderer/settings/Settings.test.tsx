@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { WALKING_SPEED_STORAGE_KEY } from '../agent-city/walking-speed';
+import { INACTIVE_AFTER_STORAGE_KEY } from '../agent-sessions/inactive-after';
 import { buildTask } from '../testing/builders';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { createFakeMboard, type FakeMboardOptions } from '../testing/fake-mboard';
@@ -564,6 +565,28 @@ describe('Settings agents view', () => {
     expect(slider.value).toBe('2.5');
     expect(slider.getAttribute('aria-valuetext')).toBe('2.5×');
     expect(viewPreferences.getItem(WALKING_SPEED_STORAGE_KEY)).toBe('2.5');
+  });
+
+  it('sends an agent to the pool after 8 hours idle unless another limit, or never, is chosen', async () => {
+    const { user } = await openFromGear();
+    const limit = within(section('Agents view')).getByRole('combobox', {
+      name: 'Not active after',
+    }) as HTMLSelectElement;
+    expect(limit.value).toBe('8');
+    expect([...limit.options].map((option) => option.textContent)).toEqual([
+      'Never',
+      '2 hours',
+      '4 hours',
+      '8 hours',
+      '12 hours',
+      '24 hours',
+    ]);
+    await user.selectOptions(limit, '2 hours');
+    expect(viewPreferences.getItem(INACTIVE_AFTER_STORAGE_KEY)).toBe('2');
+    await user.selectOptions(limit, 'Never');
+    expect(viewPreferences.getItem(INACTIVE_AFTER_STORAGE_KEY)).toBe('never');
+    await user.keyboard('{Alt>}{Meta>}p{/Meta}{/Alt}');
+    expect(viewPreferences.getItem(INACTIVE_AFTER_STORAGE_KEY)).toBe('2');
   });
 
   it('starts from the walking speed remembered before', async () => {

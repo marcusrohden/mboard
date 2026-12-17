@@ -92,11 +92,8 @@
   background: color-mix(in srgb, var(--agent-hue, transparent) 24%, var(--color-surface));
 }
 
-.agentEntry[aria-current='true'] {
-  box-shadow: 0 0 0 2px var(--agent-hue, var(--color-focus));
-}
-
-.agentEntry:focus-visible {
+.agentEntry:focus-visible,
+.agentEntry[aria-current='true']:focus-visible {
   outline: 2px solid var(--color-focus);
 }
 

@@ -87,6 +87,36 @@
   border-top: 1px solid var(--color-border);
 }
 
+.groupToggle {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.groupToggle[aria-disabled='true'] {
+  cursor: default;
+}
+
+.groupNote {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.groupToggle:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.groupChevron {
+  width: 1em;
+  color: var(--color-text-muted);
+}
+
 .groupCount {
   color: var(--color-text-muted);
   font-size: var(--font-size-small);
@@ -135,21 +165,14 @@
   cursor: pointer;
 }
 
-.card[data-opens-chat='true']:hover,
-.idleRow[data-opens-chat='true']:hover {
+.card[data-opens-chat='true']:not([aria-current='true']):hover,
+.idleRow[data-opens-chat='true']:not([aria-current='true']):hover {
   border-color: var(--stage-colour);
 }
 
 .card[aria-current='true'],
-.idleRow[aria-current='true'],
-.card[aria-current='true'][data-opens-chat='true']:hover,
-.idleRow[aria-current='true'][data-opens-chat='true']:hover {
-  --ring-colour: color-mix(in oklab, var(--agent-hue, var(--color-focus)) 70%, var(--color-text));
-  border-color: var(--ring-colour);
+.idleRow[aria-current='true'] {
   background: color-mix(in oklab, var(--agent-hue, var(--color-focus)) 12%, var(--color-surface));
-  box-shadow:
-    0 0 0 2px var(--ring-colour),
-    var(--shadow-card);
 }
 
 .sessionDot {
@@ -256,13 +279,6 @@
 .titleButton:focus-visible {
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-
-.agentKey {
-  color: var(--color-text-muted);
-  font-family: inherit;
-  font-size: var(--font-size-small);
-  white-space: nowrap;
 }
 
 .stage {

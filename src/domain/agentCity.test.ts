@@ -7,6 +7,7 @@ import {
   hasRunningSubagent,
   isAwaitingBackground,
   sessionCityStage,
+  sessionStage,
   settleCityStage,
   subagentCityKey,
   subagentCityStage,
@@ -204,5 +205,48 @@ describe('assignCityColours', () => {
 
   it('starts from the colour a key hashes to when it is free, so colours stay steady across launches', () => {
     expect(assignCityColours(['solo'], new Map(), 7).get('solo')).toBe(cityHueIndex('solo', 7));
+  });
+});
+
+describe('an agent idle past the limit', () => {
+  const HOUR = 3_600_000;
+  const NOW = 100 * HOUR;
+  function idleFor(ms: number | null, overrides: { startedAt?: number | null; status?: string } = {}) {
+    const base = session(null, { state: 'idle', status: overrides.status ?? 'idle' });
+    return {
+      ...base,
+      record: {
+        status: overrides.status ?? 'idle',
+        startedAt: 'startedAt' in overrides ? overrides.startedAt : NOW - 10 * HOUR,
+      } as never,
+      activity: { ...base.activity, lastEventAt: ms === null ? null : NOW - ms },
+    };
+  }
+
+  it('is not active once it has been idle for the limit, counting from its last transcript event', () => {
+    expect(sessionStage(idleFor(8 * HOUR), NOW, 8 * HOUR)).toBe('inactive');
+    expect(sessionStage(idleFor(8 * HOUR - 1), NOW, 8 * HOUR)).toBe('idle');
+  });
+
+  it('counts from when it started when its transcript has no event yet', () => {
+    expect(sessionStage(idleFor(null, { startedAt: NOW - 3 * HOUR }), NOW, 2 * HOUR)).toBe('inactive');
+    expect(sessionStage(idleFor(null, { startedAt: null }), NOW, 2 * HOUR)).toBe('idle');
+  });
+
+  it('counts from when it started when it was resumed on an older transcript', () => {
+    expect(sessionStage(idleFor(30 * HOUR, { startedAt: NOW - HOUR }), NOW, 8 * HOUR)).toBe('idle');
+    expect(sessionStage(idleFor(30 * HOUR, { startedAt: NOW - 9 * HOUR }), NOW, 8 * HOUR)).toBe('inactive');
+  });
+
+  it('stays idle with no limit, and only an idle agent can be not active', () => {
+    expect(sessionStage(idleFor(30 * HOUR), NOW, null)).toBe('idle');
+    expect(sessionStage(idleFor(30 * HOUR, { status: 'waiting' }), NOW, HOUR)).toBe('waiting');
+    const working = { ...session('Bash'), record: { status: 'busy', startedAt: 0 } as never };
+    expect(sessionStage(working, NOW, HOUR)).toBe('execute');
+  });
+
+  it('moves to and from not active at once', () => {
+    expect(settleCityStage(settled('idle'), 'inactive', T0)).toEqual(settled('inactive'));
+    expect(settleCityStage(settled('inactive'), 'execute', T0)).toEqual(settled('execute'));
   });
 });

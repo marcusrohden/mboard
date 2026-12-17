@@ -8,4 +8,5 @@ export const CITY_STAGE_WORDS: Readonly<Record<CityStage, string>> = {
   plan: 'planning',
   waiting: 'waiting on you',
   idle: 'idle',
+  inactive: 'not active',
 };

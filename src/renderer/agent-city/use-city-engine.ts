@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
-import type { AgentSession, DockerContainer } from '../../domain';
+import type { AgentSession, CityStage, DockerContainer } from '../../domain';
 import { cityAgentsOf } from './city-agents';
 import { CityEngine } from './city-engine';
 import type { CitySceneFactory, CitySceneKind } from './city-scene';
@@ -17,7 +17,8 @@ const SCENES: Readonly<Record<CitySceneKind, CitySceneFactory>> = {
 /**
  * Runs a `CityEngine` drawing `scene` on the canvas for as long as the component is mounted, starting afresh when the
  * scene changes: it follows the document's visibility
- * and the reduced-motion preference, takes in every snapshot's sessions, each in the colour `colours` gives it, and its
+ * and the reduced-motion preference, takes in every snapshot's sessions, each in the colour `colours` gives it and at
+ * the stage `stageOf` gives it, and its
  * Docker containers, fills `size`, outlines `selectedKey`, and walks its agents at `walkingSpeed`. Returns the
  * engine, for hit-testing.
  */
@@ -27,6 +28,7 @@ export function useCityEngine(
     scene,
     sessions,
     colours,
+    stageOf,
     containers,
     theme,
     selectedKey,
@@ -37,6 +39,8 @@ export function useCityEngine(
     sessions: readonly AgentSession[];
     /** Each session's colour, as `assignCityColours` gave it. */
     colours: ReadonlyMap<string, number>;
+    /** Where each session goes: what it is doing, or the pool once it is not active (ADR 0067). */
+    stageOf: (session: AgentSession) => CityStage;
     containers: readonly DockerContainer[];
     theme: CityTheme;
     selectedKey: string | null;
@@ -71,8 +75,8 @@ export function useCityEngine(
   }, [canvasRef, theme, scene]);
 
   useEffect(() => {
-    engineRef.current?.setAgents(cityAgentsOf(sessions, theme, colours));
-  }, [sessions, colours, theme, scene]);
+    engineRef.current?.setAgents(cityAgentsOf(sessions, theme, colours, stageOf));
+  }, [sessions, colours, stageOf, theme, scene]);
 
   useEffect(() => {
     engineRef.current?.setContainers(containers);

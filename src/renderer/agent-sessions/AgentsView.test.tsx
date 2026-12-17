@@ -5,6 +5,8 @@ import { emptyAgentSessionActivity } from '../../domain';
 import type { AgentChatSnapshot, AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
+import { OPEN_AGENT_RING } from './agent-layout';
+import { INACTIVE_AFTER_STORAGE_KEY, INACTIVE_OPEN_STORAGE_KEY } from './inactive-after';
 import { FORCE_STOP_AFTER_MS } from './use-agent-session-actions';
 import { AGENTS_LAYOUT_STORAGE_KEY } from './use-agents-layout';
 import { PROFILE_FILTER_KEY } from './use-profile-filter';
@@ -81,7 +83,7 @@ const PROFILES = [
 
 async function openAgentsView(
   snapshot: AgentSessionsSnapshot = SESSIONS,
-  layout: 'city' | 'cards' = 'cards',
+  layout: 'city' | 'hq' | 'cards' = 'cards',
   filter: string | null = null,
 ) {
   const rendered = await renderBoard({
@@ -119,6 +121,15 @@ function aboutAgent(name: string): Promise<HTMLElement> {
 
 function card(name: string): HTMLElement {
   return screen.getByRole('article', { name: new RegExp(`^${name},`) });
+}
+
+/** The agent's card or row among the cards, not the copy of its card above its open chat. */
+function listedCard(name: string): HTMLElement {
+  const listed = screen
+    .getAllByRole('article', { name: new RegExp(`^${name},`) })
+    .find((article) => article.closest('aside') === null);
+  if (listed === undefined) throw new Error(`No card for ${name} among the cards`);
+  return listed;
 }
 
 describe('the Agents view', () => {
@@ -312,13 +323,18 @@ describe('the Agents view', () => {
     expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
   });
 
-  it('opens an agent’s chat with ⌘ and its number, and steps to the next with ⌘`, Next agent or the menu', async () => {
+  it('has no key of its own for each agent, and steps to the next with ⌘`, Next agent or the menu', async () => {
     const { user, fake } = await openAgentsView();
-    expect(within(card('Plan the release')).getByText('⌘2')).toBeTruthy();
+    expect(card('Plan the release').querySelector('kbd')).toBeNull();
+    expect(
+      within(card('Plan the release'))
+        .getByRole('button', { name: 'Chat with Plan the release' })
+        .getAttribute('aria-keyshortcuts'),
+    ).toBeNull();
     const chatWith = (name: string) => screen.findByRole('complementary', { name: `Chat with ${name}` });
 
     await user.keyboard('{Meta>}2{/Meta}');
-    expect(await chatWith('Plan the release')).toBeTruthy();
+    expect(screen.queryByRole('complementary', { name: /^Chat with/ })).toBeNull();
     await user.keyboard('{Meta>}[Backquote]{/Meta}');
     expect(await chatWith('Deploy the API')).toBeTruthy();
     act(() => fake.pressMenuShortcut('nextAgent'));
@@ -327,38 +343,32 @@ describe('the Agents view', () => {
     expect(next.getAttribute('aria-keyshortcuts')).toBe('Meta+`');
     await user.click(next);
     expect(await chatWith('Deploy the API')).toBeTruthy();
-    await user.keyboard('{Meta>}9{/Meta}');
-    expect(await chatWith('Deploy the API')).toBeTruthy();
   });
 
   it('marks the card or row of the agent whose chat is open, in that agent’s own colour, as the chat moves', async () => {
     const { user } = await openAgentsView();
-    const listed = (name: string) =>
-      screen
-        .getAllByRole('article', { name: new RegExp(`^${name},`) })
-        .find((article) => article.closest('aside') === null) as HTMLElement;
-    const isMarked = (name: string) => listed(name).getAttribute('aria-current') === 'true';
+    const isMarked = (name: string) => listedCard(name).getAttribute('aria-current') === 'true';
     const hueOf = (element: HTMLElement) => element.style.getPropertyValue('--agent-hue');
     expect(isMarked('Deploy the API') || isMarked('Plan the release')).toBe(false);
 
-    await user.keyboard('{Meta>}1{/Meta}');
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
     const deployChat = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
     expect(isMarked('Deploy the API')).toBe(true);
     expect(isMarked('Plan the release')).toBe(false);
-    expect(hueOf(listed('Deploy the API'))).not.toBe('');
-    expect(hueOf(listed('Deploy the API'))).toBe(hueOf(deployChat));
+    expect(hueOf(listedCard('Deploy the API'))).not.toBe('');
+    expect(hueOf(listedCard('Deploy the API'))).toBe(hueOf(deployChat));
 
     await user.keyboard('{Meta>}[Backquote]{/Meta}');
     const releaseChat = await screen.findByRole('complementary', { name: 'Chat with Plan the release' });
     expect(isMarked('Plan the release')).toBe(true);
     expect(isMarked('Deploy the API')).toBe(false);
-    expect(hueOf(listed('Plan the release'))).toBe(hueOf(releaseChat));
-    expect(hueOf(listed('Plan the release'))).not.toBe(hueOf(listed('Deploy the API')));
+    expect(hueOf(listedCard('Plan the release'))).toBe(hueOf(releaseChat));
+    expect(hueOf(listedCard('Plan the release'))).not.toBe(hueOf(listedCard('Deploy the API')));
 
     await user.click(within(releaseChat).getByRole('button', { name: 'Close chat' }));
     await waitFor(() => expect(screen.queryByRole('complementary', { name: /^Chat with/ })).toBeNull());
     expect(isMarked('Deploy the API') || isMarked('Plan the release')).toBe(false);
-    expect(hueOf(listed('Plan the release'))).toBe('');
+    expect(hueOf(listedCard('Plan the release'))).toBe('');
   });
 
   it('keeps what was typed to an agent while another’s chat shows, and puts it back', async () => {
@@ -366,15 +376,15 @@ describe('the Agents view', () => {
     const { user } = await renderBoard({ agentSessions: SESSIONS, agentChat: IDLE_CHAT });
     await user.click(screen.getByRole('button', { name: /^Agents/ }));
     await screen.findByText('Deploy the API');
-    await user.keyboard('{Meta>}1{/Meta}');
+    await user.click(screen.getByRole('button', { name: 'Chat with Deploy the API' }));
     const first = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
     await user.type(within(first).getByRole('textbox', { name: 'Message' }), 'half a thought');
-    await user.keyboard('{Meta>}2{/Meta}');
+    await user.click(screen.getByRole('button', { name: 'Chat with Plan the release' }));
     const second = await screen.findByRole('complementary', { name: 'Chat with Plan the release' });
     expect(
       (within(second).queryByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement | null)?.value ?? '',
     ).toBe('');
-    await user.keyboard('{Meta>}1{/Meta}');
+    await user.click(screen.getByRole('button', { name: 'Chat with Deploy the API' }));
     const back = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
     expect((within(back).getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement).value).toBe(
       'half a thought',
@@ -422,11 +432,18 @@ describe('the Agents view', () => {
       within(legend)
         .getAllByRole('listitem')
         .map((item) => item.textContent),
-    ).toEqual(['Waiting on you 1', 'Executing 1', 'Researching 0', 'Planning 0', 'Orchestrating 0', 'Idle 1']);
+    ).toEqual([
+      'Waiting on you 1',
+      'Executing 1',
+      'Researching 0',
+      'Planning 0',
+      'Orchestrating 0',
+      'Idle 1',
+      'Not active 0',
+    ]);
     const tidy = card('Tidy the list');
     expect(within(tidy).getByText('Shall I add those three points to the client list?')).toBeTruthy();
     expect(within(tidy).queryByText('tidy the list')).toBeNull();
-    expect(within(tidy).getByText('⌘1')).toBeTruthy();
     expect(within(card('Deploy the API')).getByText('fix the build')).toBeTruthy();
   });
 
@@ -467,7 +484,6 @@ describe('the Agents view', () => {
     ]);
     await user.selectOptions(filter, 'Work');
     expect(screen.queryByRole('article', { name: /^Deploy the API,/ })).toBeNull();
-    expect(within(card('Plan the release')).getByText('⌘1')).toBeTruthy();
     await waitFor(() => expect(fake.viewPreferences()[PROFILE_FILTER_KEY]).toBe('work'));
 
     await user.selectOptions(filter, 'Show all');
@@ -588,6 +604,119 @@ describe('the Agents view', () => {
   });
 });
 
+describe('agents not active', () => {
+  const HOUR = 3_600_000;
+  const started = session({ name: 'Old chore', pid: 6161 });
+  const oldChore = {
+    ...started,
+    state: 'idle' as const,
+    activity: { ...emptyAgentSessionActivity(), lastEventAt: NOW - 9 * HOUR, toolCalls: 2 },
+    record: { ...started.record, status: 'idle', startedAt: NOW - 10 * HOUR },
+  };
+  const WITH_OLD_CHORE: AgentSessionsSnapshot = { ...SESSIONS, sessions: [...SESSIONS.sessions, oldChore] };
+  const toggle = () => screen.getByRole('button', { name: /^not active/ });
+
+  it('sit in a last group, closed until opened, which is remembered', async () => {
+    const { user, fake } = await openAgentsView(WITH_OLD_CHORE);
+    const groups = screen
+      .getAllByRole('region')
+      .filter((region) => /, \d+$/.test(region.getAttribute('aria-label') ?? ''));
+    expect(groups.at(-1)?.getAttribute('aria-label')).toBe('Not active, 1');
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('article', { name: /^Old chore,/ })).toBeNull();
+    expect(screen.getByRole('article', { name: 'Plan the release, idle' })).toBeTruthy();
+
+    await user.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(listedCard('Old chore').getAttribute('aria-label')).toBe('Old chore, not active');
+    await waitFor(() => expect(fake.viewPreferences()[INACTIVE_OPEN_STORAGE_KEY]).toBe('true'));
+  });
+
+  it('keep their group open while one has its chat open, and are skipped by Next agent', async () => {
+    const { user } = await openAgentsView(WITH_OLD_CHORE);
+    await user.click(toggle());
+    await user.click(within(listedCard('Old chore')).getByRole('button', { name: 'Chat with Old chore' }));
+    const chat = await screen.findByRole('complementary', { name: 'Chat with Old chore' });
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(toggle().getAttribute('aria-disabled')).toBe('true');
+    expect(toggle().getAttribute('aria-describedby')).not.toBeNull();
+    await user.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(listedCard('Old chore').getAttribute('aria-current')).toBe('true');
+
+    await user.click(within(chat).getByRole('button', { name: 'Close chat' }));
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(
+      within(listedCard('Old chore')).getByRole('button', { name: 'Chat with Old chore' }),
+    );
+
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
+    expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
+    expect(await screen.findByRole('complementary', { name: 'Chat with Plan the release' })).toBeTruthy();
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
+    expect(await screen.findByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
+  });
+
+  it('leave Next agent nothing to step to when every agent is not active', async () => {
+    const { user } = await renderBoard({
+      agentSessions: { ...SESSIONS, sessions: [oldChore] },
+      viewPreferences: { [AGENTS_LAYOUT_STORAGE_KEY]: 'cards' },
+    });
+    await user.click(screen.getByRole('button', { name: /^Agents/ }));
+    await screen.findByRole('button', { name: /^not active/ });
+    expect((screen.getByRole('button', { name: /^Next agent/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('stay idle when the limit is never', async () => {
+    window.localStorage.setItem(INACTIVE_AFTER_STORAGE_KEY, 'never');
+    await openAgentsView(WITH_OLD_CHORE);
+    expect(screen.queryByRole('button', { name: /^not active/ })).toBeNull();
+    expect(screen.getByRole('article', { name: 'Old chore, idle' })).toBeTruthy();
+  });
+
+  it('go to the pool in the city, named not active', async () => {
+    await openAgentsView(WITH_OLD_CHORE, 'city');
+    const list = within(screen.getByRole('list', { name: 'Agents in the city' }));
+    expect(list.getByRole('button', { name: 'Old chore, not active' })).toBeTruthy();
+    expect(list.getByRole('button', { name: /^Plan the release, idle/ })).toBeTruthy();
+  });
+});
+
+describe.each(['cards', 'city', 'hq'] as const)('the open agent in the %s layout', (layout) => {
+  const markedEntries = () =>
+    [...document.querySelectorAll<HTMLElement>('[aria-current="true"]')].filter(
+      (element) => element.closest('aside') === null,
+    );
+  const hueOf = (element: HTMLElement | undefined) => element?.style.getPropertyValue('--agent-hue');
+
+  it('is the one entry marked and ringed in its own colour, following the chat as it moves and closes', async () => {
+    const { user } = await openAgentsView(SESSIONS, layout);
+    expect(markedEntries()).toEqual([]);
+
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
+    const deployChat = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
+    const [deploy, ...othersWithDeploy] = markedEntries();
+    expect(othersWithDeploy).toEqual([]);
+    expect(deploy?.getAttribute('aria-label')).toMatch(/^Deploy the API,/);
+    expect(deploy?.classList.contains(OPEN_AGENT_RING)).toBe(true);
+    expect(hueOf(deploy)).not.toBe('');
+    expect(hueOf(deploy)).toBe(hueOf(deployChat));
+
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
+    const releaseChat = await screen.findByRole('complementary', { name: 'Chat with Plan the release' });
+    const [release, ...othersWithRelease] = markedEntries();
+    expect(othersWithRelease).toEqual([]);
+    expect(release?.getAttribute('aria-label')).toMatch(/^Plan the release,/);
+    expect(hueOf(release)).toBe(hueOf(releaseChat));
+    expect(hueOf(release)).not.toBe(hueOf(deploy));
+
+    await user.click(within(releaseChat).getByRole('button', { name: 'Close chat' }));
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: /^Chat with/ })).toBeNull());
+    expect(markedEntries()).toEqual([]);
+  });
+});
+
 describe('the agents city', () => {
   const cityEntry = (name: RegExp) =>
     within(screen.getByRole('list', { name: 'Agents in the city' })).getByRole('button', { name });
@@ -637,6 +766,18 @@ describe('the agents city', () => {
     expect(screen.getByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Close chat' }));
     expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
+  });
+
+  it("rings a subagent's own box while its chat is open, and its session's card once Cards are chosen", async () => {
+    const { user } = await openAgentsView(SESSIONS, 'city');
+    await user.click(cityEntry(/^Explore of Deploy the API,/));
+    await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
+    expect(cityEntry(/^Explore of Deploy the API,/).getAttribute('aria-current')).toBe('true');
+    expect(cityEntry(/^Deploy the API,/).getAttribute('aria-current')).toBeNull();
+
+    await chooseLayout(user, 'Cards');
+    expect(listedCard('Deploy the API').getAttribute('aria-current')).toBe('true');
+    expect(listedCard('Plan the release').getAttribute('aria-current')).toBeNull();
   });
 
   it('opens the chat on an agent clicked, ready to type to, and gives focus back to its entry', async () => {
@@ -697,7 +838,7 @@ describe('the agents city', () => {
     expect(liveAgents.textContent).toContain('2');
   });
 
-  it("drops a subagent's details once it is done, keeping its session's", async () => {
+  it("drops a subagent's details once it is done, keeping its session's, which stays ringed", async () => {
     const { fake, user } = await openAgentsView(SESSIONS, 'city');
     await user.click(cityEntry(/^Explore of Deploy the API,/));
     const [deploy, plan] = SESSIONS.sessions;
@@ -712,6 +853,10 @@ describe('the agents city', () => {
     );
     await waitFor(() => expect(screen.queryByRole('article', { name: 'Explore of Deploy the API' })).toBeNull());
     expect(within(await aboutAgent('Deploy the API')).getByRole('article', { name: /^Deploy the API,/ })).toBeTruthy();
+    expect(cityEntry(/^Deploy the API,/).getAttribute('aria-current')).toBe('true');
+
+    await chooseLayout(user, 'Cards');
+    expect(listedCard('Deploy the API').getAttribute('aria-current')).toBe('true');
   });
 
   it('drops the details of a session that leaves', async () => {

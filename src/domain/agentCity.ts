@@ -4,11 +4,22 @@
  */
 import type { AgentSession, Subagent } from './agentSessions';
 
-/** What an agent is doing, as the city shows it: one district each. */
-export type CityStage = 'research' | 'execute' | 'delegate' | 'plan' | 'waiting' | 'idle';
+/**
+ * What an agent is doing, as the city shows it: one district each. `inactive` is an idle session left idle past the
+ * person's limit, which lounges at the pool (ADR 0067).
+ */
+export type CityStage = 'research' | 'execute' | 'delegate' | 'plan' | 'waiting' | 'idle' | 'inactive';
 
-/** The districts along the street, left to right. */
-export const CITY_STAGES: readonly CityStage[] = ['research', 'execute', 'delegate', 'plan', 'waiting', 'idle'];
+/** The districts along the street, left to right: the pool last, at the street's right end. */
+export const CITY_STAGES: readonly CityStage[] = [
+  'research',
+  'execute',
+  'delegate',
+  'plan',
+  'waiting',
+  'idle',
+  'inactive',
+];
 
 /** How long an agent must be doing something else before it walks away, so a burst of tool calls doesn't send it to and fro. */
 export const CITY_STAGE_DWELL_MS = 4000;
@@ -36,7 +47,7 @@ const TOOL_STAGES: Readonly<Record<string, CityStage>> = {
 };
 
 /** Stages an agent goes to at once, without waiting for them to hold: the ones the person most needs to see. */
-const URGENT_STAGES: ReadonlySet<CityStage> = new Set(['waiting', 'idle']);
+const URGENT_STAGES: ReadonlySet<CityStage> = new Set(['waiting', 'idle', 'inactive']);
 
 function toolStage(tool: string | null): CityStage | null {
   return tool === null ? null : (TOOL_STAGES[tool] ?? null);
@@ -96,8 +107,27 @@ export interface SettledStage {
 }
 
 /**
+ * A session's stage as every layout of the Agents view shows it: its city stage, except that an idle session whose
+ * last transcript event and start, whichever is later, are `inactiveAfterMs` or more before `now` is not active
+ * (ADR 0067), so a session just resumed on an old transcript isn't. With no limit, `null`, no session is.
+ */
+export function sessionStage(
+  session: Pick<AgentSession, 'record' | 'state' | 'activity' | 'subagents'>,
+  now: number,
+  inactiveAfterMs: number | null,
+): CityStage {
+  const stage = sessionCityStage(session);
+  if (stage !== 'idle' || inactiveAfterMs === null) return stage;
+  const { lastEventAt } = session.activity;
+  const { startedAt } = session.record;
+  if (lastEventAt === null && startedAt === null) return stage;
+  const idleSince = Math.max(lastEventAt ?? Number.NEGATIVE_INFINITY, startedAt ?? Number.NEGATIVE_INFINITY);
+  return now - idleSince >= inactiveAfterMs ? 'inactive' : stage;
+}
+
+/**
  * Moves an agent once it has been doing something other than its current stage for `CITY_STAGE_DWELL_MS`, to the
- * stage it is in by then, however often that changed meanwhile. Going to or leaving waiting or idle is at once:
+ * stage it is in by then, however often that changed meanwhile. Going to or leaving waiting, idle or not active is at once:
  * those are the changes the person most needs to see. Coming back to the current stage cancels the move.
  */
 export function settleCityStage(current: SettledStage, observed: CityStage, now: number): SettledStage {

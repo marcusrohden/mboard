@@ -1,24 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { profileOfAgent, type AgentProfile, type LocalDate, type Task, type TaskId } from '../../domain';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { profileOfAgent, sessionStage, type AgentProfile, type LocalDate, type Task, type TaskId } from '../../domain';
 import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { AgentChatDrawer } from '../agent-chat/AgentChatDrawer';
 import { useAgentStartChoices } from '../agent-chat/use-agent-start-choices';
 import { Button } from '../ui/Button';
 import { AgentsCity } from '../agent-city/AgentsCity';
-import { CITY_STAGE_WORDS } from '../agent-city/city-text';
 import { ACTIVE_CITY_THEME } from '../agent-city/themes';
 import { useAgentColours } from '../agent-city/use-agent-colours';
-import { AGENT_SHORTCUT_COUNT, agentShortcut } from '../shortcuts/keymap';
 import { useShortcuts } from '../shortcuts/shortcuts';
+import type { AgentLayoutProps } from './agent-layout';
+import { AgentCards } from './AgentCards';
 import { AgentSessionCard } from './AgentSessionCard';
 import { ColumnTasks } from './ColumnTasks';
-import { IdleAgentRow } from './IdleAgentRow';
-import { LiveAgents } from './LiveAgents';
 import { findSelectedAgent } from './selected-agent';
-import { countByStage, groupByStage } from './stage-groups';
-import { StageSummary, stageColourStyle, stageTitle } from './StageSummary';
+import { groupByStage } from './stage-groups';
 import { SubagentDetails } from './SubagentDetails';
 import { useAgentSessionActions } from './use-agent-session-actions';
+import { useInactiveAfter } from './inactive-after';
 import { useAgentsLayout, type AgentsLayout } from './use-agents-layout';
 import { useSettledStages } from './use-settled-stages';
 import { SHOW_ALL_AGENTS, useProfileFilter } from './use-profile-filter';
@@ -77,8 +75,9 @@ interface ShownChat {
  * what they are doing, or as cards grouped by what they are doing, waiting on the person first, under a bar and a count
  * of each stage (ADR 0047), remembered between launches. Each agent's profile is tagged beside its name, and a
  * filter, remembered too, shows every agent or one profile's (ADR 0061). Every layout, and the agents' keys, take
- * the agents shown in the cards' order. Each session keeps one colour in the city, the HQ and its chat; its card shows its stage's, and is ringed in its own while its chat is open. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
- * agent's details and Stop on top; Stop asks first (ADR 0037).
+ * the agents shown in the cards' order. Each session keeps one colour in the city, the HQ and its chat; its card shows its stage's. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
+ * agent's details and Stop on top; Stop asks first (ADR 0037). The view keeps which chat is open; each layout takes
+ * the same {@link AgentLayoutProps} and rings the open agent in its own colour (ADR 0065).
  */
 export function AgentsView({
   snapshot,
@@ -93,7 +92,13 @@ export function AgentsView({
   const { layout, setLayout } = useAgentsLayout();
   const actions = useAgentSessionActions(snapshot?.sessions);
   const { colours, hueOf } = useAgentColours(snapshot?.sessions, ACTIVE_CITY_THEME);
-  const stageOf = useSettledStages(snapshot?.sessions);
+  const { limitMs: inactiveAfterMs } = useInactiveAfter();
+  const snapshotNow = snapshot?.now ?? null;
+  const observedStageOf = useCallback(
+    (session: AgentSession) => sessionStage(session, snapshotNow ?? Date.now(), inactiveAfterMs),
+    [snapshotNow, inactiveAfterMs],
+  );
+  const stageOf = useSettledStages(snapshot?.sessions, observedStageOf);
   const choices = useAgentStartChoices();
   const { filter: storedFilter, setFilter } = useProfileFilter();
   const profiles = useMemo(() => choices?.profiles ?? [], [choices]);
@@ -146,26 +151,14 @@ export function AgentsView({
   useEffect(() => {
     if (chatRequest !== null) showChatFor(chatRequest.key, chatRequest.key, newAgentButton.current);
   }, [chatRequest, showChatFor]);
-  const sessionKeys = ordered.map((session) => session.key);
-  const showAgentAt = (index: number): void => {
-    const key = sessionKeys[index];
-    if (key !== undefined) openChat(key);
-  };
+  const sessionKeys = ordered.filter((session) => stageOf(session) !== 'inactive').map((session) => session.key);
   const showNextAgent = (): void => {
     if (sessionKeys.length === 0) return;
     const current = chat === null ? -1 : sessionKeys.indexOf(chat.key);
-    showAgentAt((current + 1) % sessionKeys.length);
+    const next = sessionKeys[(current + 1) % sessionKeys.length];
+    if (next !== undefined) openChat(next);
   };
-  useShortcuts(
-    [
-      ...Array.from({ length: AGENT_SHORTCUT_COUNT }, (_, index) => {
-        const id = agentShortcut(index + 1);
-        return id === null ? [] : [[id, () => showAgentAt(index)] as const];
-      }).flat(),
-      ['nextAgent', showNextAgent],
-    ],
-    !isTaskOpen,
-  );
+  useShortcuts([['nextAgent', showNextAgent]], !isTaskOpen);
   const closeChat = useCallback((key: string) => {
     setChat(null);
     const opener = chatOpener.current?.isConnected === true ? chatOpener.current : chatOpenerOf(key);
@@ -187,8 +180,7 @@ export function AgentsView({
     filteredProfile === null || allSessions.length === 0
       ? null
       : `No agents are running in ${filteredProfile.name}. Choose Show all to see the ${allSessions.length === 1 ? 'one' : allSessions.length} running elsewhere.`;
-  const shortcutOf = (session: AgentSession) => agentShortcut(sessionKeys.indexOf(session.key) + 1);
-  const selectAgent = (agentKey: string): void => {
+  const openAgent = (agentKey: string): void => {
     const picked = findSelectedAgent(sessions, agentKey);
     if (picked === null) return;
     openChat(picked.session.key, agentKey);
@@ -211,8 +203,8 @@ export function AgentsView({
       <Button
         className={styles.headingAction}
         shortcutHint="nextAgent"
-        disabled={sessions.length === 0}
-        title="Opens the next agent's chat, in the cards' order, wrapping round"
+        disabled={sessionKeys.length === 0}
+        title="Opens the next agent's chat, in the cards' order, wrapping round and skipping agents not active"
         onClick={showNextAgent}
       >
         Next agent
@@ -246,7 +238,8 @@ export function AgentsView({
     </>
   );
   const shownSession = chat === null ? undefined : allSessions.find((session) => session.key === chat.key);
-  const shownAgent = chat === null ? null : findSelectedAgent(allSessions, chat.agentKey);
+  const shownAgent =
+    chat === null ? null : (findSelectedAgent(allSessions, chat.agentKey) ?? findSelectedAgent(allSessions, chat.key));
   const chatDetails = shownSession !== undefined && (
     <>
       {shownAgent?.kind === 'subagent' && <SubagentDetails subagent={shownAgent.subagent} parent={shownSession} />}
@@ -261,82 +254,28 @@ export function AgentsView({
     </>
   );
 
+  const layoutProps: AgentLayoutProps = {
+    sessions,
+    open: shownAgent,
+    observedStageOf,
+    hueOf: (key) => hueOf(key) ?? ACTIVE_CITY_THEME.billboard.neon,
+    onOpen: openAgent,
+    profileOf: profileNameOf,
+    liveAgentsActions,
+    emptyNote,
+    children: columnTasksBox,
+  };
+  const cityProps = { ...layoutProps, containers: snapshot.containers, colours };
+  const layoutViews: Record<AgentsLayout, () => ReactNode> = {
+    city: () => <AgentsCity {...cityProps} scene="street" />,
+    hq: () => <AgentsCity {...cityProps} scene="hq" />,
+    cards: () => <AgentCards {...layoutProps} now={snapshot.now} stageOf={stageOf} actions={actions} />,
+  };
+
   return (
     <div className={styles.layout}>
       <div className={styles.view} data-scroll-container>
-        {layout !== 'cards' ? (
-          <AgentsCity
-            scene={layout === 'hq' ? 'hq' : 'street'}
-            sessions={sessions}
-            containers={snapshot.containers}
-            colours={colours}
-            hueOf={(key) => hueOf(key) ?? ACTIVE_CITY_THEME.billboard.neon}
-            selectedKey={chat === null ? null : shownAgent !== null ? chat.agentKey : chat.key}
-            onSelect={selectAgent}
-            liveAgentsActions={liveAgentsActions}
-            emptyNote={emptyNote}
-            profileOf={profileNameOf}
-          >
-            {columnTasksBox}
-          </AgentsCity>
-        ) : (
-          <div className={styles.sections}>
-            {columnTasksBox}
-            <LiveAgents count={sessions.length} emptyNote={emptyNote} actions={liveAgentsActions}>
-              <StageSummary counts={countByStage(sessions, stageOf)} />
-              <div className={styles.groups}>
-                {groups.map(({ stage, items }) => (
-                  <section key={stage} className={styles.group} aria-label={`${stageTitle(stage)}, ${items.length}`}>
-                    <div className={styles.groupHead} style={stageColourStyle(stage)} aria-hidden="true">
-                      <span className={styles.stage}>{CITY_STAGE_WORDS[stage]}</span>
-                      <span className={styles.groupCount}>{items.length}</span>
-                    </div>
-                    {stage === 'idle' ? (
-                      <div className={styles.idleRows}>
-                        {items.map((session) => (
-                          <IdleAgentRow
-                            key={session.key}
-                            session={session}
-                            now={snapshot.now}
-                            shortcut={shortcutOf(session)}
-                            stopProgress={actions.stopProgressOf(session)}
-                            onStop={(force) => actions.requestStop(session, force)}
-                            profile={profileNameOf(session.key)}
-                            onClearContext={() => actions.clearContext(session)}
-                            isClearing={actions.isClearing(session.key)}
-                            onChat={() => openChat(session.key)}
-                            isChatOpen={chat?.key === session.key}
-                            hue={hueOf(session.key)}
-                          />
-                        ))}
-                      </div>
-                    ) : (
-                      <div className={styles.grid}>
-                        {items.map((session) => (
-                          <AgentSessionCard
-                            key={session.key}
-                            shortcut={shortcutOf(session)}
-                            session={session}
-                            now={snapshot.now}
-                            stopProgress={actions.stopProgressOf(session)}
-                            stage={stage}
-                            onStop={(force) => actions.requestStop(session, force)}
-                            profile={profileNameOf(session.key)}
-                            onClearContext={() => actions.clearContext(session)}
-                            isClearing={actions.isClearing(session.key)}
-                            onChat={() => openChat(session.key)}
-                            isChatOpen={chat?.key === session.key}
-                            hue={hueOf(session.key)}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                ))}
-              </div>
-            </LiveAgents>
-          </div>
-        )}
+        {layoutViews[layout]()}
         {actions.confirmation}
       </div>
       <div ref={chatRef} className={styles.chat}>

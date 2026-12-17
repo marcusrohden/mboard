@@ -1,18 +1,19 @@
 import { useRef } from 'react';
+import type { CityStage } from '../../domain';
 import type { AgentSession } from '../../shared/contract';
 import { CITY_STAGE_WORDS } from '../agent-city/city-text';
-import { ariaShortcut, formatShortcut, type ShortcutId } from '../shortcuts/keymap';
 import { Button } from '../ui/Button';
 import { formatUptime, sessionName } from './agent-session-text';
+import { OPEN_AGENT_RING } from './agent-layout';
 import { agentEntryStyle, chatOpenerFor, StopControl, ProfileTag, type StopProgress } from './AgentSessionCard';
 import styles from './AgentsView.module.css';
 
 interface IdleAgentRowProps {
   session: AgentSession;
+  /** The resting stage the row shows: idle, or not active once idle past the person's limit (ADR 0067). */
+  stage: Extract<CityStage, 'idle' | 'inactive'>;
   now: number;
   stopProgress: StopProgress;
-  /** The key that opens its chat, ⌘1 to ⌘9 by its place in the Cards view (ADR 0039). */
-  shortcut: ShortcutId | null;
   onStop: (force: boolean) => void;
   /** Runs `/clear` in the session, for one in a terminal, which Herdr hosts. */
   onClearContext: () => void;
@@ -28,16 +29,16 @@ interface IdleAgentRowProps {
 }
 
 /**
- * An idle session in the Cards view, on one line (ADR 0047): its dot in the idle colour, its name, which opens its
+ * An idle or not active session in the Cards view, on one line (ADR 0047, ADR 0067): its dot in its stage's colour, its name, which opens its
  * chat as a click anywhere else on the row does, and its profile's tag (ADR 0061), how long it has run and its tool
  * calls, Clear context for a terminal session, and the bin that stops it. While its chat is open, the row is ringed
  * and tinted in the agent's own colour, the chat's.
  */
 export function IdleAgentRow({
   session,
+  stage,
   now,
   stopProgress,
-  shortcut,
   onStop,
   onClearContext,
   isClearing,
@@ -55,10 +56,10 @@ export function IdleAgentRow({
   ].filter((part) => part !== '');
   return (
     <article
-      className={styles.idleRow}
+      className={`${styles.idleRow} ${OPEN_AGENT_RING}`}
       data-opens-chat="true"
-      style={agentEntryStyle('idle', isChatOpen, hue)}
-      aria-label={`${name}, ${CITY_STAGE_WORDS.idle}`}
+      style={agentEntryStyle(stage, isChatOpen, hue)}
+      aria-label={`${name}, ${CITY_STAGE_WORDS[stage]}`}
       aria-current={isChatOpen || undefined}
       onClick={chatOpenerFor(onChat, nameRef)}
     >
@@ -68,18 +69,12 @@ export function IdleAgentRow({
         type="button"
         className={styles.titleButton}
         aria-label={`Chat with ${name}`}
-        aria-keyshortcuts={shortcut === null ? undefined : ariaShortcut(shortcut)}
         data-chat-opener={session.key}
         onClick={onChat}
       >
         {name}
       </button>
       {profile !== null && <ProfileTag name={profile} />}
-      {shortcut !== null && (
-        <kbd className={styles.agentKey} aria-hidden="true">
-          {formatShortcut(shortcut)}
-        </kbd>
-      )}
       <span className={styles.idleDetails}>{details.join(' · ')}</span>
       {session.record.entrypoint === 'cli' && (
         <Button
