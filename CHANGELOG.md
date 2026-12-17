@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.53.0](https://github.com/marcusrohden/mboard/compare/v0.52.0...v0.53.0) (2026-12-17)
+
+### Features
+
+* take Herdr's status for its agents and Claude Code's for the rest, as the one source of a stage ([#104](https://github.com/marcusrohden/mboard/pull/104)) ([fbbf5bd](https://github.com/marcusrohden/mboard/commit/fbbf5bd3279718a90159be8c1ae705a3626eb82d))
+
 ## [0.52.0](https://github.com/marcusrohden/mboard/compare/v0.51.0...v0.52.0) (2026-12-17)
 
 ### Features
