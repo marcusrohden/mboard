@@ -219,6 +219,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     entries: [],
     status: null,
     screen: null,
+    overlay: null,
     handoff: null,
     continuedAs: null,
     isHerdrAnswering: true,
@@ -618,6 +619,8 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     sendAgentChat: vi.fn(async () => undefined),
     interruptAgentChat: vi.fn(async () => undefined),
     answerAgentChat: vi.fn(async () => undefined),
+    pressAgentTerminalKey: vi.fn(async () => undefined),
+    typeIntoAgentTerminal: vi.fn(async () => undefined),
     commandAgentChat: vi.fn(async () => undefined),
     listAgentChatCommands: vi.fn(async (): Promise<SlashCommand[]> => []),
     setUpQuestionHook: vi.fn(

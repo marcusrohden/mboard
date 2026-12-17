@@ -475,6 +475,207 @@ export function promptPartOf(screen: string): string {
   return lines.slice(lastRule + 1).join('\n');
 }
 
+const MENU_BORDER = /^\s*(?:─{8,}|▔{8,})\s*$/u;
+/** The top border Claude Code draws over a menu that takes the input box's place. */
+const MENU_TOP_BORDER = /^\s*▔{8,}\s*$/u;
+/** The first row of the input box: its cursor, or `!` in bash mode. */
+const INPUT_ROW = /^\s*[❯>!]/u;
+/** What a menu shows when it has a search box to type into. */
+const SEARCH_BOX = /⌕|\btype to\b/iu;
+/** Ctrl chords never pressed in a terminal, whatever a hint says: they interrupt, quit or suspend Claude Code. */
+const DENIED_CHORDS: readonly string[] = ['ctrl+c', 'ctrl+d', 'ctrl+z'];
+/** The input box's own hints, which its mode line may show: cycling modes and interrupting a turn. */
+const INPUT_BOX_ACTIONS = /^(?:cycle|interrupt)\b/iu;
+/** The most characters the chat types into a menu at once, as into its search box (ADR 0068). */
+export const MAX_TERMINAL_TEXT_LENGTH = 200;
+/** A keys hint that closes or backs out of something, as a menu's does; the input box's says "esc to interrupt". */
+const BACK_OUT_HINT = /esc to\s+(?!interrupt)\w/i;
+/** The most lines a keys hint at the bottom of a menu wraps onto in a narrow pane. */
+const MAX_HINT_LINES = 3;
+/** The most lines of a menu with no border the drawer shows. */
+const MAX_MENU_LINES = 20;
+const HINT_SEGMENT = /^(.+?)\s+to\s+(.+)$/u;
+
+/**
+ * Whether Claude Code's input box is at the bottom of `screen`, as it is whenever Claude Code is at rest or working:
+ * a rule, the `❯` row (or `!` in bash mode) with any draft under it, even a draft holding a rule, a rule, then lines
+ * such as the status and mode lines, none a menu's keys hint. Anything else there, such as a menu a command opened
+ * or a question, is something else the terminal shows (ADR 0068).
+ */
+export function isInputBoxShownOn(screen: string): boolean {
+  const lines = filledLines(screen);
+  const rules = lines.flatMap((line, index) => (RULE.test(line) ? [index] : []));
+  const last = rules.at(-1);
+  if (last === undefined) return false;
+  const hasOpening = rules.slice(0, -1).some((rule) => INPUT_ROW.test(lines[rule + 1] ?? ''));
+  return hasOpening && !lines.slice(last + 1).some(isMenuHintLine);
+}
+
+/** Whether `line` is a menu's keys hint, or part of one that closes something, rather than the input box's own. */
+function isMenuHintLine(line: string): boolean {
+  if (BACK_OUT_HINT.test(line)) return true;
+  const hints = knownHintsIn(line.trim());
+  return hints !== null && hints.some(({ action }) => !INPUT_BOX_ACTIONS.test(action));
+}
+
+/** The keys the chat may press in a menu the terminal shows, besides typing: Claude Code's ctrl chords among them. */
+export const TERMINAL_NAMED_KEYS = [...CHAT_KEYS, 'left', 'right', 'shift+tab', 'space', 'backspace'] as const;
+export type TerminalKey = (typeof TERMINAL_NAMED_KEYS)[number] | `ctrl+${string}`;
+
+const CTRL_CHORD = /^ctrl\+[a-z]$/;
+
+/**
+ * Whether `value` is a key the chat may press in a menu: a named key, or Ctrl with a lower-case letter, but never one
+ * that interrupts, quits or suspends Claude Code.
+ */
+export function isTerminalKey(value: unknown): value is TerminalKey {
+  if (typeof value !== 'string' || DENIED_CHORDS.includes(value)) return false;
+  return (TERMINAL_NAMED_KEYS as readonly string[]).includes(value) || CTRL_CHORD.test(value);
+}
+
+/** A key a menu's keys hint offers, and what the hint says it does, such as `enter` to "resume". */
+export interface TerminalKeyHint {
+  key: TerminalKey;
+  action: string;
+}
+
+/**
+ * What the terminal shows in place of Claude Code's input box, as when a command such as `/resume` or `/model` opens a
+ * menu (ADR 0068): the menu's part of the screen, its keys hint and the keys that hint offers.
+ */
+export interface TerminalOverlay {
+  /** The whole screen it was read from, which an action sends back so main can check the menu still shows. */
+  screen: string;
+  /** The lines below the menu's top border, or the bottom of the screen when it draws none. */
+  part: string;
+  /** The menu's first line, such as "Resume session", which with its hint tells one menu from another. */
+  title: string;
+  /** The keys hint at the menu's bottom, on one line, or empty when it shows none the chat can read. */
+  hint: string;
+  /**
+   * A key for each hint the chat knows, then Esc if the hint didn't offer it; with no hint, only the arrows and Esc,
+   * which move and back out but pick nothing.
+   */
+  keys: TerminalKeyHint[];
+  /** Whether the menu shows a search box, the only place the chat types into a menu. */
+  canType: boolean;
+}
+
+const KEY_NAMES: Readonly<Record<string, TerminalKey>> = {
+  '↑': 'up',
+  '↓': 'down',
+  '←': 'left',
+  '→': 'right',
+  up: 'up',
+  down: 'down',
+  left: 'left',
+  right: 'right',
+  enter: 'enter',
+  return: 'enter',
+  '⏎': 'enter',
+  esc: 'esc',
+  escape: 'esc',
+  tab: 'tab',
+  'shift+tab': 'shift+tab',
+  space: 'space',
+  backspace: 'backspace',
+};
+
+const MOVING_KEYS: readonly TerminalKeyHint[] = [
+  { key: 'up', action: 'move up' },
+  { key: 'down', action: 'move down' },
+  { key: 'left', action: 'move left' },
+  { key: 'right', action: 'move right' },
+  { key: 'esc', action: 'close' },
+];
+
+/** The keys a hint's key part names, such as `↑/↓` or `ctrl+a`, leaving out any the chat doesn't know. */
+function keysNamedBy(keyPart: string): TerminalKey[] {
+  return keyPart
+    .toLowerCase()
+    .split('/')
+    .flatMap((piece) => (/^[↑↓←→]+$/u.test(piece) ? [...piece] : [piece.trim()]))
+    .flatMap((name) => {
+      const named = KEY_NAMES[name];
+      if (named !== undefined) return [named];
+      return isTerminalKey(name) && (CTRL_CHORD.test(name) || /^[1-9]$/.test(name)) ? [name] : [];
+    });
+}
+
+/** The key hints in `text`, a keys hint on one line, or `null` when any `·`-separated part of it isn't "key to do". */
+function hintsIn(text: string): TerminalKeyHint[] | null {
+  const segments = text
+    .split(/\s*·\s*/u)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment !== '');
+  if (segments.length === 0) return null;
+  const hints: TerminalKeyHint[] = [];
+  for (const segment of segments) {
+    const match = HINT_SEGMENT.exec(segment);
+    if (match === null) return null;
+    const [, keyPart = '', action = ''] = match;
+    for (const key of keysNamedBy(keyPart)) hints.push({ key, action: action.trim() });
+  }
+  return hints;
+}
+
+/** The key hints `text` offers, or `null` when it isn't a keys hint naming at least one key the chat knows. */
+function knownHintsIn(text: string): TerminalKeyHint[] | null {
+  const hints = hintsIn(text);
+  return hints !== null && hints.length > 0 ? hints : null;
+}
+
+/**
+ * The keys hint at the bottom of `lines` and the keys it offers. It takes the fewest bottom lines that make a hint,
+ * as when a narrow pane wraps one mid-hint, then each line above that is a hint on its own, as when it wraps between
+ * hints, so a row of the menu just above it is never taken for part of it.
+ */
+function keysHintOf(lines: readonly string[]): { hint: string; keys: TerminalKeyHint[] } {
+  const joined = (count: number): string =>
+    lines
+      .slice(-count)
+      .map((line) => line.trim())
+      .join(' ');
+  const most = Math.min(MAX_HINT_LINES, lines.length);
+  let count = 1;
+  while (count <= most && knownHintsIn(joined(count)) === null) count += 1;
+  if (count > most) return { hint: '', keys: [...MOVING_KEYS] };
+  while (
+    count < most &&
+    knownHintsIn(lines.at(-count - 1) ?? '') !== null &&
+    knownHintsIn(joined(count + 1)) !== null
+  ) {
+    count += 1;
+  }
+  const hints = knownHintsIn(joined(count)) ?? [];
+  const keys = hints.filter((hinted, index) => hints.findIndex(({ key }) => key === hinted.key) === index);
+  const withEsc = keys.some(({ key }) => key === 'esc') ? keys : [...keys, { key: 'esc' as const, action: 'close' }];
+  return { hint: joined(count), keys: withEsc };
+}
+
+/**
+ * The menu the terminal shows in place of Claude Code's input box on `screen` (ADR 0068), whatever its shape: the
+ * input box is missing, and the menu says so itself, by the top border Claude Code draws over it or a keys hint at
+ * its bottom naming keys the chat knows. `null` while the input box shows, at a question or permission prompt, in an
+ * empty read, and on any screen without that evidence, so a screen the chat can't read never locks the reply box.
+ */
+export function terminalOverlayOf(screen: string): TerminalOverlay | null {
+  const lines = filledLines(screen);
+  if (lines.length === 0 || isInputBoxShownOn(screen) || isPromptShownOn(screen)) return null;
+  const border = lines.findLastIndex((line) => MENU_BORDER.test(line));
+  const menu = border >= 0 && border < lines.length - 1 ? lines.slice(border + 1) : lines.slice(-MAX_MENU_LINES);
+  const { hint, keys } = keysHintOf(menu);
+  if (hint === '' && !lines.some((line) => MENU_TOP_BORDER.test(line))) return null;
+  return {
+    screen,
+    part: menu.join('\n'),
+    title: menu[0]?.trim() ?? '',
+    hint,
+    keys,
+    canType: menu.some((line) => SEARCH_BOX.test(line)),
+  };
+}
+
 /** The digit keys that pick each of a prompt's rows, one per row the `screen` shows. */
 export function promptDigitKeys(screen: string): ChatKey[] {
   return CHAT_KEYS.filter((key) => /^[1-9]$/.test(key)).slice(0, promptRowCount(screen));
@@ -495,6 +696,8 @@ export interface AgentChatSnapshot {
   status: HerdrAgentStatus | null;
   /** What the session's terminal shows while it is blocked, so the person can answer from mboard. */
   screen: string | null;
+  /** The menu the session's terminal shows in place of the input box while Claude is at rest (ADR 0068), or `null`. */
+  overlay: TerminalOverlay | null;
   handoff: HandoffStage | null;
   /** The session the conversation goes on in after a clear or a handoff, once its pane runs a new one. */
   continuedAs: string | null;

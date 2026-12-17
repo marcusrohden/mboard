@@ -5,7 +5,10 @@ import {
   foldChat,
   handoffNoteOf,
   hasControlCharacters,
+  isInputBoxShownOn,
   isPromptShownOn,
+  isTerminalKey,
+  terminalOverlayOf,
   openQuestionsOf,
   promptPartOf,
   shownQuestionOf,
@@ -595,5 +598,163 @@ describe('promptPartOf', () => {
     expect(promptPartOf(QUESTION_PANE)).toContain('Should the tie bars stay flat?');
     expect(promptPartOf(QUESTION_PANE)).not.toContain('Asking about the ties');
     expect(promptPartOf(`Other text\n${QUESTION_PANE}`)).toBe(promptPartOf(QUESTION_PANE));
+  });
+});
+
+/** Claude Code 2.1.347's `/resume` picker filling the bottom of a pane, as Herdr read it while it said idle. */
+const RESUME_PICKER_PANE = [
+  '❯ /clear',
+  '▔'.repeat(60),
+  '  Resume session',
+  '  ⌕ type to search',
+  '    BSA',
+  '  ❯ Career pathways ERD session 10',
+  '    52 minutes ago · HEAD · 1.2MB',
+  '    BSA project root workspace',
+  '    3 hours ago · HEAD · 2.7MB',
+  '    /clear',
+  '    1 day ago · HEAD · 2.6KB',
+  '  ↑/↓ to navigate · space to preview · enter to resume · ctrl+a to show all projects · ctrl+b to only show current branch · ctrl+r to rename · esc to close',
+].join('\n');
+
+/** An idle Claude Code 2.1.347 pane, as Herdr read it, with a notice above its input box. */
+const IDLE_PANE = [
+  '  I added a comment with the PR link to the board task and left it in In progress.',
+  '✻ Churned for 4h 29m 45s · done 5:52 PM',
+  '                         new task? /clear to save 324.8k tokens · ✔ Update installed · /restart to apply',
+  '─'.repeat(60),
+  '❯ merge the PR',
+  '─'.repeat(60),
+  '  Opus 5.5 | [██████░░░░░░░░░░░░░░] 32% | 7d: 13%',
+  '  ⏵⏵ auto mode on (shift+tab to cycle) · PR #17 · ← 1 agent',
+].join('\n');
+
+describe('isInputBoxShownOn', () => {
+  it('sees Claude Code’s input box at the bottom of the screen, idle or working, with or without a draft', () => {
+    expect(isInputBoxShownOn(IDLE_PANE)).toBe(true);
+    expect(isInputBoxShownOn(IDLE_PANE_WITH_DRAFT)).toBe(true);
+    expect(isInputBoxShownOn(WORKING_PANE)).toBe(true);
+    expect(isInputBoxShownOn(`${IDLE_PANE}\n\n  `)).toBe(true);
+  });
+
+  it('sees it with a draft of several lines', () => {
+    const draft = IDLE_PANE.replace('❯ merge the PR', '❯ merge the PR\n  and then\n  tidy up');
+    expect(isInputBoxShownOn(draft)).toBe(true);
+  });
+
+  it('sees it in bash mode, with a rule in the draft, and under however many status lines', () => {
+    expect(isInputBoxShownOn(IDLE_PANE.replace('❯ merge the PR', '! ls -la'))).toBe(true);
+    expect(isInputBoxShownOn(IDLE_PANE.replace('❯ merge the PR', `❯ notes\n${'─'.repeat(20)}\n  more`))).toBe(true);
+    const tall = `${IDLE_PANE}\n  line three\n  line four\n  line five\n  /resume   Resume a conversation`;
+    expect(isInputBoxShownOn(tall)).toBe(true);
+  });
+
+  it('sees none under a menu, a question or a menu’s hint drawn below it, nor in an empty read', () => {
+    expect(isInputBoxShownOn(RESUME_PICKER_PANE)).toBe(false);
+    expect(isInputBoxShownOn(QUESTION_PANE)).toBe(false);
+    expect(isInputBoxShownOn(CALL_A_SCREEN)).toBe(false);
+    expect(isInputBoxShownOn(`${IDLE_PANE}\n  enter to confirm · esc to close`)).toBe(false);
+    const between = ['─'.repeat(60), '❯ Opus', '  Sonnet', '─'.repeat(60), '  enter to select · tab to switch'];
+    expect(isInputBoxShownOn(between.join('\n'))).toBe(false);
+    expect(isInputBoxShownOn('')).toBe(false);
+  });
+});
+
+describe('terminalOverlayOf', () => {
+  it('reads a menu in place of the input box, with a key for each hint at its bottom', () => {
+    const overlay = terminalOverlayOf(RESUME_PICKER_PANE);
+    expect(overlay?.part.split('\n')[0]).toBe('  Resume session');
+    expect(overlay?.title).toBe('Resume session');
+    expect(overlay?.canType).toBe(true);
+    expect(overlay?.part).not.toContain('▔');
+    expect(overlay?.hint).toContain('esc to close');
+    expect(overlay?.keys).toEqual([
+      { key: 'up', action: 'navigate' },
+      { key: 'down', action: 'navigate' },
+      { key: 'space', action: 'preview' },
+      { key: 'enter', action: 'resume' },
+      { key: 'ctrl+a', action: 'show all projects' },
+      { key: 'ctrl+b', action: 'only show current branch' },
+      { key: 'ctrl+r', action: 'rename' },
+      { key: 'esc', action: 'close' },
+    ]);
+  });
+
+  it('reads a hint wrapped onto two lines by a narrow pane', () => {
+    const wrapped = RESUME_PICKER_PANE.replace(' · ctrl+r to rename', '\n  · ctrl+r to rename');
+    expect(terminalOverlayOf(wrapped)?.keys.map(({ key }) => key)).toContain('ctrl+r');
+    const midHint = RESUME_PICKER_PANE.replace('esc to close', 'esc to\n  close');
+    expect(terminalOverlayOf(midHint)?.keys.at(-1)).toEqual({ key: 'esc', action: 'close' });
+  });
+
+  it('never takes a row of the menu just above the hint for part of it', () => {
+    const short = ['▔'.repeat(60), '  Resume session', '  ⌕ type to search', '  ❯ Career pathways ERD session 10'];
+    const overlay = terminalOverlayOf([...short, '  ↑/↓ to navigate · enter to resume · esc to close'].join('\n'));
+    expect(overlay?.hint).toBe('↑/↓ to navigate · enter to resume · esc to close');
+    expect(overlay?.keys.map(({ key }) => key)).toEqual(['up', 'down', 'enter', 'esc']);
+  });
+
+  it('adds Esc when the hint doesn’t offer it, since Esc always backs out', () => {
+    const noEsc = RESUME_PICKER_PANE.replace(' · esc to close', '');
+    expect(terminalOverlayOf(noEsc)?.keys.at(-1)).toEqual({ key: 'esc', action: 'close' });
+  });
+
+  it('leaves out hints whose keys it doesn’t know, and doesn’t take a line of the menu for one', () => {
+    const odd = RESUME_PICKER_PANE.replace('ctrl+r to rename', 'alt+f4 to vanish · F2 to rename');
+    const keys = terminalOverlayOf(odd)?.keys.map(({ key }) => key);
+    expect(keys).not.toContain('ctrl+r');
+    expect(keys?.some((key) => key.includes('alt') || key.includes('f'))).toBe(false);
+    const listed = RESUME_PICKER_PANE.replace('    /clear', '    Go to the settings');
+    expect(terminalOverlayOf(listed)?.keys).toHaveLength(8);
+  });
+
+  it('offers only the arrows and Esc, and no typing, under a menu’s border with no hint it can read', () => {
+    const overlay = terminalOverlayOf(`${'▔'.repeat(60)}\n  Pick a theme\n  ❯ Dark\n    Light`);
+    expect(overlay?.hint).toBe('');
+    expect(overlay?.keys.map(({ key }) => key)).toEqual(['up', 'down', 'left', 'right', 'esc']);
+    expect(overlay?.part).toBe('  Pick a theme\n  ❯ Dark\n    Light');
+    expect(overlay?.canType).toBe(false);
+  });
+
+  it('never offers a chord that interrupts, quits or suspends Claude Code', () => {
+    const risky = RESUME_PICKER_PANE.replace('ctrl+r to rename', 'ctrl+c to quit · ctrl+d to exit · ctrl+z to suspend');
+    expect(terminalOverlayOf(risky)?.keys.map(({ key }) => key)).not.toContain('ctrl+c');
+    expect(terminalOverlayOf(risky)?.keys.some(({ key }) => ['ctrl+d', 'ctrl+z'].includes(key))).toBe(false);
+  });
+
+  it('sees no menu at the input box, at a question, nor on a screen that doesn’t show one', () => {
+    expect(terminalOverlayOf(IDLE_PANE)).toBeNull();
+    expect(terminalOverlayOf(WORKING_PANE)).toBeNull();
+    expect(terminalOverlayOf(QUESTION_PANE)).toBeNull();
+    expect(terminalOverlayOf(CALL_A_SCREEN)).toBeNull();
+    expect(terminalOverlayOf('  \n ')).toBeNull();
+    expect(terminalOverlayOf('{}')).toBeNull();
+    expect(terminalOverlayOf('  Pick a theme\n  ❯ Dark\n    Light')).toBeNull();
+    expect(terminalOverlayOf(IDLE_PANE.replace('❯ merge the PR', '> merge the PR'))).toBeNull();
+  });
+});
+
+describe('isTerminalKey', () => {
+  it('takes the keys the chat may press in a menu, and nothing else', () => {
+    for (const key of ['esc', 'space', 'left', 'shift+tab', 'backspace', 'ctrl+a', 'ctrl+r', '7']) {
+      expect(isTerminalKey(key)).toBe(true);
+    }
+    for (const key of [
+      'ctrl+c',
+      'ctrl+d',
+      'ctrl+z',
+      'ctrl+',
+      'ctrl+ab',
+      'ctrl+A',
+      'alt+x',
+      'f1',
+      'escape',
+      '0',
+      '',
+      3,
+      null,
+    ]) {
+      expect(isTerminalKey(key)).toBe(false);
+    }
   });
 });

@@ -27,6 +27,8 @@ import {
   readChatImage,
   readChatKeys,
   readChatScreen,
+  readTerminalKey,
+  readTerminalText,
   readAgentStartRequest,
   readChatText,
   readAgentSettings,
@@ -286,6 +288,14 @@ function agentChatHandlers({ agentChat, chatImages }: InvokeHandlerDependencies)
     answerAgentChat: async (...args: unknown[]) => {
       const [key, keys, shown] = expectArguments(args, 3);
       await agentChat.answer(readAgentSessionKey(key), readChatKeys(keys), readChatScreen(shown));
+    },
+    pressAgentTerminalKey: async (...args: unknown[]) => {
+      const [key, terminalKey, shown] = expectArguments(args, 3);
+      await agentChat.pressTerminalKey(readAgentSessionKey(key), readTerminalKey(terminalKey), readChatScreen(shown));
+    },
+    typeIntoAgentTerminal: async (...args: unknown[]) => {
+      const [key, text, shown] = expectArguments(args, 3);
+      await agentChat.typeIntoTerminal(readAgentSessionKey(key), readTerminalText(text), readChatScreen(shown));
     },
     commandAgentChat: async (...args: unknown[]) => {
       const [key, command] = expectArguments(args, 2);

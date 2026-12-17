@@ -10,6 +10,15 @@ const SESSION_ID = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff';
 
 test.use({ board: { tasks: [{ title: 'Write brief', status: 'To do', order: 1 }] } });
 
+/** The bottom of an idle Claude Code pane, its input box empty, as Herdr reads it. */
+const IDLE_PANE = [
+  '─'.repeat(60),
+  '❯',
+  '─'.repeat(60),
+  '  Opus 5.5 | 9%',
+  '  ⏵⏵ auto mode on (shift+tab to cycle)',
+].join('\n');
+
 let folder: string;
 let child: ChildProcess;
 let transcript: string;
@@ -17,7 +26,7 @@ let typedLog: string;
 let herdr: string;
 
 /**
- * A stand-in for Herdr: one pane running the session, idle. `agent prompt` writes what it was given to a log and
+ * A stand-in for Herdr: one pane running the session, idle, its input box on screen. `agent prompt` writes what it was given to a log and
  * appends it to the transcript as Claude Code records a paste, which is how Herdr types, so the drawer sees the
  * message arrive.
  */
@@ -34,6 +43,7 @@ const args = process.argv.slice(2);
 const agent = ${JSON.stringify(agent)};
 if (args[0] === 'agent' && args[1] === 'list') console.log(JSON.stringify({ result: { agents: [agent] } }));
 else if (args[0] === 'agent' && args[1] === 'get') console.log(JSON.stringify({ result: { agent } }));
+else if (args[0] === 'agent' && args[1] === 'read') process.stdout.write(${JSON.stringify(IDLE_PANE)});
 else if (args[0] === 'agent' && args[1] === 'prompt') {
   const [, , , text, ...extra] = args;
   if (extra.length > 0) {

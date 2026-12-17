@@ -32,6 +32,7 @@ import type {
   AgentSessionsSnapshot,
   ChatCommand,
   ChatKey,
+  TerminalKey,
   QuestionAnswerRequest,
   QuestionHookSetup,
   SlashCommand,
@@ -449,6 +450,10 @@ export interface AgentChat {
   send(key: string, text: string): Promise<void>;
   interrupt(key: string): Promise<void>;
   answer(key: string, keys: readonly ChatKey[], shown: string): Promise<void>;
+  /** @throws Error with a user-presentable message when the menu doesn't show or doesn't offer the key (ADR 0068). */
+  pressTerminalKey(key: string, terminalKey: TerminalKey, shown: string): Promise<void>;
+  /** @throws Error with a user-presentable message when the text can't be typed into the menu (ADR 0068). */
+  typeIntoTerminal(key: string, text: string, shown: string): Promise<void>;
   /** @throws Error with a user-presentable message when the question can't be answered from the chat now. */
   answerQuestion(key: string, request: QuestionAnswerRequest): Promise<void>;
   command(key: string, command: ChatCommand): Promise<void>;

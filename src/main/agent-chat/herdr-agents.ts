@@ -1,4 +1,4 @@
-import type { ChatKey, HerdrAgentStatus } from '../../domain';
+import type { HerdrAgentStatus, TerminalKey } from '../../domain';
 import { HerdrCommandError, type RunHerdr } from '../agent-sessions/herdr';
 
 /** A coding agent Herdr sees in one of its panes. */
@@ -86,7 +86,7 @@ export class HerdrAgents {
   }
 
   /** Presses `keys` in the agent's terminal, one after another. */
-  async sendKeys(paneId: string, keys: readonly ChatKey[]): Promise<void> {
+  async sendKeys(paneId: string, keys: readonly TerminalKey[]): Promise<void> {
     await this.#run(['agent', 'send-keys', paneId, ...keys]);
   }
 

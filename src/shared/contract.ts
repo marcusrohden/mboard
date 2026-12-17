@@ -11,6 +11,7 @@ import type {
   AgentSettings,
   ChatCommand,
   ChatKey,
+  TerminalKey,
   LocalDate,
   LocalDateTime,
   QuestionAnswerRequest,
@@ -51,6 +52,9 @@ export type {
   ChatCommand,
   ChatEntry,
   ChatKey,
+  TerminalKey,
+  TerminalKeyHint,
+  TerminalOverlay,
   ChatQuestion,
   ChatQuestionAnswer,
   ChatQuestionEntry,
@@ -299,6 +303,13 @@ export interface MboardInvokeApi {
    * `shown`, the screen the person answered.
    */
   answerAgentChat(key: string, keys: ChatKey[], shown: string): Promise<void>;
+  /**
+   * Presses `terminalKey` in the menu the session's terminal shows in place of its input box (ADR 0068), only while
+   * the terminal still shows the menu on `shown` and that menu offers the key.
+   */
+  pressAgentTerminalKey(key: string, terminalKey: TerminalKey, shown: string): Promise<void>;
+  /** Types one line into the menu the session's terminal shows, as into its search box, while it still shows `shown`. */
+  typeIntoAgentTerminal(key: string, text: string, shown: string): Promise<void>;
   /** Compacts or clears the session, or hands off to a fresh session and clears this one. */
   commandAgentChat(key: string, command: ChatCommand): Promise<void>;
   /**
@@ -502,6 +513,8 @@ export const IPC = {
     sendAgentChat: 'chat:sendAgentChat',
     interruptAgentChat: 'chat:interruptAgentChat',
     answerAgentChat: 'chat:answerAgentChat',
+    pressAgentTerminalKey: 'chat:pressAgentTerminalKey',
+    typeIntoAgentTerminal: 'chat:typeIntoAgentTerminal',
     commandAgentChat: 'chat:commandAgentChat',
     answerAgentQuestion: 'chat:answerAgentQuestion',
     saveChatImage: 'chat:saveChatImage',
