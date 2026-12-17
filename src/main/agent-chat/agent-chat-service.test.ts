@@ -2022,19 +2022,23 @@ describe('AgentChatService with a menu open in the terminal (ADR 0068)', () => {
     chat.close();
   });
 
-  it('presses nothing in the terminal while Claude waits or works', async () => {
-    for (const [status, message] of [
-      ['blocked', ChatMessage.blocked],
-      ['working', ChatMessage.busy],
-    ] as const) {
-      const { fake } = withMenu();
-      fake.pane.status = status;
-      const chat = createService(fake);
-      await expect(chat.pressTerminalKey(KEY(), 'enter', RESUME_SCREEN)).rejects.toThrow(message);
-      await expect(chat.typeIntoTerminal(KEY(), 'BSA', RESUME_SCREEN)).rejects.toThrow(message);
-      expect(fake.pressed).toEqual([]);
-      chat.close();
-    }
+  it('presses nothing in a menu while Claude waits, and only moves or backs out while it works (ADR 0069)', async () => {
+    const waiting = withMenu();
+    waiting.fake.pane.status = 'blocked';
+    const chat = createService(waiting.fake);
+    await expect(chat.pressTerminalKey(KEY(), 'enter', RESUME_SCREEN)).rejects.toThrow(ChatMessage.blocked);
+    await expect(chat.typeIntoTerminal(KEY(), 'BSA', RESUME_SCREEN)).rejects.toThrow(ChatMessage.blocked);
+    expect(waiting.fake.pressed).toEqual([]);
+    chat.close();
+
+    const working = withMenu();
+    working.fake.pane.status = 'working';
+    const busy = createService(working.fake);
+    await expect(busy.pressTerminalKey(KEY(), 'enter', RESUME_SCREEN)).rejects.toThrow(ChatMessage.keyNotOffered);
+    await expect(busy.typeIntoTerminal(KEY(), 'BSA', RESUME_SCREEN)).rejects.toThrow(ChatMessage.terminalNoTyping);
+    await busy.pressTerminalKey(KEY(), 'esc', RESUME_SCREEN);
+    expect(working.fake.pressed).toEqual([['esc']]);
+    busy.close();
   });
 
   it('types nothing into a menu without a search box, where letters and digits can pick a row', async () => {
@@ -2114,6 +2118,202 @@ describe('AgentChatService with a menu open in the terminal (ADR 0068)', () => {
     fake.terminal.screen = IDLE_SCREEN;
     await expect(chat.typeIntoTerminal(KEY(), 'career', RESUME_SCREEN)).rejects.toThrow(ChatMessage.menuGone);
 
+    expect(fake.pressed).toEqual([]);
+    chat.close();
+  });
+});
+
+describe('AgentChatService with a screen it doesn’t recognise (ADR 0069)', () => {
+  const VIM_SCREEN = ['fix the build', '~', '~', '~', '"notes.txt" 1L, 14B'].join('\n');
+  const MENU_SCREEN = `${'▔'.repeat(60)}\n  Select model\n  ❯ 1. Opus\n  enter to confirm · esc to exit`;
+
+  function showing(screen: string, status: HerdrAgentStatus = 'idle') {
+    const fake = fakeHerdr(status);
+    fake.terminal.screen = screen;
+    let reads = 0;
+    const read = fake.herdr.screen;
+    fake.herdr.screen = async () => {
+      reads++;
+      return read();
+    };
+    return { fake, reads: () => reads };
+  }
+
+  /** Watches the session for two polls, as the drawer does once it shows, so a screen read twice can show. */
+  async function watchTwice(chat: AgentChatService): Promise<AgentChatSnapshot> {
+    await chat.watch(KEY());
+    return chat.watch(KEY());
+  }
+
+  it('shows the terminal once two reads in a row show it, offering the keypad and typing at rest', async () => {
+    for (const status of ['idle', 'done'] as const) {
+      const { fake } = showing(VIM_SCREEN, status);
+      const chat = createService(fake);
+      expect((await chat.watch(KEY())).fallback).toBeNull();
+      const { fallback } = await chat.watch(KEY());
+      expect(fallback).toMatchObject({ screen: VIM_SCREEN, canType: true });
+      expect(fallback?.keys).toContain('enter');
+      chat.close();
+    }
+  });
+
+  it('offers only the arrows and Esc, and no typing, while Claude works, a menu among what it shows', async () => {
+    for (const screen of [VIM_SCREEN, MENU_SCREEN]) {
+      const { fake } = showing(screen, 'working');
+      const chat = createService(fake);
+      const { fallback, overlay } = await watchTwice(chat);
+      expect(overlay).toBeNull();
+      expect(fallback).toMatchObject({ keys: ['up', 'down', 'left', 'right', 'esc'], canType: false });
+      chat.close();
+    }
+  });
+
+  it('offers only Esc on an open question of the session, whatever Herdr says', async () => {
+    const question = questionScreen('Which layout?', ['City', 'HQ']).replace('esc to cancel', 'esc to cancel · more');
+    await appendFile(transcript, askLine('Which layout?', ['City', 'HQ']));
+    const { fake } = showing(question);
+    const chat = createService(fake);
+
+    expect((await watchTwice(chat)).fallback).toMatchObject({ keys: ['esc'], canType: false });
+    await expect(chat.pressTerminalKey(KEY(), 'enter', question)).rejects.toThrow(ChatMessage.keyNotOffered);
+    await expect(chat.typeIntoTerminal(KEY(), '2', question)).rejects.toThrow(ChatMessage.terminalNoTyping);
+    expect(fake.pressed).toEqual([]);
+    chat.close();
+  });
+
+  it('shows nothing of it at the input box, at a menu at rest, or while Claude waits', async () => {
+    for (const screen of [IDLE_SCREEN, MENU_SCREEN]) {
+      const { fake } = showing(screen);
+      const chat = createService(fake);
+      expect((await watchTwice(chat)).fallback).toBeNull();
+      chat.close();
+    }
+    const { fake } = showing(VIM_SCREEN, 'blocked');
+    const chat = createService(fake);
+    expect(await watchTwice(chat)).toMatchObject({ status: 'blocked', screen: VIM_SCREEN, fallback: null });
+    chat.close();
+  });
+
+  it('reads the terminal every few seconds while Claude works, and at every poll while it shows something else', async () => {
+    const { fake, reads } = showing(WORKING_SCREEN, 'working');
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    elapsed += 10_000;
+    await chat.poll();
+    elapsed += 1000;
+    await chat.poll();
+    expect(reads()).toBe(2);
+
+    fake.terminal.screen = VIM_SCREEN;
+    elapsed += 4000;
+    await chat.poll();
+    elapsed += 1000;
+    await chat.poll();
+    expect(reads()).toBe(4);
+    chat.close();
+  });
+
+  it('drops the screen when a read fails while Claude works, rather than show it stale', async () => {
+    const { fake } = showing(VIM_SCREEN, 'working');
+    const chat = createService(fake);
+    await watchTwice(chat);
+    fake.herdr.screen = async () => {
+      throw new HerdrCommandError('timeout');
+    };
+
+    expect((await chat.watch(KEY())).fallback).toBeNull();
+    chat.close();
+  });
+
+  it('presses a key it offers and types a line at rest, while the very screen seen still shows', async () => {
+    const { fake } = showing(VIM_SCREEN);
+    const chat = createService(fake);
+
+    await chat.pressTerminalKey(KEY(), 'esc', VIM_SCREEN);
+    await chat.typeIntoTerminal(KEY(), ':wq', VIM_SCREEN);
+    await chat.pressTerminalKey(KEY(), 'enter', VIM_SCREEN);
+
+    expect(fake.pressed).toEqual([['esc'], ['text::wq'], ['enter']]);
+    chat.close();
+  });
+
+  it('neither picks nor types while Claude works, so nothing lands in an input box it doesn’t know', async () => {
+    const { fake } = showing(VIM_SCREEN, 'working');
+    const chat = createService(fake);
+
+    await expect(chat.pressTerminalKey(KEY(), 'enter', VIM_SCREEN)).rejects.toThrow(ChatMessage.keyNotOffered);
+    await expect(chat.typeIntoTerminal(KEY(), 'hello', VIM_SCREEN)).rejects.toThrow(ChatMessage.terminalNoTyping);
+    await chat.pressTerminalKey(KEY(), 'down', VIM_SCREEN);
+
+    expect(fake.pressed).toEqual([['down']]);
+    chat.close();
+  });
+
+  it('presses nothing off the keypad, on a screen changed in any way, once the input box is back, or while Claude waits', async () => {
+    const { fake } = showing(VIM_SCREEN);
+    const chat = createService(fake);
+
+    await expect(chat.pressTerminalKey(KEY(), 'ctrl+a', VIM_SCREEN)).rejects.toThrow(ChatMessage.keyNotOffered);
+    fake.terminal.screen = VIM_SCREEN.replace('1L', '2L');
+    await expect(chat.pressTerminalKey(KEY(), 'enter', VIM_SCREEN)).rejects.toThrow(ChatMessage.terminalChanged);
+    fake.terminal.screen = IDLE_SCREEN;
+    await expect(chat.typeIntoTerminal(KEY(), 'hello', VIM_SCREEN)).rejects.toThrow(ChatMessage.terminalBack);
+    fake.terminal.screen = VIM_SCREEN;
+    fake.pane.status = 'blocked';
+    await expect(chat.pressTerminalKey(KEY(), 'enter', VIM_SCREEN)).rejects.toThrow(ChatMessage.blocked);
+    await expect(chat.pressTerminalKey(KEY(), 'enter', IDLE_SCREEN)).rejects.toThrow(ChatMessage.menuGone);
+
+    expect(fake.pressed).toEqual([]);
+    chat.close();
+  });
+
+  it('waits for two reads of it in a row, whatever showed before: a menu, a prompt Claude waited at, or no read', async () => {
+    const { fake } = showing(MENU_SCREEN);
+    const chat = createService(fake);
+    await watchTwice(chat);
+    fake.terminal.screen = VIM_SCREEN;
+    expect((await chat.watch(KEY())).fallback).toBeNull();
+    expect((await chat.watch(KEY())).fallback).not.toBeNull();
+
+    fake.pane.status = 'blocked';
+    await watchTwice(chat);
+    fake.pane.status = 'idle';
+    expect((await chat.watch(KEY())).fallback).toBeNull();
+    chat.close();
+  });
+
+  it('presses Esc on the prompt it offers only Esc on', async () => {
+    const question = questionScreen('Which layout?', ['City', 'HQ']).replace('esc to cancel', 'esc to cancel · more');
+    await appendFile(transcript, askLine('Which layout?', ['City', 'HQ']));
+    const { fake } = showing(question, 'working');
+    const chat = createService(fake);
+    await watchTwice(chat);
+
+    await chat.pressTerminalKey(KEY(), 'esc', question);
+
+    expect(fake.pressed).toEqual([['esc']]);
+    chat.close();
+  });
+
+  it('types no message into it while Claude works', async () => {
+    const { fake } = showing(VIM_SCREEN, 'working');
+    const chat = createService(fake);
+
+    await expect(chat.send(KEY(), 'hello')).rejects.toThrow(ChatMessage.terminalBusy);
+
+    expect(fake.typed).toEqual([]);
+    chat.close();
+  });
+
+  it('shows nothing of it and presses nothing during a handoff', async () => {
+    const { fake } = showing(IDLE_SCREEN);
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    await chat.command(KEY(), 'handoff');
+    fake.terminal.screen = VIM_SCREEN;
+
+    expect((await watchTwice(chat)).fallback).toBeNull();
+    await expect(chat.pressTerminalKey(KEY(), 'esc', VIM_SCREEN)).rejects.toThrow(ChatMessage.handoffRunning);
     expect(fake.pressed).toEqual([]);
     chat.close();
   });

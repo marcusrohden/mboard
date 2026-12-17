@@ -676,6 +676,65 @@ export function terminalOverlayOf(screen: string): TerminalOverlay | null {
   };
 }
 
+/** The keys the terminal fallback offers while Claude is at rest: moving, picking, backing out and editing, no chords. */
+export const TERMINAL_PAD_KEYS: readonly TerminalKey[] = [
+  'up',
+  'down',
+  'left',
+  'right',
+  'enter',
+  'esc',
+  'tab',
+  'space',
+  'backspace',
+];
+
+/** The keys the terminal fallback offers while Claude works: moving and backing out, nothing that picks or submits. */
+export const TERMINAL_MOVE_KEYS: readonly TerminalKey[] = ['up', 'down', 'left', 'right', 'esc'];
+
+/** The most lines of the screen the terminal fallback shows, from its bottom. */
+const MAX_FALLBACK_LINES = 30;
+
+/**
+ * What the drawer shows when the terminal shows something it doesn't recognise (ADR 0069): the screen as it is, with
+ * the keys it may press there and whether it may type.
+ */
+export interface TerminalFallback {
+  /** The whole screen it was read from, which an action sends back so main can check it still shows. */
+  screen: string;
+  /** The bottom of the screen, as the drawer shows it. */
+  lines: string;
+  keys: readonly TerminalKey[];
+  canType: boolean;
+}
+
+/**
+ * The terminal fallback for `screen` (ADR 0069), or `null` while it shows Claude Code's input box or nothing. What it
+ * offers is the least that can do harm on a screen the chat can't read: on a prompt, `isPrompt` or one whose footer
+ * says so, only Esc, which backs out; while Claude works, only the arrows and Esc, so nothing picks, submits or is
+ * typed should it be the input box in a shape the chat doesn't know; at rest, the keypad and a line of text.
+ */
+export function terminalFallbackOf(
+  screen: string,
+  { isWorking, isPrompt }: { isWorking: boolean; isPrompt: boolean },
+): TerminalFallback | null {
+  const lines = filledLines(screen);
+  if (lines.length === 0 || isInputBoxShownOn(screen)) return null;
+  const isAtPrompt = isPrompt || isPromptShownOn(screen);
+  const keys: readonly TerminalKey[] = isAtPrompt ? ['esc'] : isWorking ? TERMINAL_MOVE_KEYS : TERMINAL_PAD_KEYS;
+  return {
+    screen,
+    lines: lines.slice(-MAX_FALLBACK_LINES).join('\n'),
+    keys,
+    canType: !isAtPrompt && !isWorking,
+  };
+}
+
+/** Whether two reads of a terminal show exactly the same, but for trailing spaces and blank lines. */
+export function isSameScreenExactly(one: string, other: string): boolean {
+  return filledLines(one).join('\n') === filledLines(other).join('\n');
+}
+
 /** The digit keys that pick each of a prompt's rows, one per row the `screen` shows. */
 export function promptDigitKeys(screen: string): ChatKey[] {
   return CHAT_KEYS.filter((key) => /^[1-9]$/.test(key)).slice(0, promptRowCount(screen));
@@ -698,6 +757,11 @@ export interface AgentChatSnapshot {
   screen: string | null;
   /** The menu the session's terminal shows in place of the input box while Claude is at rest (ADR 0068), or `null`. */
   overlay: TerminalOverlay | null;
+  /**
+   * What the drawer shows while the session's terminal shows something it doesn't recognise, neither the input box nor
+   * a menu: the screen as it is and what may be pressed or typed there (ADR 0069), or `null`.
+   */
+  fallback: TerminalFallback | null;
   handoff: HandoffStage | null;
   /** The session the conversation goes on in after a clear or a handoff, once its pane runs a new one. */
   continuedAs: string | null;

@@ -220,6 +220,7 @@ export function createFakeMboard(options: FakeMboardOptions = {}): FakeMboard {
     status: null,
     screen: null,
     overlay: null,
+    fallback: null,
     handoff: null,
     continuedAs: null,
     isHerdrAnswering: true,
