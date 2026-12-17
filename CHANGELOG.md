@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.51.0](https://github.com/marcusrohden/mboard/compare/v0.50.0...v0.51.0) (2026-12-17)
+
+### Features
+
+* work menus the terminal opens, such as /resume, from the chat drawer ([#102](https://github.com/marcusrohden/mboard/pull/102)) ([1c2ee7a](https://github.com/marcusrohden/mboard/commit/1c2ee7ae94a1c6cfb1f4d57ef1aabd91302e9762))
+
 ## [0.50.0](https://github.com/marcusrohden/mboard/compare/v0.49.0...v0.50.0) (2026-12-17)
 
 ### Features
