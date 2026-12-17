@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.55.1](https://github.com/marcusrohden/mboard/compare/v0.55.0...v0.55.1) (2026-12-17)
+
+### Bug Fixes
+
+* see a named session's input box, whose top rule holds its title ([#107](https://github.com/marcusrohden/mboard/pull/107)) ([e668db2](https://github.com/marcusrohden/mboard/commit/e668db27916c9271709c39398db4f3408947db71))
+
 ## [0.55.0](https://github.com/marcusrohden/mboard/compare/v0.54.0...v0.55.0) (2026-12-17)
 
 ### Features
