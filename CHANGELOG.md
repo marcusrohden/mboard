@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.55.0](https://github.com/marcusrohden/mboard/compare/v0.54.0...v0.55.0) (2026-12-17)
+
+### Features
+
+* agents not active swim in the pool ([#106](https://github.com/marcusrohden/mboard/pull/106)) ([9269860](https://github.com/marcusrohden/mboard/commit/92698608f9b5278cb9ce38c51b5b9ac89e88abe7))
+
 ## [0.54.0](https://github.com/marcusrohden/mboard/compare/v0.53.0...v0.54.0) (2026-12-17)
 
 ### Features
