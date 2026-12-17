@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CITY_STAGES } from '../../domain';
-import { HQ_HEIGHT, HQ_WIDTH, HqScene, hqObstacles, hqPill, hqPillText, type HqRect } from './hq-scene';
+import { HQ_HEIGHT, HQ_POOL_WATER, HQ_WIDTH, HqScene, hqObstacles, hqPill, hqPillText, type HqRect } from './hq-scene';
 import { CITY_HEIGHT, CITY_WIDTH } from './street-scene';
 import type { Point, Waypoint } from './city-scene';
 import { CYBERPUNK_THEME, PASTEL_NIGHT_THEME } from './themes';
@@ -78,6 +78,43 @@ describe('HqScene', () => {
       for (const pixel of pixelsAlong(to, scene.exit(to, 'session'))) {
         expect(isOnFurniture(pixel), `out from ${JSON.stringify(to)} at ${JSON.stringify(pixel)}`).toBe(false);
       }
+    }
+  });
+
+  it('puts every session not active in the pool, its head and shoulders in the water as it paddles', () => {
+    const swimmer = { width: 11, height: 8, paddle: 2 };
+    for (let index = 0; index < SLOTS_PER_STATION; index++) {
+      const place = scene.slot('inactive', index, 'session');
+      const leftmost = Math.round(place.x - swimmer.paddle - swimmer.width / 2);
+      const rightmost = Math.round(place.x + swimmer.paddle - swimmer.width / 2) + swimmer.width;
+      expect(leftmost, `#${index}`).toBeGreaterThanOrEqual(HQ_POOL_WATER.left);
+      expect(rightmost, `#${index}`).toBeLessThanOrEqual(HQ_POOL_WATER.right);
+      expect(place.y - swimmer.height, `#${index}`).toBeGreaterThanOrEqual(HQ_POOL_WATER.top);
+      expect(place.y, `#${index}`).toBeLessThan(HQ_POOL_WATER.bottom);
+    }
+  });
+
+  it('walks no one but its swimmers through the pool, nor flies its drones over them', () => {
+    const rim: HqRect = {
+      left: HQ_POOL_WATER.left - 2,
+      top: HQ_POOL_WATER.top - 2,
+      right: HQ_POOL_WATER.right + 2,
+      bottom: HQ_POOL_WATER.bottom + 2,
+    };
+    const others = CITY_STAGES.filter((stage) => stage !== 'inactive').flatMap((stage) =>
+      Array.from({ length: SLOTS_PER_STATION }, (_, index) => scene.slot(stage, index, 'session')),
+    );
+    const entry = scene.entry('session');
+    for (const to of others) {
+      for (const pixel of [
+        ...pixelsAlong(entry, scene.route(entry, to, 'session')),
+        ...pixelsAlong(to, scene.exit(to, 'session')),
+      ]) {
+        expect(isInside(pixel, rim), `to ${JSON.stringify(to)} at ${JSON.stringify(pixel)}`).toBe(false);
+      }
+    }
+    for (let index = 0; index < 10; index++) {
+      expect(scene.slot('inactive', index, 'subagent').y, `drone #${index}`).toBeLessThan(rim.top);
     }
   });
 

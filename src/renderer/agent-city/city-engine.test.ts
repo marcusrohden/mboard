@@ -53,6 +53,52 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('CityEngine', () => {
+  it('lets each of twelve swimmers in the HQ pool be clicked on the top of its head', () => {
+    const engine = new CityEngine(fakeCanvas(), { ...options(), createScene: createHqScene });
+    const keys = Array.from({ length: 12 }, (_, index) => `swimmer-${index}`);
+    engine.setAgents(keys.map((key) => ({ ...session(key), observed: 'inactive' })));
+    engine.frame(0);
+    for (let second = 0; second < 6; second++) {
+      engine.frame(0.5);
+      for (const key of keys) {
+        const place = engine.anchorOf(key);
+        expect(engine.agentAt({ x: place?.x ?? 0, y: (place?.y ?? 0) - 7 }), key).toBe(key);
+      }
+    }
+  });
+
+  it('paddles a swimmer either side of its place, and holds it on its place with reduced motion', () => {
+    const swimmerSize = { width: 11, height: 8 };
+    const lefts: number[] = [];
+    const recording = {
+      ...fakeCanvas(),
+      getContext: () =>
+        new Proxy(fakeContext(), {
+          get: (object, property) =>
+            property === 'drawImage'
+              ? (image: HTMLCanvasElement, x: number) => {
+                  if (image.width === swimmerSize.width && image.height === swimmerSize.height) lefts.push(x);
+                }
+              : object[property as keyof CanvasRenderingContext2D],
+        }),
+    } as unknown as HTMLCanvasElement;
+    const sized = (width: number, height: number) => ({ ...fakeCanvas(), width, height }) as HTMLCanvasElement;
+    const engine = new CityEngine(recording, { ...options(), createCanvas: sized, createScene: createHqScene });
+    engine.setAgents([{ ...session('swimmer'), observed: 'inactive' }]);
+    engine.frame(0);
+    const restingLeft = Math.round((engine.anchorOf('swimmer')?.x ?? 0) - swimmerSize.width / 2);
+
+    lefts.length = 0;
+    for (let frame = 0; frame < 120; frame++) engine.frame(0.1);
+    expect(Math.min(...lefts)).toBe(restingLeft - 2);
+    expect(Math.max(...lefts)).toBe(restingLeft + 2);
+
+    engine.setReducedMotion(true);
+    lefts.length = 0;
+    for (let frame = 0; frame < 20; frame++) engine.frame(0.5);
+    expect(new Set(lefts)).toEqual(new Set([restingLeft]));
+  });
+
   it('draws 12 frames a second once started, and none after stop', () => {
     const engine = new CityEngine(fakeCanvas(), options());
     const frame = vi.spyOn(engine, 'frame');

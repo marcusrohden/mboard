@@ -6,7 +6,7 @@ import { isClaudeStatusIdle, knownHerdrStatus, type AgentSession, type Subagent 
 
 /**
  * What an agent is doing, as the city shows it: one district each. `inactive` is an idle session left idle past the
- * person's limit, which lounges at the pool (ADR 0067).
+ * person's limit, which swims in the pool (ADR 0067, ADR 0072).
  */
 export type CityStage = 'research' | 'execute' | 'delegate' | 'plan' | 'waiting' | 'idle' | 'inactive';
 
