@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.50.0](https://github.com/marcusrohden/mboard/compare/v0.49.0...v0.50.0) (2026-12-17)
+
+### Features
+
+* one layout contract for the Agents view, agents not active at the pool, no per-agent keys ([#101](https://github.com/marcusrohden/mboard/pull/101)) ([8dd9930](https://github.com/marcusrohden/mboard/commit/8dd9930f1c7b915c5dff630a8569dca52bcc5e99))
+
 ## [0.49.0](https://github.com/marcusrohden/mboard/compare/v0.48.1...v0.49.0) (2026-12-17)
 
 ### Features
