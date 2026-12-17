@@ -5,6 +5,7 @@ import { emptyAgentSessionActivity } from '../../domain';
 import type { AgentChatSnapshot, AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { useDomEnvironment } from '../testing/dom-environment';
 import { renderBoard } from '../testing/render-board';
+import { OPEN_AGENT_RING } from './agent-layout';
 import { FORCE_STOP_AFTER_MS } from './use-agent-session-actions';
 import { AGENTS_LAYOUT_STORAGE_KEY } from './use-agents-layout';
 import { PROFILE_FILTER_KEY } from './use-profile-filter';
@@ -81,7 +82,7 @@ const PROFILES = [
 
 async function openAgentsView(
   snapshot: AgentSessionsSnapshot = SESSIONS,
-  layout: 'city' | 'cards' = 'cards',
+  layout: 'city' | 'hq' | 'cards' = 'cards',
   filter: string | null = null,
 ) {
   const rendered = await renderBoard({
@@ -119,6 +120,15 @@ function aboutAgent(name: string): Promise<HTMLElement> {
 
 function card(name: string): HTMLElement {
   return screen.getByRole('article', { name: new RegExp(`^${name},`) });
+}
+
+/** The agent's card or row among the cards, not the copy of its card above its open chat. */
+function listedCard(name: string): HTMLElement {
+  const listed = screen
+    .getAllByRole('article', { name: new RegExp(`^${name},`) })
+    .find((article) => article.closest('aside') === null);
+  if (listed === undefined) throw new Error(`No card for ${name} among the cards`);
+  return listed;
 }
 
 describe('the Agents view', () => {
@@ -333,11 +343,7 @@ describe('the Agents view', () => {
 
   it('marks the card or row of the agent whose chat is open, in that agent’s own colour, as the chat moves', async () => {
     const { user } = await openAgentsView();
-    const listed = (name: string) =>
-      screen
-        .getAllByRole('article', { name: new RegExp(`^${name},`) })
-        .find((article) => article.closest('aside') === null) as HTMLElement;
-    const isMarked = (name: string) => listed(name).getAttribute('aria-current') === 'true';
+    const isMarked = (name: string) => listedCard(name).getAttribute('aria-current') === 'true';
     const hueOf = (element: HTMLElement) => element.style.getPropertyValue('--agent-hue');
     expect(isMarked('Deploy the API') || isMarked('Plan the release')).toBe(false);
 
@@ -345,20 +351,20 @@ describe('the Agents view', () => {
     const deployChat = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
     expect(isMarked('Deploy the API')).toBe(true);
     expect(isMarked('Plan the release')).toBe(false);
-    expect(hueOf(listed('Deploy the API'))).not.toBe('');
-    expect(hueOf(listed('Deploy the API'))).toBe(hueOf(deployChat));
+    expect(hueOf(listedCard('Deploy the API'))).not.toBe('');
+    expect(hueOf(listedCard('Deploy the API'))).toBe(hueOf(deployChat));
 
     await user.keyboard('{Meta>}[Backquote]{/Meta}');
     const releaseChat = await screen.findByRole('complementary', { name: 'Chat with Plan the release' });
     expect(isMarked('Plan the release')).toBe(true);
     expect(isMarked('Deploy the API')).toBe(false);
-    expect(hueOf(listed('Plan the release'))).toBe(hueOf(releaseChat));
-    expect(hueOf(listed('Plan the release'))).not.toBe(hueOf(listed('Deploy the API')));
+    expect(hueOf(listedCard('Plan the release'))).toBe(hueOf(releaseChat));
+    expect(hueOf(listedCard('Plan the release'))).not.toBe(hueOf(listedCard('Deploy the API')));
 
     await user.click(within(releaseChat).getByRole('button', { name: 'Close chat' }));
     await waitFor(() => expect(screen.queryByRole('complementary', { name: /^Chat with/ })).toBeNull());
     expect(isMarked('Deploy the API') || isMarked('Plan the release')).toBe(false);
-    expect(hueOf(listed('Plan the release'))).toBe('');
+    expect(hueOf(listedCard('Plan the release'))).toBe('');
   });
 
   it('keeps what was typed to an agent while another’s chat shows, and puts it back', async () => {
@@ -588,6 +594,40 @@ describe('the Agents view', () => {
   });
 });
 
+describe.each(['cards', 'city', 'hq'] as const)('the open agent in the %s layout', (layout) => {
+  const markedEntries = () =>
+    [...document.querySelectorAll<HTMLElement>('[aria-current="true"]')].filter(
+      (element) => element.closest('aside') === null,
+    );
+  const hueOf = (element: HTMLElement | undefined) => element?.style.getPropertyValue('--agent-hue');
+
+  it('is the one entry marked and ringed in its own colour, following the chat as it moves and closes', async () => {
+    const { user } = await openAgentsView(SESSIONS, layout);
+    expect(markedEntries()).toEqual([]);
+
+    await user.keyboard('{Meta>}1{/Meta}');
+    const deployChat = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
+    const [deploy, ...othersWithDeploy] = markedEntries();
+    expect(othersWithDeploy).toEqual([]);
+    expect(deploy?.getAttribute('aria-label')).toMatch(/^Deploy the API,/);
+    expect(deploy?.classList.contains(OPEN_AGENT_RING)).toBe(true);
+    expect(hueOf(deploy)).not.toBe('');
+    expect(hueOf(deploy)).toBe(hueOf(deployChat));
+
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
+    const releaseChat = await screen.findByRole('complementary', { name: 'Chat with Plan the release' });
+    const [release, ...othersWithRelease] = markedEntries();
+    expect(othersWithRelease).toEqual([]);
+    expect(release?.getAttribute('aria-label')).toMatch(/^Plan the release,/);
+    expect(hueOf(release)).toBe(hueOf(releaseChat));
+    expect(hueOf(release)).not.toBe(hueOf(deploy));
+
+    await user.click(within(releaseChat).getByRole('button', { name: 'Close chat' }));
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: /^Chat with/ })).toBeNull());
+    expect(markedEntries()).toEqual([]);
+  });
+});
+
 describe('the agents city', () => {
   const cityEntry = (name: RegExp) =>
     within(screen.getByRole('list', { name: 'Agents in the city' })).getByRole('button', { name });
@@ -637,6 +677,18 @@ describe('the agents city', () => {
     expect(screen.getByRole('complementary', { name: 'Chat with Deploy the API' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Close chat' }));
     expect(screen.queryByRole('complementary', { name: 'Chat with Deploy the API' })).toBeNull();
+  });
+
+  it("rings a subagent's own box while its chat is open, and its session's card once Cards are chosen", async () => {
+    const { user } = await openAgentsView(SESSIONS, 'city');
+    await user.click(cityEntry(/^Explore of Deploy the API,/));
+    await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
+    expect(cityEntry(/^Explore of Deploy the API,/).getAttribute('aria-current')).toBe('true');
+    expect(cityEntry(/^Deploy the API,/).getAttribute('aria-current')).toBeNull();
+
+    await chooseLayout(user, 'Cards');
+    expect(listedCard('Deploy the API').getAttribute('aria-current')).toBe('true');
+    expect(listedCard('Plan the release').getAttribute('aria-current')).toBeNull();
   });
 
   it('opens the chat on an agent clicked, ready to type to, and gives focus back to its entry', async () => {

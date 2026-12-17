@@ -4,6 +4,7 @@ import { CITY_STAGE_WORDS } from '../agent-city/city-text';
 import { ariaShortcut, formatShortcut, type ShortcutId } from '../shortcuts/keymap';
 import { Button } from '../ui/Button';
 import { formatUptime, sessionName } from './agent-session-text';
+import { OPEN_AGENT_RING } from './agent-layout';
 import { agentEntryStyle, chatOpenerFor, StopControl, ProfileTag, type StopProgress } from './AgentSessionCard';
 import styles from './AgentsView.module.css';
 
@@ -55,7 +56,7 @@ export function IdleAgentRow({
   ].filter((part) => part !== '');
   return (
     <article
-      className={styles.idleRow}
+      className={`${styles.idleRow} ${OPEN_AGENT_RING}`}
       data-opens-chat="true"
       style={agentEntryStyle('idle', isChatOpen, hue)}
       aria-label={`${name}, ${CITY_STAGE_WORDS.idle}`}

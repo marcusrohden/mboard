@@ -1,0 +1,5 @@
+.openAgent[aria-current='true'] {
+  --ring-colour: color-mix(in oklab, var(--agent-hue, var(--color-focus)) 70%, var(--color-text));
+  border-color: var(--ring-colour);
+  outline: 2px solid var(--ring-colour);
+}

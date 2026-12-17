@@ -8,6 +8,7 @@ import {
   type Subagent,
 } from '../../domain';
 import { sessionName } from '../agent-sessions/agent-session-text';
+import { OPEN_AGENT_RING } from '../agent-sessions/agent-layout';
 import { CITY_STAGE_WORDS } from './city-text';
 import styles from './AgentsCity.module.css';
 
@@ -15,8 +16,8 @@ interface CityAgentListProps {
   /** The list's name for screen readers, after the scene it lists the agents of. */
   label: string;
   sessions: readonly AgentSession[];
-  /** The agent whose chat shows, if any. */
-  selectedKey: string | null;
+  /** The key of the open agent's own box: a subagent's where one was picked, else its session's, or `null`. */
+  openKey: string | null;
   /** The colour the agent with this key is drawn in. */
   hueOf: (key: string) => string;
   /** The name of the profile the session with this key belongs to, tagged beside its name (ADR 0061), or `null`. */
@@ -45,14 +46,14 @@ interface AgentEntry {
  * Every agent in the city and what it is doing, as a row of name boxes above the scene, each in the agent's colour:
  * clicking one, or choosing it with the keyboard, selects the agent as clicking it in the scene does (ADR 0030). A
  * subagent's box is smaller and follows its session's. A session's box tags the profile it belongs to (ADR 0061).
- * The agent in focus is outlined in the scene.
+ * The agent in focus is outlined in the scene, and the open agent's box is ringed in its colour.
  */
 export function CityAgentList({
   label,
   sessions,
   hueOf,
   profileOf = () => null,
-  selectedKey,
+  openKey,
   onOpen,
   onFocusChange,
 }: CityAgentListProps) {
@@ -96,11 +97,11 @@ export function CityAgentList({
         <li key={entry.key}>
           <button
             type="button"
-            className={styles.agentEntry}
+            className={`${styles.agentEntry} ${OPEN_AGENT_RING}`}
             data-subagent={entry.isSubagent || undefined}
             style={{ '--agent-hue': entry.hue } as CSSProperties}
             aria-label={entry.label}
-            aria-current={selectedKey === entry.key || undefined}
+            aria-current={openKey === entry.key || undefined}
             onClick={() => onOpen(entry.key)}
             onFocus={() => onFocusChange(entry.key)}
             onBlur={() => onFocusChange(null)}

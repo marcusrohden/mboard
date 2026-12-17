@@ -1,5 +1,6 @@
-import { useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import type { AgentSession, DockerContainer } from '../../domain';
+import { useRef, useState, type MouseEvent } from 'react';
+import type { DockerContainer } from '../../domain';
+import { openAgentKey, type AgentLayoutProps } from '../agent-sessions/agent-layout';
 import { LiveAgents } from '../agent-sessions/LiveAgents';
 import { CityAgentList } from './CityAgentList';
 import { overlayBox } from './docker-overlay';
@@ -10,28 +11,13 @@ import { CITY_AREA_ATTRIBUTE, CITY_TOP_CONTENT_ATTRIBUTE, useFittedCity } from '
 import { useWalkingSpeed } from './walking-speed';
 import styles from './AgentsCity.module.css';
 
-interface AgentsCityProps {
+interface AgentsCityProps extends AgentLayoutProps {
   /** Which scene to draw: the street or the HQ room (ADR 0028). */
   scene: CitySceneKind;
-  sessions: readonly AgentSession[];
   /** The Docker containers running now, shown in a small overlay in the scene's corner (ADR 0030). */
   containers: readonly DockerContainer[];
   /** Each session's colour index, as `useAgentColours` gave it. */
   colours: ReadonlyMap<string, number>;
-  /** The colour the session with this key is drawn in. */
-  hueOf: (key: string) => string;
-  /** The agent whose chat shows, outlined in the scene, or `null`. */
-  selectedKey: string | null;
-  /** Opens the chat on the agent with this key: a session, or a subagent, whose session's chat opens. */
-  onSelect: (key: string) => void;
-  /** What sits in the Live agents box's heading, such as New agent and the layout picker. */
-  liveAgentsActions?: ReactNode;
-  /** What the Live agents box says when it shows none because of the profile filter (ADR 0057, ADR 0061). */
-  emptyNote?: string | null;
-  /** The name of the profile the session with this key belongs to, for its name box's tag, or `null`. */
-  profileOf?: (key: string) => string | null;
-  /** What shows above the live agents' names, such as the tasks of a column. */
-  children?: ReactNode;
 }
 
 /**
@@ -39,7 +25,7 @@ interface AgentsCityProps {
  * done, in a colour no other running session has, with its name always over its head, and its subagents fly there as
  * drones. Above it go `children`, then the Live agents box with every agent's name in a box of its colour (ADR 0030);
  * the scene follows straight under them, its own height. Clicking an agent in the scene or its name selects it, which
- * opens its chat with its details on top; the selected agent is outlined. The canvas is drawn by `CityEngine` outside
+ * opens its chat with its details on top; the open agent is outlined in the scene and ringed in its name box. The canvas is drawn by `CityEngine` outside
  * React, so a frame never re-renders.
  */
 export function AgentsCity({
@@ -48,13 +34,14 @@ export function AgentsCity({
   containers,
   colours,
   hueOf,
-  selectedKey,
-  onSelect,
+  open,
+  onOpen,
   liveAgentsActions,
-  emptyNote = null,
+  emptyNote,
   profileOf,
   children,
 }: AgentsCityProps) {
+  const openKey = openAgentKey(open);
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const theme = ACTIVE_CITY_THEME;
@@ -67,7 +54,7 @@ export function AgentsCity({
     colours,
     containers,
     theme,
-    selectedKey: focusedKey ?? selectedKey,
+    selectedKey: focusedKey ?? openKey,
     size: fit,
     walkingSpeed,
   });
@@ -85,7 +72,7 @@ export function AgentsCity({
 
   function pick(event: MouseEvent<HTMLCanvasElement>): void {
     const key = agentUnder(event);
-    if (key !== null) onSelect(key);
+    if (key !== null) onOpen(key);
   }
 
   return (
@@ -103,8 +90,8 @@ export function AgentsCity({
               sessions={sessions}
               hueOf={hueOf}
               profileOf={profileOf}
-              selectedKey={selectedKey}
-              onOpen={onSelect}
+              openKey={openKey}
+              onOpen={onOpen}
               onFocusChange={setFocusedKey}
             />
           </LiveAgents>

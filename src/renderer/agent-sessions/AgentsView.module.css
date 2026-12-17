@@ -135,21 +135,14 @@
   cursor: pointer;
 }
 
-.card[data-opens-chat='true']:hover,
-.idleRow[data-opens-chat='true']:hover {
+.card[data-opens-chat='true']:not([aria-current='true']):hover,
+.idleRow[data-opens-chat='true']:not([aria-current='true']):hover {
   border-color: var(--stage-colour);
 }
 
 .card[aria-current='true'],
-.idleRow[aria-current='true'],
-.card[aria-current='true'][data-opens-chat='true']:hover,
-.idleRow[aria-current='true'][data-opens-chat='true']:hover {
-  --ring-colour: color-mix(in oklab, var(--agent-hue, var(--color-focus)) 70%, var(--color-text));
-  border-color: var(--ring-colour);
+.idleRow[aria-current='true'] {
   background: color-mix(in oklab, var(--agent-hue, var(--color-focus)) 12%, var(--color-surface));
-  box-shadow:
-    0 0 0 2px var(--ring-colour),
-    var(--shadow-card);
 }
 
 .sessionDot {

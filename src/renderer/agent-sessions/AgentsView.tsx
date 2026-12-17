@@ -1,22 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { profileOfAgent, type AgentProfile, type LocalDate, type Task, type TaskId } from '../../domain';
 import type { AgentSession, AgentSessionsSnapshot } from '../../shared/contract';
 import { AgentChatDrawer } from '../agent-chat/AgentChatDrawer';
 import { useAgentStartChoices } from '../agent-chat/use-agent-start-choices';
 import { Button } from '../ui/Button';
 import { AgentsCity } from '../agent-city/AgentsCity';
-import { CITY_STAGE_WORDS } from '../agent-city/city-text';
 import { ACTIVE_CITY_THEME } from '../agent-city/themes';
 import { useAgentColours } from '../agent-city/use-agent-colours';
 import { AGENT_SHORTCUT_COUNT, agentShortcut } from '../shortcuts/keymap';
 import { useShortcuts } from '../shortcuts/shortcuts';
+import type { AgentLayoutProps } from './agent-layout';
+import { AgentCards } from './AgentCards';
 import { AgentSessionCard } from './AgentSessionCard';
 import { ColumnTasks } from './ColumnTasks';
-import { IdleAgentRow } from './IdleAgentRow';
-import { LiveAgents } from './LiveAgents';
 import { findSelectedAgent } from './selected-agent';
-import { countByStage, groupByStage } from './stage-groups';
-import { StageSummary, stageColourStyle, stageTitle } from './StageSummary';
+import { groupByStage } from './stage-groups';
 import { SubagentDetails } from './SubagentDetails';
 import { useAgentSessionActions } from './use-agent-session-actions';
 import { useAgentsLayout, type AgentsLayout } from './use-agents-layout';
@@ -77,8 +75,9 @@ interface ShownChat {
  * what they are doing, or as cards grouped by what they are doing, waiting on the person first, under a bar and a count
  * of each stage (ADR 0047), remembered between launches. Each agent's profile is tagged beside its name, and a
  * filter, remembered too, shows every agent or one profile's (ADR 0061). Every layout, and the agents' keys, take
- * the agents shown in the cards' order. Each session keeps one colour in the city, the HQ and its chat; its card shows its stage's, and is ringed in its own while its chat is open. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
- * agent's details and Stop on top; Stop asks first (ADR 0037).
+ * the agents shown in the cards' order. Each session keeps one colour in the city, the HQ and its chat; its card shows its stage's. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
+ * agent's details and Stop on top; Stop asks first (ADR 0037). The view keeps which chat is open; each layout takes
+ * the same {@link AgentLayoutProps} and rings the open agent in its own colour (ADR 0065).
  */
 export function AgentsView({
   snapshot,
@@ -188,7 +187,7 @@ export function AgentsView({
       ? null
       : `No agents are running in ${filteredProfile.name}. Choose Show all to see the ${allSessions.length === 1 ? 'one' : allSessions.length} running elsewhere.`;
   const shortcutOf = (session: AgentSession) => agentShortcut(sessionKeys.indexOf(session.key) + 1);
-  const selectAgent = (agentKey: string): void => {
+  const openAgent = (agentKey: string): void => {
     const picked = findSelectedAgent(sessions, agentKey);
     if (picked === null) return;
     openChat(picked.session.key, agentKey);
@@ -261,82 +260,29 @@ export function AgentsView({
     </>
   );
 
+  const layoutProps: AgentLayoutProps = {
+    sessions,
+    open: shownAgent,
+    hueOf: (key) => hueOf(key) ?? ACTIVE_CITY_THEME.billboard.neon,
+    onOpen: openAgent,
+    profileOf: profileNameOf,
+    liveAgentsActions,
+    emptyNote,
+    children: columnTasksBox,
+  };
+  const cityProps = { ...layoutProps, containers: snapshot.containers, colours };
+  const layoutViews: Record<AgentsLayout, () => ReactNode> = {
+    city: () => <AgentsCity {...cityProps} scene="street" />,
+    hq: () => <AgentsCity {...cityProps} scene="hq" />,
+    cards: () => (
+      <AgentCards {...layoutProps} now={snapshot.now} stageOf={stageOf} shortcutOf={shortcutOf} actions={actions} />
+    ),
+  };
+
   return (
     <div className={styles.layout}>
       <div className={styles.view} data-scroll-container>
-        {layout !== 'cards' ? (
-          <AgentsCity
-            scene={layout === 'hq' ? 'hq' : 'street'}
-            sessions={sessions}
-            containers={snapshot.containers}
-            colours={colours}
-            hueOf={(key) => hueOf(key) ?? ACTIVE_CITY_THEME.billboard.neon}
-            selectedKey={chat === null ? null : shownAgent !== null ? chat.agentKey : chat.key}
-            onSelect={selectAgent}
-            liveAgentsActions={liveAgentsActions}
-            emptyNote={emptyNote}
-            profileOf={profileNameOf}
-          >
-            {columnTasksBox}
-          </AgentsCity>
-        ) : (
-          <div className={styles.sections}>
-            {columnTasksBox}
-            <LiveAgents count={sessions.length} emptyNote={emptyNote} actions={liveAgentsActions}>
-              <StageSummary counts={countByStage(sessions, stageOf)} />
-              <div className={styles.groups}>
-                {groups.map(({ stage, items }) => (
-                  <section key={stage} className={styles.group} aria-label={`${stageTitle(stage)}, ${items.length}`}>
-                    <div className={styles.groupHead} style={stageColourStyle(stage)} aria-hidden="true">
-                      <span className={styles.stage}>{CITY_STAGE_WORDS[stage]}</span>
-                      <span className={styles.groupCount}>{items.length}</span>
-                    </div>
-                    {stage === 'idle' ? (
-                      <div className={styles.idleRows}>
-                        {items.map((session) => (
-                          <IdleAgentRow
-                            key={session.key}
-                            session={session}
-                            now={snapshot.now}
-                            shortcut={shortcutOf(session)}
-                            stopProgress={actions.stopProgressOf(session)}
-                            onStop={(force) => actions.requestStop(session, force)}
-                            profile={profileNameOf(session.key)}
-                            onClearContext={() => actions.clearContext(session)}
-                            isClearing={actions.isClearing(session.key)}
-                            onChat={() => openChat(session.key)}
-                            isChatOpen={chat?.key === session.key}
-                            hue={hueOf(session.key)}
-                          />
-                        ))}
-                      </div>
-                    ) : (
-                      <div className={styles.grid}>
-                        {items.map((session) => (
-                          <AgentSessionCard
-                            key={session.key}
-                            shortcut={shortcutOf(session)}
-                            session={session}
-                            now={snapshot.now}
-                            stopProgress={actions.stopProgressOf(session)}
-                            stage={stage}
-                            onStop={(force) => actions.requestStop(session, force)}
-                            profile={profileNameOf(session.key)}
-                            onClearContext={() => actions.clearContext(session)}
-                            isClearing={actions.isClearing(session.key)}
-                            onChat={() => openChat(session.key)}
-                            isChatOpen={chat?.key === session.key}
-                            hue={hueOf(session.key)}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                ))}
-              </div>
-            </LiveAgents>
-          </div>
-        )}
+        {layoutViews[layout]()}
         {actions.confirmation}
       </div>
       <div ref={chatRef} className={styles.chat}>

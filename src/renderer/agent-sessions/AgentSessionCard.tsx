@@ -22,6 +22,7 @@ import {
   shortModel,
   shortenPath,
 } from './agent-session-text';
+import { OPEN_AGENT_RING } from './agent-layout';
 import { stageColourStyle } from './StageSummary';
 import styles from './AgentsView.module.css';
 
@@ -126,7 +127,7 @@ export function AgentSessionCard({
 
   return (
     <article
-      className={styles.card}
+      className={`${styles.card} ${OPEN_AGENT_RING}`}
       data-stage={stage}
       data-opens-chat={onChat !== undefined}
       style={agentEntryStyle(stage, isChatOpen, hue)}
