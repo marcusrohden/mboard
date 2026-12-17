@@ -15,6 +15,7 @@ import {
   type AgentSessionRecord,
   type AgentSessionsSnapshot,
   type DockerContainer,
+  type HerdrAgentStatus,
 } from '../../domain';
 import { SessionLiveness, type ProcessInspector } from './process-inspector';
 import { readSessionRecords } from './session-records';
@@ -36,6 +37,11 @@ export interface AgentSessionMonitorOptions {
    * when this isn't given.
    */
   systemPromptHintOf?: (record: AgentSessionRecord) => Promise<string | null>;
+  /**
+   * What Herdr says each agent it runs is doing, by Claude Code session id, read with every poll (ADR 0070); none when
+   * this isn't given. It rejects when Herdr can't be asked, and every session then goes by Claude Code's own status.
+   */
+  herdrStatuses?: () => Promise<ReadonlyMap<string, HerdrAgentStatus>>;
   /** The Docker containers running now, read with every poll; none when this isn't given. */
   containers?: () => Promise<DockerContainer[]>;
   /** The main process's clock, as epoch milliseconds, for session times. */
@@ -55,6 +61,7 @@ export interface AgentSessionMonitorOptions {
 
 const DEFAULTS = {
   containers: async (): Promise<DockerContainer[]> => [],
+  herdrStatuses: async (): Promise<ReadonlyMap<string, HerdrAgentStatus>> => new Map(),
   systemPromptHintOf: async (): Promise<string | null> => null,
   elapsed: () => performance.now(),
   pollMs: 1000,
@@ -162,6 +169,9 @@ export class AgentSessionMonitor {
   async #refresh(): Promise<void> {
     const now = this.#options.now();
     const containers = this.#options.containers().catch((): DockerContainer[] => []);
+    const herdrStatuses = await this.#options
+      .herdrStatuses()
+      .catch((): ReadonlyMap<string, HerdrAgentStatus> => new Map());
     const configDirs = await this.#options.configDirs();
     const allRecords = (await Promise.all(configDirs.map((dir) => readSessionRecords(dir, this.#liveness)))).flat();
     this.#liveness.retainOnly(allRecords);
@@ -172,14 +182,20 @@ export class AgentSessionMonitor {
       records.map(async (record) => {
         const key = agentSessionKey(record);
         seen.add(key);
-        this.#sessions.set(key, await this.#build(key, record, now));
+        const herdrStatus = herdrStatuses.get(record.sessionId) ?? null;
+        this.#sessions.set(key, await this.#build(key, record, herdrStatus, now));
       }),
     );
     this.#releaseEnded(seen);
     this.#publish(now, this.#options.elapsed(), await containers);
   }
 
-  async #build(key: string, record: AgentSessionRecord, now: number): Promise<UnlabelledSession> {
+  async #build(
+    key: string,
+    record: AgentSessionRecord,
+    herdrStatus: HerdrAgentStatus | null,
+    now: number,
+  ): Promise<UnlabelledSession> {
     const previous = this.#sessions.get(key);
     const location = await this.#locator.locate(record.configDir, record.sessionId, record.cwd);
     if (location !== null) this.#locations.set(key, location);
@@ -208,7 +224,8 @@ export class AgentSessionMonitor {
       record,
       projectFolder,
       systemPromptHint,
-      state: agentSessionState(record, activity, now),
+      state: agentSessionState(record, activity, now, herdrStatus),
+      herdrStatus,
       activity,
       subagents,
     };

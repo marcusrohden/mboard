@@ -13,16 +13,24 @@ import {
   subagentCityStage,
   type SettledStage,
 } from './agentCity';
+import type { HerdrAgentStatus } from './agentChat';
 import { emptyAgentSessionActivity, type Subagent, type SubagentState } from './agentSessions';
 
 const T0 = 1_000_000;
 
 function session(
   lastTool: string | null,
-  { state = 'working', status = 'busy' as string | null, subagents = [] as SubagentState[], background = true } = {},
+  {
+    state = 'working',
+    status = 'busy' as string | null,
+    subagents = [] as SubagentState[],
+    background = true,
+    herdrStatus = null as HerdrAgentStatus | null,
+  } = {},
 ) {
   return {
     state: state as 'working' | 'idle',
+    herdrStatus,
     record: { status } as never,
     activity: { ...emptyAgentSessionActivity(), lastTool },
     subagents: subagents.map((subagentState) => ({ state: subagentState, background }) as Subagent),
@@ -61,11 +69,12 @@ describe('sessionCityStage', () => {
     expect(sessionCityStage(session('Bash', { status: 'waiting' }))).toBe('waiting');
   });
 
-  it('keeps a session waiting on its own background work where it worked, not on a break', () => {
+  it('sends an idle session waiting on its own background work on a break, its work shown apart', () => {
     const waitingOnBuild = {
       state: 'idle' as const,
+      herdrStatus: null,
       subagents: [],
-      record: { status: 'idle' } as never,
+      record: { status: 'shell' } as never,
       activity: {
         ...emptyAgentSessionActivity(),
         lastTool: 'Bash',
@@ -73,9 +82,31 @@ describe('sessionCityStage', () => {
       },
     };
     expect(isAwaitingBackground(waitingOnBuild)).toBe(true);
-    expect(sessionCityStage(waitingOnBuild)).toBe('execute');
+    expect(sessionCityStage(waitingOnBuild)).toBe('idle');
     expect(isAwaitingBackground({ ...waitingOnBuild, record: { status: 'waiting' } as never })).toBe(false);
     expect(isAwaitingBackground({ ...waitingOnBuild, state: 'working' as const })).toBe(false);
+  });
+
+  describe('a session Herdr runs, by what Herdr says, as its sidebar shows it', () => {
+    it('is idle when Herdr says idle or done, whatever runs for it', () => {
+      for (const herdrStatus of ['idle', 'done'] as const) {
+        const resting = session('Agent', { state: 'idle', status: 'shell', subagents: ['running'], herdrStatus });
+        expect(sessionCityStage(resting)).toBe('idle');
+      }
+    });
+
+    it('waits on the person when Herdr says blocked, and not when Claude Code alone says waiting', () => {
+      expect(sessionCityStage(session('Bash', { status: 'busy', herdrStatus: 'blocked' }))).toBe('waiting');
+      expect(sessionCityStage(session('Bash', { state: 'idle', status: 'waiting', herdrStatus: 'idle' }))).toBe('idle');
+    });
+
+    it('goes by its own tool while Herdr says working', () => {
+      expect(sessionCityStage(session('Read', { herdrStatus: 'working' }))).toBe('research');
+    });
+
+    it('goes by Claude Code when Herdr can’t tell', () => {
+      expect(sessionCityStage(session('Bash', { status: 'waiting', herdrStatus: 'unknown' }))).toBe('waiting');
+    });
   });
 
   it('sends an idle session on a break', () => {

@@ -3,7 +3,6 @@ import {
   CONTEXT_WARNING_SHARE,
   contextPercent,
   contextShare,
-  isAwaitingBackground,
   isContextHigh,
   workingFolder,
   type CityStage,
@@ -13,6 +12,7 @@ import { CITY_STAGE_WORDS } from '../agent-city/city-text';
 import { Button } from '../ui/Button';
 import { TrashIcon } from '../ui/TrashIcon';
 import {
+  backgroundTasksLabel,
   SUBAGENT_STATE_LABELS,
   entrypointLabel,
   formatAgo,
@@ -120,6 +120,7 @@ export function AgentSessionCard({
   const doing = CITY_STAGE_WORDS[stage];
   const model = shortModel(activity.model);
   const isWaiting = stage === 'waiting';
+  const background = backgroundTasksLabel(session);
 
   return (
     <article
@@ -168,11 +169,7 @@ export function AgentSessionCard({
         <span>{formatUptime(record.startedAt, now)}</span>
         <span>{`${activity.toolCalls} tool ${activity.toolCalls === 1 ? 'call' : 'calls'}`}</span>
         {onChat !== undefined && <ContextUse activity={activity} />}
-        {isAwaitingBackground(session) && (
-          <span className={styles.background}>
-            {`${activity.backgroundTasks.length} ${activity.backgroundTasks.length === 1 ? 'task' : 'tasks'} in background`}
-          </span>
-        )}
+        {background !== null && <span className={styles.background}>{background}</span>}
         <span>{`pid ${record.pid}`}</span>
       </div>
       {folder !== null && (

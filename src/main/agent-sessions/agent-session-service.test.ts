@@ -14,6 +14,7 @@ function sessionWith(overrides: Partial<AgentSession> = {}): AgentSession {
     activity: emptyAgentSessionActivity(),
     projectFolder: null,
     systemPromptHint: null,
+    herdrStatus: null,
     subagents: [],
     record: {
       configDir: '/Users/me/.claude',

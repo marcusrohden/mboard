@@ -81,6 +81,26 @@ describe('AgentSessionMonitor', () => {
     failing.unwatch();
   });
 
+  it('takes what Herdr says a session’s agent is doing over Claude Code, and Claude Code when Herdr can’t be asked', async () => {
+    await seedBusySession();
+    const monitorWith = (herdrStatuses: () => Promise<ReadonlyMap<string, 'idle'>>) =>
+      new AgentSessionMonitor({
+        configDirs: async () => [config.root],
+        inspector: fakeProcesses({ 4242: { startTime: START } }),
+        herdrStatuses,
+        now: () => clock.now,
+        elapsed: () => clock.elapsed,
+      });
+
+    const inHerdr = monitorWith(async () => new Map([[SESSION_ID, 'idle' as const]]));
+    expect((await inHerdr.watch()).sessions[0]).toMatchObject({ herdrStatus: 'idle', state: 'idle' });
+    inHerdr.unwatch();
+
+    const herdrDown = monitorWith(async () => Promise.reject(new Error('herdr not answering')));
+    expect((await herdrDown.watch()).sessions[0]).toMatchObject({ herdrStatus: null, state: 'working' });
+    herdrDown.unwatch();
+  });
+
   it('builds a session with its activity and running subagent', async () => {
     await seedBusySession();
     const monitor = createMonitor();

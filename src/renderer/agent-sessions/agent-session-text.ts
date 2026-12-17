@@ -1,3 +1,4 @@
+import { isAwaitingBackground } from '../../domain';
 import type { AgentSession, SubagentState } from '../../shared/contract';
 
 export const SUBAGENT_STATE_LABELS: Readonly<Record<SubagentState, string>> = {
@@ -54,4 +55,14 @@ export function shortModel(model: string | null): string | null {
 /** What a session is called: its label, its project folder's name or the Claude app's chat title. */
 export function sessionName(session: Pick<AgentSession, 'label'>): string {
   return session.label;
+}
+
+/**
+ * What a session left running in the background, such as a server, as the views show it beside its stage, or `null`
+ * when it has nothing: an idle session's stage is idle whatever runs for it (ADR 0070).
+ */
+export function backgroundTasksLabel(session: Pick<AgentSession, 'record' | 'state' | 'activity'>): string | null {
+  if (!isAwaitingBackground(session)) return null;
+  const count = session.activity.backgroundTasks.length;
+  return `${count} ${count === 1 ? 'task' : 'tasks'} in background`;
 }

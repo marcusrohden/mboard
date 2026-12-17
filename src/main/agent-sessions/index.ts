@@ -64,10 +64,22 @@ export function createAgentSessions(options: AgentSessionsOptions): {
   const docker = new DockerContainers({
     candidates: dockerBin === undefined ? dockerCandidates(options.home) : [dockerBin],
   });
+  const runHerdr = createHerdrRunner({
+    override: options.launchConfig.herdrBin,
+    home: options.home,
+    shell: options.shell,
+  });
+  const herdrAgents = new HerdrAgents(runHerdr);
   const monitor = new AgentSessionMonitor({
     configDirs,
     inspector,
     containers: () => docker.list(),
+    herdrStatuses: async () =>
+      new Map(
+        (await herdrAgents.list()).flatMap((agent) =>
+          agent.sessionId === null ? [] : [[agent.sessionId, agent.status] as const],
+        ),
+      ),
     systemPromptHintOf: async (record) => {
       const commandLine = await commandLineOf(record.pid);
       return commandLine === null ? null : options.systemPrompts.hintFor(commandLine);
@@ -75,15 +87,10 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     now: () => options.clock.now().getTime(),
     elapsed: () => performance.now(),
   });
-  const runHerdr = createHerdrRunner({
-    override: options.launchConfig.herdrBin,
-    home: options.home,
-    shell: options.shell,
-  });
   const slashCommands = new SlashCommandFinder();
   const askedQuestions = new AskedQuestionInbox({ folder: options.askedQuestionsFolder, now: () => Date.now() });
   const chat = new AgentChatService({
-    herdr: new HerdrAgents(runHerdr),
+    herdr: herdrAgents,
     recordOf: (key) => monitor.session(key)?.record,
     elapsed: () => performance.now(),
     askedQuestions,

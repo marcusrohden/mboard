@@ -24,6 +24,7 @@ function session(name: string, overrides: Partial<AgentSession> = {}): AgentSess
     activity: { ...emptyAgentSessionActivity(), lastTool: 'Bash', lastEventAt: NOW - 1000 },
     projectFolder: null,
     systemPromptHint: null,
+    herdrStatus: null,
     subagents: [],
     record: {
       configDir: '/Users/me/.claude',

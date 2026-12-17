@@ -23,6 +23,7 @@ const SESSION = {
   activity: emptyAgentSessionActivity(),
   projectFolder: null,
   systemPromptHint: null,
+  herdrStatus: null,
   subagents: [subagent('quiet', 'quiet'), subagent('busy', 'running')],
   record: { sessionId: 'aaaaaaaa', name: 'Old chore', status: 'idle' },
 } as unknown as AgentSession;

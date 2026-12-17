@@ -32,6 +32,7 @@ function session(overrides: Partial<AgentSession> & { name: string; pid: number;
     },
     projectFolder: null,
     systemPromptHint: null,
+    herdrStatus: null,
     subagents: [],
     record: {
       configDir: '/Users/me/.claude',
@@ -153,7 +154,7 @@ describe('the Agents view', () => {
     expect(within(deploy.getByRole('region', { name: 'Subagents' })).getByText('Find callers')).toBeTruthy();
   });
 
-  it('says when an idle session is still waiting on background work', async () => {
+  it('shows an idle session left running work in the background as idle, with its work beside it', async () => {
     const { user } = await openAgentsView({
       now: NOW,
       containers: [],
@@ -174,7 +175,7 @@ describe('the Agents view', () => {
     await chooseLayout(user, 'City');
     expect(
       within(screen.getByRole('list', { name: 'Agents in the city' })).getByRole('button', {
-        name: 'Deploy the API, executing, waiting on background work',
+        name: 'Deploy the API, idle, waiting on background work',
       }),
     ).toBeTruthy();
   });

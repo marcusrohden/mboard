@@ -3,6 +3,7 @@
  * of its config folders (ADR 0022). These are the pure rules; main reads the files and the processes.
  */
 
+import type { HerdrAgentStatus } from './agentChat';
 import {
   MAX_BACKGROUND_TASKS,
   backgroundTaskStartedBy,
@@ -114,6 +115,12 @@ export interface AgentSession {
    */
   systemPromptHint: string | null;
   state: AgentSessionState;
+  /**
+   * What Herdr says the session's agent is doing, for a session Herdr runs, or `null` for one it doesn't or when it
+   * isn't answering. Where it is known it decides the session's state and stage, as Herdr's own sidebar shows them
+   * (ADR 0070).
+   */
+  herdrStatus: HerdrAgentStatus | null;
   activity: AgentSessionActivity;
   subagents: Subagent[];
 }
@@ -423,17 +430,32 @@ function isRecord(value: unknown): value is TranscriptEntry {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** What Herdr says, when it can say: `null` for a session it doesn't run, isn't answering about, or can't read. */
+export function knownHerdrStatus(herdrStatus: HerdrAgentStatus | null): HerdrAgentStatus | null {
+  return herdrStatus === 'unknown' ? null : herdrStatus;
+}
+
+/** Whether Claude Code's own status says the session is at rest: idle, or idle with background shells running. */
+export function isClaudeStatusIdle(status: string | null): boolean {
+  return status === 'idle' || status === 'shell';
+}
+
 /**
- * A running session's state: Claude's own busy or idle flag. For versions that don't write one, working means a
- * prompt or reply in the last 30 seconds whose turn hasn't ended.
+ * A running session's state, from one source (ADR 0070): for a session Herdr runs, what Herdr says, working while it
+ * works or waits at a prompt; otherwise Claude Code's own status, busy working, idle or `shell` (idle, with background
+ * shells running) idle. For versions that write no status, or say it waits, working means a prompt or reply in the
+ * last 30 seconds whose turn hasn't ended; any other status is idle.
  */
 export function agentSessionState(
   record: Pick<AgentSessionRecord, 'status'>,
   activity: Pick<AgentSessionActivity, 'lastEventAt' | 'turnEnded'>,
   now: number,
+  herdrStatus: HerdrAgentStatus | null = null,
 ): AgentSessionState {
+  const herdr = knownHerdrStatus(herdrStatus);
+  if (herdr !== null) return herdr === 'working' || herdr === 'blocked' ? 'working' : 'idle';
   if (record.status === 'busy') return 'working';
-  if (record.status === 'idle') return 'idle';
+  if (record.status !== null && record.status !== 'waiting') return 'idle';
   const recentlyActive = activity.lastEventAt !== null && now - activity.lastEventAt < UNKNOWN_STATUS_ACTIVE_WINDOW_MS;
   return recentlyActive && !activity.turnEnded ? 'working' : 'idle';
 }
