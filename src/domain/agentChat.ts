@@ -468,6 +468,11 @@ export function promptRowCount(screen: string): number {
 const PROMPT_FOOTER = /esc to\s+cancel\s*$/i;
 const WORKING_HINT = /to interrupt/i;
 const RULE = /^\s*─{8,}\s*$/u;
+/**
+ * A rule with the session's title in it, as Claude Code draws over the input box once the session is named: dashes
+ * either side, as few as a narrow pane leaves.
+ */
+const TITLED_RULE = /^\s*─+\s+\S.*?\s+─+\s*$/u;
 const CURSOR = '❯';
 
 /** The screen's lines that hold something, trailing spaces trimmed. */
@@ -527,17 +532,23 @@ const HINT_SEGMENT = /^(.+?)\s+to\s+(.+)$/u;
 
 /**
  * Whether Claude Code's input box is at the bottom of `screen`, as it is whenever Claude Code is at rest or working:
- * a rule, the `❯` row (or `!` in bash mode) with any draft under it, even a draft holding a rule, a rule, then lines
+ * a rule, which holds the session's title once it is named, the `❯` row (or `!` in bash mode) with any draft under it, even a draft holding a rule, a rule, then lines
  * such as the status and mode lines, none a menu's keys hint. Anything else there, such as a menu a command opened
  * or a question, is something else the terminal shows (ADR 0068).
  */
 export function isInputBoxShownOn(screen: string): boolean {
   const lines = filledLines(screen);
-  const rules = lines.flatMap((line, index) => (RULE.test(line) ? [index] : []));
-  const last = rules.at(-1);
-  if (last === undefined) return false;
-  const hasOpening = rules.slice(0, -1).some((rule) => INPUT_ROW.test(lines[rule + 1] ?? ''));
+  const last = lines.findLastIndex((line) => RULE.test(line));
+  if (last === -1) return false;
+  const hasOpening = lines
+    .slice(0, last)
+    .some((line, index) => isInputBoxTopRule(line) && INPUT_ROW.test(lines[index + 1] ?? ''));
   return hasOpening && !lines.slice(last + 1).some(isMenuHintLine);
+}
+
+/** Whether `line` is the input box's top rule: plain, or with the session's title in it. */
+function isInputBoxTopRule(line: string): boolean {
+  return RULE.test(line) || TITLED_RULE.test(line);
 }
 
 /** Whether `line` is a menu's keys hint, or part of one that closes something, rather than the input box's own. */

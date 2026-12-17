@@ -634,12 +634,60 @@ const IDLE_PANE = [
   '  ⏵⏵ auto mode on (shift+tab to cycle) · PR #17 · ← 1 agent',
 ].join('\n');
 
+/** A named session at rest under a recap, as Herdr read it: the session's title sits in the input box's top rule. */
+const NAMED_IDLE_PANE = [
+  '  To check it, submit a UAT run, then press "Download PDF summary" on the results screen.',
+  '✻ Brewed for 36s · done 4:06 PM · 2 messages hidden (/focus to show)',
+  '※ recap: We’re polishing the UAT testing wizard in the delivery portal, and I just fixed',
+  '  the "Download PDF summary" coming out empty. Next, submit a UAT run.',
+  `${'─'.repeat(40)} Stack9 test case image uploads ─`,
+  '❯',
+  '─'.repeat(60),
+  '  Opus 5.5 | [███░░░░░░░░░░░░░░░░░] 15% | 5h: 7% / 7d: 16%',
+  '  ⏵⏵ auto mode on (shift+tab to cycle) · ← 1 agent',
+].join('\n');
+
 describe('isInputBoxShownOn', () => {
   it('sees Claude Code’s input box at the bottom of the screen, idle or working, with or without a draft', () => {
     expect(isInputBoxShownOn(IDLE_PANE)).toBe(true);
     expect(isInputBoxShownOn(IDLE_PANE_WITH_DRAFT)).toBe(true);
     expect(isInputBoxShownOn(WORKING_PANE)).toBe(true);
     expect(isInputBoxShownOn(`${IDLE_PANE}\n\n  `)).toBe(true);
+  });
+
+  it('sees it with the session’s title in its top rule, under a recap, at rest or working', () => {
+    expect(NAMED_IDLE_PANE).toContain('Stack9 test case image uploads');
+    expect(isInputBoxShownOn(NAMED_IDLE_PANE)).toBe(true);
+    expect(terminalFallbackOf(NAMED_IDLE_PANE, { isWorking: false, isPrompt: false })).toBeNull();
+    const working = NAMED_IDLE_PANE.replace('· ← 1 agent', '· esc to interrupt');
+    expect(working).toContain('esc to interrupt');
+    expect(isInputBoxShownOn(working)).toBe(true);
+  });
+
+  it('sees it under a titled rule as short as a narrow pane leaves', () => {
+    const narrow = NAMED_IDLE_PANE.replace(/^─+ Stack9/mu, '── Stack9');
+    expect(narrow).toContain('\n── Stack9');
+    expect(isInputBoxShownOn(narrow)).toBe(true);
+  });
+
+  it('doesn’t take a titled rule for the input box over a menu with its keys hint', () => {
+    const menu = [
+      `${'─'.repeat(40)} Stack9 test case image uploads ─`,
+      '❯ 1. Default (recommended)',
+      '  2. Opus',
+      '─'.repeat(60),
+      '  Enter to confirm · Esc to exit',
+    ].join('\n');
+    expect(isInputBoxShownOn(menu)).toBe(false);
+  });
+
+  it('doesn’t take a titled line for the input box’s top rule unless the ❯ row is right under it', () => {
+    const apart = NAMED_IDLE_PANE.replace(
+      ' Stack9 test case image uploads ─\n❯',
+      ' Stack9 test case image uploads ─\n  text\n❯',
+    );
+    expect(apart).toContain('\n  text\n❯');
+    expect(isInputBoxShownOn(apart)).toBe(false);
   });
 
   it('sees it with a draft of several lines', () => {

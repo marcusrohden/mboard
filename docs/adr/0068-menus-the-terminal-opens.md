@@ -9,7 +9,7 @@ Sending `/resume` from the chat drawer opened Claude Code's session picker in th
 
 Read from Claude Code 2.1.347 through Herdr, two things hold whatever the menu:
 
-- **At rest, the bottom of the screen is always the input box**: a rule, the `❯` row with any draft under it, a rule, then the status and mode lines. A menu draws in its place.
+- **At rest, the bottom of the screen is always the input box**: a rule, the `❯` row with any draft under it, a rule, then the status and mode lines. Once the session is named, the top rule holds its title (`──── Stack9 test case image uploads ─`), with as few dashes either side as a narrow pane leaves; it is the input box's only when the `❯` row is right under it. A menu draws in its place.
 - **A menu ends with a keys hint**, `·`-separated `<key> to <action>`, such as `↑/↓ to navigate · space to preview · enter to resume · ctrl+a to show all projects · ctrl+r to rename · esc to close`.
 
 ## Decision
