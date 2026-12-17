@@ -204,7 +204,7 @@ export function AgentsView({
         className={styles.headingAction}
         shortcutHint="nextAgent"
         disabled={sessions.length === 0}
-        title="Opens the next agent's chat, in the cards' order, wrapping round"
+        title="Opens the next agent's chat, in the cards' order, wrapping round and skipping agents not active"
         onClick={showNextAgent}
       >
         Next agent
