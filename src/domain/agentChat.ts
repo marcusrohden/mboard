@@ -410,6 +410,35 @@ export function withoutControlCharacters(text: string): string {
 /** What Herdr says a coding agent in a pane is doing. `blocked` is waiting at an approval or a question. */
 export type HerdrAgentStatus = 'idle' | 'working' | 'blocked' | 'done' | 'unknown';
 
+/** Which of several panes reporting one session counts, the most pressing first (ADR 0070). */
+const HERDR_STATUS_PRIORITY: readonly HerdrAgentStatus[] = ['blocked', 'working', 'idle', 'done', 'unknown'];
+
+/**
+ * The agent Herdr runs the session `sessionId` in: when several panes report it, as a stale pane beside a resumed
+ * one, the one doing the most pressing thing, then the first, so every view picks the same one (ADR 0070).
+ */
+export function herdrAgentForSession<T extends { sessionId: string | null; status: HerdrAgentStatus }>(
+  agents: readonly T[],
+  sessionId: string,
+): T | null {
+  const panes = agents.filter((agent) => agent.sessionId === sessionId);
+  const rank = (agent: T): number => HERDR_STATUS_PRIORITY.indexOf(agent.status);
+  return panes.reduce<T | null>((best, pane) => (best === null || rank(pane) < rank(best) ? pane : best), null);
+}
+
+/** What Herdr says each session it runs is doing, by Claude Code session id, one pane per session as above. */
+export function herdrStatusesBySession(
+  agents: readonly { sessionId: string | null; status: HerdrAgentStatus }[],
+): Map<string, HerdrAgentStatus> {
+  const sessionIds = new Set(agents.flatMap((agent) => (agent.sessionId === null ? [] : [agent.sessionId])));
+  return new Map(
+    [...sessionIds].flatMap((sessionId) => {
+      const agent = herdrAgentForSession(agents, sessionId);
+      return agent === null ? [] : [[sessionId, agent.status] as const];
+    }),
+  );
+}
+
 /** The keys the chat may press in an agent's terminal: enough to pick an answer and to interrupt, nothing more. */
 export const CHAT_KEYS = ['esc', 'enter', 'up', 'down', 'tab', '1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
 export type ChatKey = (typeof CHAT_KEYS)[number];

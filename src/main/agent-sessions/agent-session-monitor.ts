@@ -169,11 +169,10 @@ export class AgentSessionMonitor {
   async #refresh(): Promise<void> {
     const now = this.#options.now();
     const containers = this.#options.containers().catch((): DockerContainer[] => []);
-    const herdrStatuses = await this.#options
-      .herdrStatuses()
-      .catch((): ReadonlyMap<string, HerdrAgentStatus> => new Map());
+    const askedHerdr = this.#options.herdrStatuses().catch((): ReadonlyMap<string, HerdrAgentStatus> => new Map());
     const configDirs = await this.#options.configDirs();
     const allRecords = (await Promise.all(configDirs.map((dir) => readSessionRecords(dir, this.#liveness)))).flat();
+    const herdrStatuses = await askedHerdr;
     this.#liveness.retainOnly(allRecords);
 
     const records = oneRecordPerSession(allRecords.filter((record) => record.alive));

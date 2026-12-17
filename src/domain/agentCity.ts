@@ -61,8 +61,10 @@ export function isAwaitingBackground({
   record,
   state,
   activity,
-}: Pick<AgentSession, 'record' | 'state' | 'activity'>): boolean {
-  return state === 'idle' && record.status !== 'waiting' && activity.backgroundTasks.length > 0;
+  herdrStatus,
+}: Pick<AgentSession, 'record' | 'state' | 'activity' | 'herdrStatus'>): boolean {
+  const isWaiting = knownHerdrStatus(herdrStatus) === null && record.status === 'waiting';
+  return state === 'idle' && !isWaiting && activity.backgroundTasks.length > 0;
 }
 
 /**
@@ -80,7 +82,8 @@ export function hasRunningSubagent({ record, subagents }: Pick<AgentSession, 're
  * A session's stage, from one source (ADR 0070). For a session Herdr runs, what Herdr says, as its sidebar shows it:
  * waiting on the person while it says blocked, idle while it says idle or done. For any other, Claude Code's own
  * status: waiting while it says so, and orchestrating when it is idle but a subagent it started still runs (ADR 0046).
- * Either way a question Claude asked that is still unanswered waits on the person; an idle session is idle, whatever
+ * A question Claude asked that is still unanswered waits on the person, unless Herdr says idle or done, as it may not
+ * flag a second question while Claude works (ADR 0063); an idle session is idle, whatever
  * it left running in the background; and a working one goes by what its latest tool call does, planning when it has
  * no tool yet or one the city doesn't know.
  */
@@ -90,7 +93,8 @@ export function sessionCityStage(
   const { record, state, activity } = session;
   const herdr = knownHerdrStatus(session.herdrStatus);
   const isWaiting = herdr === null ? record.status === 'waiting' : herdr === 'blocked';
-  if (isWaiting || activity.openQuestionId !== null) return 'waiting';
+  const isQuestionOpen = activity.openQuestionId !== null && (herdr === null || herdr === 'working');
+  if (isWaiting || isQuestionOpen) return 'waiting';
   if (state === 'idle' && herdr === null && hasRunningSubagent(session)) return 'delegate';
   if (state === 'idle') return 'idle';
   return toolStage(activity.lastTool) ?? 'plan';

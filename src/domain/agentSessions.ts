@@ -443,8 +443,8 @@ export function isClaudeStatusIdle(status: string | null): boolean {
 /**
  * A running session's state, from one source (ADR 0070): for a session Herdr runs, what Herdr says, working while it
  * works or waits at a prompt; otherwise Claude Code's own status, busy working, idle or `shell` (idle, with background
- * shells running) idle. For versions that write no status, or say it waits, working means a prompt or reply in the
- * last 30 seconds whose turn hasn't ended; any other status is idle.
+ * shells running) idle. For versions that write no status, one that says it waits or one mboard doesn't know, working
+ * means a prompt or reply in the last 30 seconds whose turn hasn't ended.
  */
 export function agentSessionState(
   record: Pick<AgentSessionRecord, 'status'>,
@@ -455,7 +455,7 @@ export function agentSessionState(
   const herdr = knownHerdrStatus(herdrStatus);
   if (herdr !== null) return herdr === 'working' || herdr === 'blocked' ? 'working' : 'idle';
   if (record.status === 'busy') return 'working';
-  if (record.status !== null && record.status !== 'waiting') return 'idle';
+  if (isClaudeStatusIdle(record.status)) return 'idle';
   const recentlyActive = activity.lastEventAt !== null && now - activity.lastEventAt < UNKNOWN_STATUS_ACTIVE_WINDOW_MS;
   return recentlyActive && !activity.turnEnded ? 'working' : 'idle';
 }

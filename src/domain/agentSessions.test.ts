@@ -258,10 +258,11 @@ describe('agentSessionState', () => {
     expect(agentSessionState({ status: 'idle' }, quiet, T0)).toBe('idle');
   });
 
-  it('takes Claude Code’s shell status, idle with background shells running, and any flag it doesn’t know as idle', () => {
+  it('takes Claude Code’s shell status, idle with background shells running, as idle, and guesses at a flag it doesn’t know', () => {
     const recent = { lastEventAt: T0 - 1000, turnEnded: false };
     expect(agentSessionState({ status: 'shell' }, recent, T0)).toBe('idle');
-    expect(agentSessionState({ status: 'some-new-flag' }, recent, T0)).toBe('idle');
+    expect(agentSessionState({ status: 'some-new-flag' }, recent, T0)).toBe('working');
+    expect(agentSessionState({ status: 'some-new-flag' }, { ...recent, turnEnded: true }, T0)).toBe('idle');
   });
 
   it('follows Herdr over Claude Code for a session Herdr runs, and Claude Code when Herdr can’t tell', () => {

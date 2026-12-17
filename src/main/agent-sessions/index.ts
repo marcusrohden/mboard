@@ -11,7 +11,9 @@ import { AgentSessionMonitor } from './agent-session-monitor';
 import { AgentSessionService } from './agent-session-service';
 import { AgentSessionStopper } from './agent-session-stopper';
 import { findClaudeConfigDirs } from './claude-config-dirs';
+import { herdrStatusesBySession } from '../../domain';
 import { createHerdrRunner } from './herdr';
+import { HerdrStatusReader } from './herdr-statuses';
 import { commandLineOf, systemProcessInspector, type ProcessInspector } from './process-inspector';
 import type { HandOverFiles } from '../agent-chat/hand-over-files';
 import type { SystemPromptFiles } from '../agent-chat/system-prompt-files';
@@ -42,6 +44,8 @@ export interface AgentSessionsOptions {
 
 const SESSION_WAIT_MS = 10_000;
 const SESSION_WAIT_STEP_MS = 500;
+/** How long the Agents view waits on Herdr's list of agents each poll before going by Claude Code's status (ADR 0070). */
+const HERDR_STATUS_TIMEOUT_MS = 1000;
 
 /**
  * Builds the Agents view's services over the real system: the sessions (the monitor and the stopper, ADR 0022), the
@@ -70,16 +74,15 @@ export function createAgentSessions(options: AgentSessionsOptions): {
     shell: options.shell,
   });
   const herdrAgents = new HerdrAgents(runHerdr);
+  const herdrStatuses = new HerdrStatusReader({
+    read: async () => herdrStatusesBySession(await herdrAgents.list({ timeoutMs: HERDR_STATUS_TIMEOUT_MS })),
+    elapsed: () => performance.now(),
+  });
   const monitor = new AgentSessionMonitor({
     configDirs,
     inspector,
     containers: () => docker.list(),
-    herdrStatuses: async () =>
-      new Map(
-        (await herdrAgents.list()).flatMap((agent) =>
-          agent.sessionId === null ? [] : [[agent.sessionId, agent.status] as const],
-        ),
-      ),
+    herdrStatuses: () => herdrStatuses.statuses(),
     systemPromptHintOf: async (record) => {
       const commandLine = await commandLineOf(record.pid);
       return commandLine === null ? null : options.systemPrompts.hintFor(commandLine);

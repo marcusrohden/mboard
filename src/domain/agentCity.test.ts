@@ -104,6 +104,33 @@ describe('sessionCityStage', () => {
       expect(sessionCityStage(session('Read', { herdrStatus: 'working' }))).toBe('research');
     });
 
+    it('waits on an unanswered question only while Herdr says working, not idle or done', () => {
+      const asking = session('AskUserQuestion', { herdrStatus: 'working' });
+      const withQuestion = (herdrStatus: HerdrAgentStatus, state: 'working' | 'idle') => ({
+        ...asking,
+        state,
+        herdrStatus,
+        activity: { ...asking.activity, openQuestionId: 'toolu_q' },
+      });
+      expect(sessionCityStage(withQuestion('working', 'working'))).toBe('waiting');
+      expect(sessionCityStage(withQuestion('idle', 'idle'))).toBe('idle');
+      expect(sessionCityStage(withQuestion('done', 'idle'))).toBe('idle');
+    });
+
+    it('shows background work beside the stage when Herdr says idle, whatever Claude Code’s file says', () => {
+      const idleWithServers = {
+        state: 'idle' as const,
+        herdrStatus: 'idle' as const,
+        subagents: [],
+        record: { status: 'waiting' } as never,
+        activity: {
+          ...emptyAgentSessionActivity(),
+          backgroundTasks: [{ toolUseId: 'toolu_1', taskId: 'b1', outputPath: null, startedAt: 0 }],
+        },
+      };
+      expect(isAwaitingBackground(idleWithServers)).toBe(true);
+    });
+
     it('goes by Claude Code when Herdr can’t tell', () => {
       expect(sessionCityStage(session('Bash', { status: 'waiting', herdrStatus: 'unknown' }))).toBe('waiting');
     });

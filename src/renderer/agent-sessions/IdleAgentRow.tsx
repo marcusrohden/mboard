@@ -29,10 +29,11 @@ interface IdleAgentRowProps {
 }
 
 /**
- * An idle or not active session in the Cards view, on one line (ADR 0047, ADR 0067): its dot in its stage's colour, its name, which opens its
- * chat as a click anywhere else on the row does, and its profile's tag (ADR 0061), how long it has run and its tool
- * calls, what it left running in the background (ADR 0070), Clear context for a terminal session, and the bin that stops it. While its chat is open, the row is ringed
- * and tinted in the agent's own colour, the chat's.
+ * An idle or not active session in the Cards view, on one line (ADR 0047, ADR 0067): its dot in its stage's colour,
+ * its name, which opens its chat as a click anywhere else on the row does, and its profile's tag (ADR 0061), how long
+ * it has run and its tool calls, what it left running in the background (ADR 0070), Clear context for a terminal
+ * session, and the bin that stops it. While its chat is open, the row is ringed and tinted in the agent's own colour,
+ * the chat's.
  */
 export function IdleAgentRow({
   session,

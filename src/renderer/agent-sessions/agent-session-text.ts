@@ -61,7 +61,9 @@ export function sessionName(session: Pick<AgentSession, 'label'>): string {
  * What a session left running in the background, such as a server, as the views show it beside its stage, or `null`
  * when it has nothing: an idle session's stage is idle whatever runs for it (ADR 0070).
  */
-export function backgroundTasksLabel(session: Pick<AgentSession, 'record' | 'state' | 'activity'>): string | null {
+export function backgroundTasksLabel(
+  session: Pick<AgentSession, 'record' | 'state' | 'activity' | 'herdrStatus'>,
+): string | null {
   if (!isAwaitingBackground(session)) return null;
   const count = session.activity.backgroundTasks.length;
   return `${count} ${count === 1 ? 'task' : 'tasks'} in background`;
