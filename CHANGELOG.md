@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.54.0](https://github.com/marcusrohden/mboard/compare/v0.53.0...v0.54.0) (2026-12-17)
+
+### Features
+
+* close an agent's Herdr pane when it is stopped from the Agents view ([#105](https://github.com/marcusrohden/mboard/pull/105)) ([096cc2f](https://github.com/marcusrohden/mboard/commit/096cc2f745cf980087eb49fd0cd9354487a5d58e))
+
 ## [0.53.0](https://github.com/marcusrohden/mboard/compare/v0.52.0...v0.53.0) (2026-12-17)
 
 ### Features
