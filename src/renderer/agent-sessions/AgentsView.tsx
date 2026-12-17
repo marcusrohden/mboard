@@ -77,7 +77,7 @@ interface ShownChat {
  * what they are doing, or as cards grouped by what they are doing, waiting on the person first, under a bar and a count
  * of each stage (ADR 0047), remembered between launches. Each agent's profile is tagged beside its name, and a
  * filter, remembered too, shows every agent or one profile's (ADR 0061). Every layout, and the agents' keys, take
- * the agents shown in the cards' order. Each session keeps one colour in the city, the HQ and its chat; its card shows its stage's. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
+ * the agents shown in the cards' order. Each session keeps one colour in the city, the HQ and its chat; its card shows its stage's, and is ringed in its own while its chat is open. Clicking an agent, in the city, the HQ or its card, opens its chat, ready to type to, with the
  * agent's details and Stop on top; Stop asks first (ADR 0037).
  */
 export function AgentsView({
@@ -305,6 +305,8 @@ export function AgentsView({
                             onClearContext={() => actions.clearContext(session)}
                             isClearing={actions.isClearing(session.key)}
                             onChat={() => openChat(session.key)}
+                            isChatOpen={chat?.key === session.key}
+                            hue={hueOf(session.key)}
                           />
                         ))}
                       </div>
@@ -323,6 +325,8 @@ export function AgentsView({
                             onClearContext={() => actions.clearContext(session)}
                             isClearing={actions.isClearing(session.key)}
                             onChat={() => openChat(session.key)}
+                            isChatOpen={chat?.key === session.key}
+                            hue={hueOf(session.key)}
                           />
                         ))}
                       </div>

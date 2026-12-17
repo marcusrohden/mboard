@@ -331,6 +331,36 @@ describe('the Agents view', () => {
     expect(await chatWith('Deploy the API')).toBeTruthy();
   });
 
+  it('marks the card or row of the agent whose chat is open, in that agent’s own colour, as the chat moves', async () => {
+    const { user } = await openAgentsView();
+    const listed = (name: string) =>
+      screen
+        .getAllByRole('article', { name: new RegExp(`^${name},`) })
+        .find((article) => article.closest('aside') === null) as HTMLElement;
+    const isMarked = (name: string) => listed(name).getAttribute('aria-current') === 'true';
+    const hueOf = (element: HTMLElement) => element.style.getPropertyValue('--agent-hue');
+    expect(isMarked('Deploy the API') || isMarked('Plan the release')).toBe(false);
+
+    await user.keyboard('{Meta>}1{/Meta}');
+    const deployChat = await screen.findByRole('complementary', { name: 'Chat with Deploy the API' });
+    expect(isMarked('Deploy the API')).toBe(true);
+    expect(isMarked('Plan the release')).toBe(false);
+    expect(hueOf(listed('Deploy the API'))).not.toBe('');
+    expect(hueOf(listed('Deploy the API'))).toBe(hueOf(deployChat));
+
+    await user.keyboard('{Meta>}[Backquote]{/Meta}');
+    const releaseChat = await screen.findByRole('complementary', { name: 'Chat with Plan the release' });
+    expect(isMarked('Plan the release')).toBe(true);
+    expect(isMarked('Deploy the API')).toBe(false);
+    expect(hueOf(listed('Plan the release'))).toBe(hueOf(releaseChat));
+    expect(hueOf(listed('Plan the release'))).not.toBe(hueOf(listed('Deploy the API')));
+
+    await user.click(within(releaseChat).getByRole('button', { name: 'Close chat' }));
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: /^Chat with/ })).toBeNull());
+    expect(isMarked('Deploy the API') || isMarked('Plan the release')).toBe(false);
+    expect(hueOf(listed('Plan the release'))).toBe('');
+  });
+
   it('keeps what was typed to an agent while another’s chat shows, and puts it back', async () => {
     window.localStorage.setItem(AGENTS_LAYOUT_STORAGE_KEY, 'cards');
     const { user } = await renderBoard({ agentSessions: SESSIONS, agentChat: IDLE_CHAT });

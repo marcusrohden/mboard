@@ -4,8 +4,7 @@ import { CITY_STAGE_WORDS } from '../agent-city/city-text';
 import { ariaShortcut, formatShortcut, type ShortcutId } from '../shortcuts/keymap';
 import { Button } from '../ui/Button';
 import { formatUptime, sessionName } from './agent-session-text';
-import { chatOpenerFor, StopControl, ProfileTag, type StopProgress } from './AgentSessionCard';
-import { stageColourStyle } from './StageSummary';
+import { agentEntryStyle, chatOpenerFor, StopControl, ProfileTag, type StopProgress } from './AgentSessionCard';
 import styles from './AgentsView.module.css';
 
 interface IdleAgentRowProps {
@@ -22,12 +21,17 @@ interface IdleAgentRowProps {
   profile: string | null;
   /** Opens the session's conversation in the chat drawer, from its name or a click anywhere on the row. */
   onChat: () => void;
+  /** Whether its chat is the one the drawer shows, which rings the row in the agent's own colour. */
+  isChatOpen: boolean;
+  /** The agent's own colour, as in the city, the HQ and its chat. */
+  hue: string | undefined;
 }
 
 /**
  * An idle session in the Cards view, on one line (ADR 0047): its dot in the idle colour, its name, which opens its
  * chat as a click anywhere else on the row does, and its profile's tag (ADR 0061), how long it has run and its tool
- * calls, Clear context for a terminal session, and the bin that stops it.
+ * calls, Clear context for a terminal session, and the bin that stops it. While its chat is open, the row is ringed
+ * and tinted in the agent's own colour, the chat's.
  */
 export function IdleAgentRow({
   session,
@@ -39,6 +43,8 @@ export function IdleAgentRow({
   isClearing,
   profile,
   onChat,
+  isChatOpen,
+  hue,
 }: IdleAgentRowProps) {
   const nameRef = useRef<HTMLButtonElement>(null);
   const name = sessionName(session);
@@ -51,8 +57,9 @@ export function IdleAgentRow({
     <article
       className={styles.idleRow}
       data-opens-chat="true"
-      style={stageColourStyle('idle')}
+      style={agentEntryStyle('idle', isChatOpen, hue)}
       aria-label={`${name}, ${CITY_STAGE_WORDS.idle}`}
+      aria-current={isChatOpen || undefined}
       onClick={chatOpenerFor(onChat, nameRef)}
     >
       <span className={styles.sessionDot} aria-hidden="true" />

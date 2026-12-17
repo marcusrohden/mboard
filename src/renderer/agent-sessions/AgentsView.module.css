@@ -140,6 +140,18 @@
   border-color: var(--stage-colour);
 }
 
+.card[aria-current='true'],
+.idleRow[aria-current='true'],
+.card[aria-current='true'][data-opens-chat='true']:hover,
+.idleRow[aria-current='true'][data-opens-chat='true']:hover {
+  --ring-colour: color-mix(in oklab, var(--agent-hue, var(--color-focus)) 70%, var(--color-text));
+  border-color: var(--ring-colour);
+  background: color-mix(in oklab, var(--agent-hue, var(--color-focus)) 12%, var(--color-surface));
+  box-shadow:
+    0 0 0 2px var(--ring-colour),
+    var(--shadow-card);
+}
+
 .sessionDot {
   --dot-colour: color-mix(in oklab, var(--stage-colour) 70%, var(--color-text));
   position: relative;
