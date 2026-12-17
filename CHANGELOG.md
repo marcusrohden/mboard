@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.52.0](https://github.com/marcusrohden/mboard/compare/v0.51.0...v0.52.0) (2026-12-17)
+
+### Features
+
+* show the terminal in the chat drawer when it shows something mboard doesn't recognise ([#103](https://github.com/marcusrohden/mboard/pull/103)) ([dc9415d](https://github.com/marcusrohden/mboard/commit/dc9415d273c984d83f4a0ea565c76c04c82ced0e))
+
 ## [0.51.0](https://github.com/marcusrohden/mboard/compare/v0.50.0...v0.51.0) (2026-12-17)
 
 ### Features
