@@ -1,7 +1,7 @@
 import type { DockerContainer } from '../../domain';
 import type { CityTheme } from './city-theme';
 import { paintDockerOverlay } from './docker-overlay';
-import { CityWalkers, isWalking, type CityAgent, type Walker } from './city-walkers';
+import { CityWalkers, isSwimming, isWalking, type CityAgent, type Walker } from './city-walkers';
 import { CONTEXT_GAUGE_HEIGHT, ContextGauges } from './context-gauge';
 import { drawText, drawableText, textWidth } from './pixel-font';
 import { SpriteBook, type CanvasFactory, type Pose } from './pixel-sprites';
@@ -63,6 +63,10 @@ function resized(canvas: HTMLCanvasElement | null, width: number, height: number
 }
 
 const TAG_HEIGHT = 9;
+/** How far a swimmer paddles either side of its place in the pool, in pixels. */
+const SWIM_REACH = 2;
+/** How fast a swimmer paddles there and back, in turns a second. */
+const SWIM_PACE = 0.1;
 const PLACES_PER_LINE = 4;
 const TAG_MAX_CHARACTERS = 14;
 const ID_SUFFIX = / #\w+$/;
@@ -331,15 +335,42 @@ export class CityEngine {
         return Math.floor(this.#seconds * 0.7 + walker.phase) % 3 === 0 ? 'sip1' : 'sip2';
       case 'waiting':
         return beat ? 'wait1' : 'wait2';
+      case 'inactive':
+        return Math.floor(this.#seconds * 2 + walker.phase) % 2 === 0 ? 'swim1' : 'swim2';
       default:
         return 'stand';
     }
   }
 
+  /**
+   * How a session in the pool paddles: back and forth either side of its place, facing the way it swims, or still on
+   * its place with reduced motion. `null` for any agent not swimming there now.
+   */
+  #strokeOf(walker: Walker): { drift: number; facing: 1 | -1 } | null {
+    if (!isSwimming(walker)) return null;
+    if (this.#isReducedMotion) return { drift: 0, facing: walker.facing };
+    const turn = 2 * Math.PI * (this.#seconds * SWIM_PACE + walker.phase / 10);
+    return { drift: Math.round(Math.sin(turn) * SWIM_REACH), facing: Math.cos(turn) < 0 ? -1 : 1 };
+  }
+
+  /**
+   * Splashes at a swimmer's sides on the waterline, which flick out and back with its strokes, never past its own
+   * sprite, so they stay in the water wherever it does.
+   */
+  #drawSplashes(context: CanvasRenderingContext2D, walker: Walker, left: number, width: number): void {
+    const spread = Math.floor(this.#seconds * 2 + walker.phase) % 2;
+    const waterline = Math.round(walker.y) - 1;
+    context.fillStyle = 'rgba(255, 255, 255, 0.7)';
+    context.fillRect(left + 1 - spread, waterline, 2, 1);
+    context.fillRect(left + width - 3 + spread, waterline, 2, 1);
+  }
+
   #drawWalker(context: CanvasRenderingContext2D, walker: Walker): void {
     const frames = this.#sprites.frame(walker.hue, this.#poseOf(walker));
     if (frames === undefined) return;
-    const sprite = walker.facing < 0 ? frames.left : frames.right;
+    const stroke = this.#strokeOf(walker);
+    const facing = stroke?.facing ?? walker.facing;
+    const sprite = facing < 0 ? frames.left : frames.right;
     const isWalkingNow = isWalking(walker);
     const bob =
       walker.kind === 'subagent'
@@ -347,9 +378,10 @@ export class CityEngine {
         : isWalkingNow && Math.floor(this.#strideSeconds * 8 + walker.phase) % 2 === 0
           ? -1
           : 0;
-    const x = Math.round(walker.x - sprite.width / 2);
+    const x = Math.round(walker.x + (stroke?.drift ?? 0) - sprite.width / 2);
     const y = Math.round(walker.y - sprite.height + bob);
     context.drawImage(sprite, x, y);
+    if (stroke !== null) this.#drawSplashes(context, walker, x, sprite.width);
     if (walker.key === this.#selectedKey) {
       context.strokeStyle = '#ffffff';
       context.strokeRect(x - 1.5, y - 1.5, sprite.width + 3, sprite.height + 3);

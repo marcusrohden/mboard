@@ -50,6 +50,8 @@ const HIT_BOX = {
   session: { halfWidth: 7, above: 18, below: 3 },
   subagent: { halfWidth: 7, above: 9, below: 3 },
 } as const;
+/** A swimmer shows only its head and shoulders over the water, so only they can be clicked. */
+const SWIMMER_HIT_BOX = { halfWidth: 7, above: 9, below: 2 } as const;
 
 /**
  * Every agent in the scene: where it is, where it's going, and which place it holds in its district. Agents
@@ -165,7 +167,7 @@ export class CityWalkers {
       .reverse()
       .find((walker) => {
         if (walker.isLeaving) return false;
-        const box = HIT_BOX[walker.kind];
+        const box = isSwimming(walker) ? SWIMMER_HIT_BOX : HIT_BOX[walker.kind];
         return (
           Math.abs(point.x - walker.x) <= box.halfWidth &&
           point.y >= walker.y - box.above &&
@@ -266,4 +268,9 @@ export class CityWalkers {
 /** Whether a walker is on its way rather than standing in its district. */
 export function isWalking(walker: Walker): boolean {
   return walker.path.length > 0;
+}
+
+/** Whether a walker is a session in its place in the pool, where it swims (ADR 0072). */
+export function isSwimming(walker: Walker): boolean {
+  return walker.kind === 'session' && walker.district === 'inactive' && !isWalking(walker);
 }

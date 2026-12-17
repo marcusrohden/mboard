@@ -50,9 +50,27 @@ function districtLeft(stage: CityStage): number {
   return CITY_STAGES.indexOf(stage) * DISTRICT_WIDTH;
 }
 
+/** The pool club's strip of water along its shop's floor, where sessions not active swim (ADR 0072). */
+export const STREET_POOL_WATER = {
+  left: districtLeft('inactive') + 11,
+  top: SHOP_TOP + SHOP_HEIGHT - 13,
+  right: districtLeft('inactive') + 51,
+  bottom: SHOP_TOP + SHOP_HEIGHT - 4,
+} as const;
+
+/**
+ * Where the `index`th session not active swims (ADR 0072): four along the water and three rows deep, each row two
+ * pixels further forward and a little to the right, so every swimmer's shoulders are under the surface.
+ */
+function poolPlace(index: number): Point {
+  const column = index % 4;
+  const row = Math.floor(index / 4) % 3;
+  return { x: STREET_POOL_WATER.left + 7 + column * 7 + row * 2, y: STREET_POOL_WATER.top + 3 + row * 2 };
+}
+
 /**
  * The neon street: seven shops side by side, one per stage, each with its name and status on a sign, the pool club
- * last, where agents idle past the person's limit lounge (ADR 0067). It works in the street's own pixels, 560×270; on a bigger canvas the sky, skyline, road, traffic and rain reach out to
+ * last, where agents idle past the person's limit swim (ADR 0067, ADR 0072). It works in the street's own pixels, 560×270; on a bigger canvas the sky, skyline, road, traffic and rain reach out to
  * `bounds` around it. Everything that never moves is painted once by `paintStatic`; `paintBehind` and
  * `paintInFront` add the few moving pixels each frame, around the agents.
  */
@@ -86,10 +104,14 @@ export class StreetScene implements CityScene {
     this.#matchRainToArea();
   }
 
-  /** Where an agent of `kind` stands, or hovers, as the `index`th in `stage`'s district. */
+  /**
+   * Where an agent of `kind` stands, or hovers, as the `index`th in `stage`'s district. A session not active swims in
+   * the pool club's water.
+   */
   slot(stage: CityStage, index: number, kind: WalkerKind): Point {
     const centre = districtLeft(stage) + DISTRICT_WIDTH / 2;
     if (kind === 'subagent') return { x: centre - 22 + (index % 5) * 11, y: 200 + (index % 2) * 4 };
+    if (stage === 'inactive') return poolPlace(index);
     const column = index % 4;
     const row = Math.floor(index / 4) % 3;
     return { x: centre - 21 + column * 14 + row * 5, y: PAVEMENT_Y - 1 + (column % 2) * 2 + row * 3 };
@@ -437,12 +459,14 @@ export class StreetScene implements CityScene {
     right: number,
     floor: number,
   ): void {
+    const water = STREET_POOL_WATER;
+    const waterWidth = water.right - water.left;
     context.fillStyle = '#d8e0e8';
-    context.fillRect(x + 3, floor - 13, 40, 1);
+    context.fillRect(water.left, water.top - 1, waterWidth, 1);
     context.fillStyle = mix(neon, this.#theme.ink, 0.35);
-    context.fillRect(x + 3, floor - 12, 40, 9);
+    context.fillRect(water.left, water.top, waterWidth, water.bottom - water.top);
     context.fillStyle = mix(neon, '#ffffff', 0.35);
-    for (let lane = 0; lane < 2; lane++) context.fillRect(x + 5, floor - 9 + lane * 3, 36, 1);
+    for (let lane = 0; lane < 2; lane++) context.fillRect(water.left + 2, water.top + 3 + lane * 3, waterWidth - 4, 1);
     context.fillStyle = '#d8e0e8';
     context.fillRect(x + 38, floor - 17, 1, 6);
     context.fillRect(x + 41, floor - 17, 1, 6);

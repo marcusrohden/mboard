@@ -2,8 +2,19 @@ import type { CityStage } from '../../domain';
 import type { CityTheme } from './city-theme';
 import { mix } from './colour';
 
-/** A person's poses: standing, walking, and what they do in each district. */
-export type PersonPose = 'stand' | 'walk' | 'type1' | 'type2' | 'read' | 'sip1' | 'sip2' | 'wait1' | 'wait2';
+/** A person's poses: standing, walking, and what they do in each district, swimming at the pool. */
+export type PersonPose =
+  | 'stand'
+  | 'walk'
+  | 'type1'
+  | 'type2'
+  | 'read'
+  | 'sip1'
+  | 'sip2'
+  | 'wait1'
+  | 'wait2'
+  | 'swim1'
+  | 'swim2';
 /** A subagent's two hover frames. */
 export type DronePose = 'drone1' | 'drone2';
 export type Pose = PersonPose | DronePose;
@@ -26,6 +37,8 @@ const PERSON_MAPS: Readonly<Record<PersonPose, readonly string[]>> = {
   sip2: [...HEAD, ...TORSO, '.s.ccc.sw', ...LEGS],
   wait1: [...HEAD, ...TORSO, '..sssss..', ...LEGS],
   wait2: [...HEAD, ...TORSO, '..sssss..', '...ccc...', '...l.l...', '...l..l..', '..bb..bb.'],
+  swim1: ['.s.hhh...', '.shhhhh..', '.shvvvh..', '..hsssh..', '...sss...', '.ccccccs.'],
+  swim2: ['...hhh.s.', '..hhhhhs.', '..hvvvhs.', '..hsssh..', '...sss...', '.sccccccs'],
 };
 
 const DRONE_MAPS: Readonly<Record<DronePose, readonly string[]>> = {

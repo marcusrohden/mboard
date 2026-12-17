@@ -62,8 +62,27 @@ const STATIONS: Readonly<Record<CityStage, Station>> = {
   plan: { centre: 90, deskTop: 184, deskBottom: 202, deskHalfWidth: 50, standY: 168, hoverY: 190, pillY: 208 },
   waiting: { centre: 240, deskTop: 184, deskBottom: 202, deskHalfWidth: 50, standY: 168, hoverY: 190, pillY: 208 },
   delegate: { centre: HOLO.x, deskTop: 210, deskBottom: 238, deskHalfWidth: 14, standY: 198, hoverY: 216, pillY: 244 },
-  inactive: { centre: 510, deskTop: 50, deskBottom: 80, deskHalfWidth: 30, standY: 92, hoverY: 62, pillY: 102 },
+  inactive: { centre: 510, deskTop: 50, deskBottom: 80, deskHalfWidth: 30, standY: 92, hoverY: 44, pillY: 102 },
 };
+
+/** The pool's water, inside its rim, where sessions not active swim (ADR 0072). */
+export const HQ_POOL_WATER: Readonly<HqRect> = {
+  left: STATIONS.inactive.centre - STATIONS.inactive.deskHalfWidth + 2,
+  top: STATIONS.inactive.deskTop + 2,
+  right: STATIONS.inactive.centre + STATIONS.inactive.deskHalfWidth - 2,
+  bottom: STATIONS.inactive.deskBottom - 2,
+};
+
+/**
+ * Where the `index`th session not active swims (ADR 0072): four across the water and three rows deep, each row a
+ * little to the right and close behind the next, as standing rows are, so a row's labels cover little of the heads
+ * in front of it.
+ */
+function poolPlace(index: number): Point {
+  const column = index % 4;
+  const row = Math.floor(index / 4) % 3;
+  return { x: HQ_POOL_WATER.left + 8 + column * 10 + row * 4, y: HQ_POOL_WATER.top + 12 + row * 3 };
+}
 
 function isInAnnex(point: Point): boolean {
   return point.x > ANNEX.left && point.x < ANNEX.right && point.y > ANNEX.top && point.y < ANNEX.bottom;
@@ -101,11 +120,12 @@ export interface HqRect {
 }
 
 /**
- * What no one walks through in the 560×270 room: the desks, the lounge table, the pool, the holo table, the kitchen,
- * the AI core and its tank, the server wall, and the annex's walls either side of its door.
+ * What no one walks through in the 560×270 room: the desks, the lounge table, the holo table, the kitchen, the AI
+ * core and its tank, the server wall, and the annex's walls either side of its door. The pool isn't one: its
+ * swimmers climb in, and no one else's way crosses it.
  */
 export function hqObstacles(): readonly HqRect[] {
-  const desks = CITY_STAGES.map((stage): HqRect => {
+  const desks = CITY_STAGES.filter((stage) => stage !== 'inactive').map((stage): HqRect => {
     const station = STATIONS[stage];
     const hasScreens = stage === 'execute' || stage === 'research' || stage === 'waiting';
     return {
@@ -139,7 +159,7 @@ export function hqPill(stage: CityStage, textWidthOf: (text: string) => number =
 /** The idle station's name: the kitchen corner where agents with nothing to do take a break. */
 const IDLE_STATION_NAME = 'Coffee break - idle';
 
-/** The pool's name: where agents idle past the person's limit lounge (ADR 0067). */
+/** The pool's name: where agents idle past the person's limit swim (ADR 0067, ADR 0072). */
 const INACTIVE_STATION_NAME = 'Pool - not active';
 
 /** The words on a station's pill: what an agent there is doing, and for the idle and pool stations their names. */
@@ -153,7 +173,7 @@ export function hqPillText(stage: CityStage): string {
  * The HQ (ADR 0028): a top-down room at night with one station per stage, each named on a pill in its stage's
  * colour, a wall of servers around an AI core, a kitchen corner, and a server annex where drones gather over a
  * holo table. Sessions come in by the left door along the middle aisle and leave by the right one; drones fly in
- * and out over the top, and a pool in the top-right corner for agents not active (ADR 0067). It works in its own
+ * and out over the top, and a pool in the top-right corner where agents not active swim (ADR 0067, ADR 0072). It works in its own
  * pixels, 560×270; on a wider canvas the room grows sideways to `bounds`,
  * its floor, walls and servers reaching the edges with the furniture kept in the middle, and on a taller one it sits
  * in the middle of a dark backdrop.
@@ -193,10 +213,14 @@ export class HqScene implements CityScene {
     return undefined;
   }
 
-  /** Where an agent of `kind` stands at, or hovers over, `stage`'s station as the `index`th there. */
+  /**
+   * Where an agent of `kind` stands at, or hovers over, `stage`'s station as the `index`th there. A session not active
+   * swims in the pool.
+   */
   slot(stage: CityStage, index: number, kind: WalkerKind): Point {
     const station = STATIONS[stage];
     if (kind === 'subagent') return { x: station.centre - 22 + (index % 5) * 11, y: station.hoverY + (index % 2) * 4 };
+    if (stage === 'inactive') return poolPlace(index);
     const column = index % 4;
     const row = Math.floor(index / 4) % 3;
     return { x: station.centre - 21 + column * 14 + row * 5, y: station.standY + (column % 2) * 2 + row * 3 };
@@ -468,7 +492,12 @@ export class HqScene implements CityScene {
     context.fillStyle = '#d8e0e8';
     context.fillRect(left, station.deskTop, width, height);
     context.fillStyle = mix(neon, ink, 0.35);
-    context.fillRect(left + 2, station.deskTop + 2, width - 4, height - 4);
+    context.fillRect(
+      HQ_POOL_WATER.left,
+      HQ_POOL_WATER.top,
+      HQ_POOL_WATER.right - HQ_POOL_WATER.left,
+      HQ_POOL_WATER.bottom - HQ_POOL_WATER.top,
+    );
     context.fillStyle = mix(neon, '#ffffff', 0.3);
     for (let lane = 1; lane < 3; lane++) context.fillRect(left + 4, station.deskTop + lane * 9, width - 8, 1);
     context.fillStyle = hq.metal;
