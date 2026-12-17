@@ -2,9 +2,11 @@ import {
   AGENT_PROMPT_MAX_LENGTH,
   CHAT_COMMANDS,
   CHAT_KEYS,
+  isTerminalKey,
   MAX_CHAT_IMAGE_BYTES,
   MAX_CHAT_MESSAGE_LENGTH,
   MAX_SYSTEM_PROMPT_LENGTH,
+  MAX_TERMINAL_TEXT_LENGTH,
   MAX_PICKABLE_OPTIONS,
   MAX_QUESTION_ANSWER_LENGTH,
   MAX_REVIEWED_ANSWERS,
@@ -37,6 +39,7 @@ import type {
   AgentSettings,
   ChatCommand,
   ChatKey,
+  TerminalKey,
   LocalDate,
   QuestionAnswerRequest,
   QuestionChoice,
@@ -362,6 +365,17 @@ export function readChatKeys(value: unknown): ChatKey[] {
     throw invalidRequest(`the keys must be one of ${CHAT_KEYS.join(', ')}`);
   }
   return value;
+}
+
+/** A key to press in a menu the session's terminal shows (ADR 0068): a named key, or Ctrl with a lower-case letter. */
+export function readTerminalKey(value: unknown): TerminalKey {
+  if (!isTerminalKey(value)) throw invalidRequest('the key must be a named key or ctrl with a lower-case letter');
+  return value;
+}
+
+/** Text to type into a menu the session's terminal shows; the chat service holds it to one short line. */
+export function readTerminalText(value: unknown): string {
+  return readBoundedString(value, 'the text', MAX_TERMINAL_TEXT_LENGTH);
 }
 
 const AGENT_START_PATH_MAX_LENGTH = 4096;

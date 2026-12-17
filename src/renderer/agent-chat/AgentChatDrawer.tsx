@@ -18,6 +18,7 @@ import {
   contextShare,
   isContextHigh,
   MAX_CHAT_ATTACHMENTS,
+  MAX_TERMINAL_TEXT_LENGTH,
   isQuestionPickable,
   messageWithAttachments,
   promptDigitKeys,
@@ -26,6 +27,8 @@ import {
   type QuestionChoice,
   type QuestionHookStatus,
   type ShownQuestion,
+  type TerminalKey,
+  type TerminalOverlay,
 } from '../../domain';
 import type {
   AgentChatSnapshot,
@@ -118,6 +121,28 @@ const COMMANDS: Readonly<Record<ChatCommand, { label: string; title: string; mes
   },
 };
 
+const TERMINAL_KEY_LABELS: Readonly<Record<string, { glyph: string; name: string }>> = {
+  up: { glyph: '↑', name: 'Up' },
+  down: { glyph: '↓', name: 'Down' },
+  left: { glyph: '←', name: 'Left' },
+  right: { glyph: '→', name: 'Right' },
+  enter: { glyph: 'Enter', name: 'Enter' },
+  esc: { glyph: 'Esc', name: 'Esc' },
+  tab: { glyph: 'Tab', name: 'Tab' },
+  'shift+tab': { glyph: '⇧Tab', name: 'Shift+Tab' },
+  space: { glyph: 'Space', name: 'Space' },
+  backspace: { glyph: '⌫', name: 'Backspace' },
+};
+
+/** How the drawer shows a key a menu offers: a short glyph for the button and a name to read out. */
+function terminalKeyLabel(key: TerminalKey): { glyph: string; name: string } {
+  const known = TERMINAL_KEY_LABELS[key];
+  if (known !== undefined) return known;
+  const chord = /^ctrl\+([a-z])$/.exec(key);
+  if (chord !== null) return { glyph: `⌃${chord[1]?.toUpperCase()}`, name: `Ctrl+${chord[1]?.toUpperCase()}` };
+  return { glyph: key, name: key };
+}
+
 /** What a command does first while Claude waits on the person (ADR 0064). */
 const WAITING_FIRST = 'Claude is waiting on you, so this presses Esc first, declining what it asked.';
 
@@ -206,6 +231,7 @@ export function AgentChatDrawer({
   const isAnswering = chat?.isHerdrAnswering ?? true;
   const hasComposer = status !== null || !isAnswering;
   const waitingScreen = status === 'blocked' ? (chat?.screen ?? null) : null;
+  const overlay = chat?.overlay ?? null;
   const shownQuestion = waitingScreen === null ? null : shownQuestionOf(chat?.entries ?? [], waitingScreen);
   const [settledQuestion, setSettledQuestion] = useState<string | null>(null);
   const isQuestionSettled =
@@ -244,6 +270,11 @@ export function AgentChatDrawer({
   useEffect(() => {
     if (pending !== null && lastSent !== pending.after) setPending(null);
   }, [lastSent, pending]);
+
+  const isMenuOpen = overlay !== null;
+  useEffect(() => {
+    if (isMenuOpen) setPending(null);
+  }, [isMenuOpen]);
 
   useEffect(() => {
     if (pending === null) return undefined;
@@ -341,9 +372,12 @@ export function AgentChatDrawer({
 
   const isHandingOff = chat?.handoff != null;
   const hasCleared = chat?.handoff === 'clearing' || chat?.handoff === 'continuing';
-  const canSend = status !== null && !isHandingOff;
+  const canSend = status !== null && !isHandingOff && !isMenuOpen;
   const canCommand =
-    (status === 'idle' || status === 'done' || status === 'blocked') && !isHandingOff && inFlight === null;
+    (status === 'idle' || status === 'done' || status === 'blocked') &&
+    !isHandingOff &&
+    !isMenuOpen &&
+    inFlight === null;
   const name = session?.label ?? 'Agent';
   return (
     <aside
@@ -433,6 +467,17 @@ export function AgentChatDrawer({
           onSetUpQuestionHook={() => setConfirmingHook(true)}
         />
       )}
+      {overlay !== null && (
+        <TerminalMenu
+          key={`${overlay.title}\n${overlay.hint}`}
+          overlay={overlay}
+          isEnabled={inFlight === null}
+          onPress={(key, shown) =>
+            void runOnce('answer', () => getMboardApi().pressAgentTerminalKey(chatKey, key, shown))
+          }
+          onType={(text, shown) => run(() => getMboardApi().typeIntoAgentTerminal(chatKey, text, shown))}
+        />
+      )}
       {status === null && chat !== null && (
         <p className={styles.notice}>
           {isAnswering
@@ -451,6 +496,7 @@ export function AgentChatDrawer({
           onAttachmentsChange={setAttachments}
           isEnabled={canSend}
           isClaudeWaiting={status === 'blocked'}
+          disabledHint={isMenuOpen ? 'Close the menu in the terminal to reply' : null}
           onSend={send}
           onProblem={notify}
           stop={
@@ -812,6 +858,75 @@ function BlockedPrompt({
 }
 
 /**
+ * A menu a command opened in the terminal in place of Claude Code's input box, such as `/resume`'s picker (ADR 0068):
+ * its part of the screen, a button for each key its hint offers, and, when it has a search box, a box to type into it.
+ * Each action sends the screen it was chosen on, so main presses nothing in a menu the person didn't see.
+ */
+function TerminalMenu({
+  overlay,
+  isEnabled,
+  onPress,
+  onType,
+}: {
+  overlay: TerminalOverlay;
+  isEnabled: boolean;
+  onPress: (key: TerminalKey, shown: string) => void;
+  onType: (text: string, shown: string) => Promise<boolean>;
+}) {
+  const [text, setText] = useState('');
+  const [isTyping, setIsTyping] = useState(false);
+
+  async function type(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (text.trim() === '' || isTyping) return;
+    setIsTyping(true);
+    const isTyped = await onType(text, overlay.screen);
+    setIsTyping(false);
+    if (isTyped) setText('');
+  }
+
+  return (
+    <section className={styles.blocked} aria-label="Menu open in the terminal">
+      <p className={styles.menuNote}>
+        Claude Code opened this in the terminal. Work it from here, or close it to reply.
+      </p>
+      <pre className={styles.screen}>{overlay.part.trimEnd()}</pre>
+      <div className={styles.keys} role="group" aria-label="Menu keys">
+        {overlay.keys.map(({ key, action }) => {
+          const { glyph, name } = terminalKeyLabel(key);
+          return (
+            <Button
+              key={key}
+              variant="quiet"
+              aria-label={`Press ${name}: ${action}`}
+              disabled={!isEnabled}
+              onClick={() => onPress(key, overlay.screen)}
+            >
+              <span className={styles.menuKey}>{glyph}</span> {action}
+            </Button>
+          );
+        })}
+      </div>
+      {overlay.canType && (
+        <form className={styles.menuType} onSubmit={(event) => void type(event)}>
+          <input
+            className={styles.menuTypeInput}
+            aria-label="Type into the terminal"
+            placeholder="Type into the terminal, as into its search box"
+            maxLength={MAX_TERMINAL_TEXT_LENGTH}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+          <Button type="submit" variant="quiet" disabled={!isEnabled || isTyping || text.trim() === ''}>
+            Type
+          </Button>
+        </form>
+      )}
+    </section>
+  );
+}
+
+/**
  * The reply box: Enter sends, Shift+Enter starts a new line. Kept as typed when sending fails. While Claude can't take
  * a message it is read only rather than disabled, so it keeps focus and what was typed. Pasting or dropping files
  * attaches them, shown above the box until sent or removed; the message names each by its path (ADR 0032).
@@ -825,6 +940,7 @@ function Composer({
   onAttachmentsChange,
   isEnabled,
   isClaudeWaiting,
+  disabledHint,
   onSend,
   onProblem,
   stop,
@@ -839,6 +955,8 @@ function Composer({
   isEnabled: boolean;
   /** Whether Claude waits on the person, so sending presses Esc first, declining what it asked (ADR 0064). */
   isClaudeWaiting: boolean;
+  /** Why the box can't take a message now, shown in place of the general reason, or `null`. */
+  disabledHint: string | null;
   onSend: (text: string) => Promise<boolean>;
   onProblem: (problem: string) => void;
   /** Stops Claude's turn, as Esc in the terminal does, for a session in Herdr; usable only while Claude works. */
@@ -969,7 +1087,7 @@ function Composer({
           aria-activedescendant={hasPickerList ? picker.optionId(picker.activeIndex) : undefined}
           placeholder={
             !isEnabled
-              ? 'Claude can’t take a message right now'
+              ? (disabledHint ?? 'Claude can’t take a message right now')
               : isClaudeWaiting
                 ? 'Sending declines what Claude asked first. Answer above to reply to it.'
                 : 'Reply to Claude… / for skills, paste or drop files to attach them'

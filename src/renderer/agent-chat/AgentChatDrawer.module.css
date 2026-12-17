@@ -224,6 +224,38 @@
   gap: var(--space-1);
 }
 
+.menuNote {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.menuKey {
+  color: var(--color-text-muted);
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+.menuType {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.menuTypeInput {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-medium);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.menuTypeInput:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -1px;
+}
+
 .composer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

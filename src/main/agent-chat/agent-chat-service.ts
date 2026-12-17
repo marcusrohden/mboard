@@ -1,6 +1,7 @@
 import {
   CHAT_KEYS,
   MAX_CHAT_MESSAGE_LENGTH,
+  MAX_TERMINAL_TEXT_LENGTH,
   digitsToTick,
   foldChat,
   hasControlCharacters,
@@ -11,6 +12,7 @@ import {
   isQuestionTickable,
   openQuestionsOf,
   shownQuestionOf,
+  terminalOverlayOf,
   ticksShownOn,
   withAskedQuestion,
   type AgentChatSnapshot,
@@ -26,6 +28,8 @@ import {
   type QuestionReview,
   type QuestionHookStatus,
   type SlashCommand,
+  type TerminalKey,
+  type TerminalOverlay,
   type TicksShown,
 } from '../../domain';
 import { HERDR_TIMED_OUT, HerdrCommandError, HerdrNotFoundError } from '../agent-sessions/herdr';
@@ -55,6 +59,16 @@ export interface AgentChatServiceOptions {
    * presses for a double Esc, which opens its rewind menu (ADR 0064).
    */
   escapeGapMs?: number;
+  /**
+   * How often to read the terminal of a session at rest, to see a menu opened at the terminal, in milliseconds
+   * (ADR 0068).
+   */
+  restScreenMs?: number;
+  /**
+   * How long to read the terminal of a session at rest at every poll after the drawer opens it or acts on it, so a
+   * menu a command opens shows at once, in milliseconds (ADR 0068).
+   */
+  peekMs?: number;
   /** How often to sweep away saved questions no session will ask about again (ADR 0040). */
   askedQuestionsSweepMs?: number;
   /**
@@ -81,6 +95,8 @@ const DEFAULTS = {
   lookupMs: 10_000,
   answerStepMs: 150,
   escapeGapMs: 1500,
+  restScreenMs: 5000,
+  peekMs: 10_000,
   slashCommandsOf: async (): Promise<SlashCommand[]> => [],
   askedQuestions: {
     open: async (): Promise<AskedQuestion[]> => [],
@@ -131,6 +147,14 @@ export const ChatMessage = {
   questionNotPickable: 'Answer this question with the terminal keys.',
   noSuchAnswer: 'That answer isn’t one Claude offered.',
   reviewNotShown: 'The terminal isn’t showing your answers to submit now. Check it and try again.',
+  menuOpen: 'A menu is open in the terminal. Close it first.',
+  menuGone: 'That menu isn’t open in the terminal any more.',
+  menuChanged: 'The terminal shows another menu now. Check it and try again.',
+  noSearchBox: 'This menu has no search box to type into. Use its keys.',
+  keyNotOffered: 'That key isn’t one the menu offers.',
+  terminalTextEmpty: 'Type something first.',
+  terminalTextTooLong: `You can type up to ${MAX_TERMINAL_TEXT_LENGTH} characters at once.`,
+  terminalTextOneLine: 'Type one line, without control characters.',
 };
 
 interface Watched {
@@ -153,6 +177,10 @@ interface Watched {
   questionHook: QuestionHookStatus | null;
   /** When to read again whether the session's profile runs the question hook. */
   questionHookAt: number;
+  /** When to read the terminal again while the session is at rest (ADR 0068). */
+  restScreenAt: number;
+  /** Until when to read the terminal at every poll while the session is at rest (ADR 0068). */
+  peekUntil: number;
 }
 
 /** A session the conversation went on in after a clear, before the Agents view has seen it. */
@@ -520,6 +548,60 @@ export class AgentChatService {
     });
   }
 
+  /**
+   * Presses `terminalKey` in the menu the session's terminal shows in place of the input box (ADR 0068), only while
+   * Claude is at rest, the terminal still shows a menu with the keys hint of the one the person saw, `shown`, and that
+   * menu offers the key. Esc keeps its gap from the last, and Space is typed, as Herdr names no key for it.
+   */
+  async pressTerminalKey(key: string, terminalKey: TerminalKey, shown: string): Promise<void> {
+    await this.#act(key, async (agent) => {
+      const overlay = await this.#seenOverlay(key, agent, shown);
+      if (!overlay.keys.some((offered) => offered.key === terminalKey)) throw new Error(ChatMessage.keyNotOffered);
+      if (terminalKey === 'esc') await this.#pressEscape(agent);
+      else if (terminalKey === 'space') await this.#typeText(agent, ' ');
+      else await this.#sendKeys(agent, [terminalKey]);
+    });
+  }
+
+  /**
+   * Types `text`, one line, into the search box of the menu the session's terminal shows in place of the input box
+   * (ADR 0068), only while Claude is at rest and the terminal still shows the menu the person saw, `shown`. A menu
+   * without a search box takes no typing: its letters and digits can pick a row.
+   */
+  async typeIntoTerminal(key: string, text: string, shown: string): Promise<void> {
+    if (text.trim() === '') throw new Error(ChatMessage.terminalTextEmpty);
+    if (text.length > MAX_TERMINAL_TEXT_LENGTH) throw new Error(ChatMessage.terminalTextTooLong);
+    if (hasControlCharacters(text) || /[\n\t]/.test(text)) throw new Error(ChatMessage.terminalTextOneLine);
+    await this.#act(key, async (agent) => {
+      const overlay = await this.#seenOverlay(key, agent, shown);
+      if (!overlay.canType) throw new Error(ChatMessage.noSearchBox);
+      await this.#typeText(agent, text);
+    });
+  }
+
+  /**
+   * The menu the pane `agent` runs in shows now, read afresh, when it is the one the person saw on `shown`: the same
+   * title and keys hint, or the same menu lines when it shows no hint. Refuses while the screen shows an open question
+   * of the session with `key`, whatever Herdr says (ADR 0063), and while Claude isn't at rest, so nothing lands in a prompt
+   * or a turn, and once the input box is back.
+   */
+  async #seenOverlay(key: string, agent: HerdrAgent, shown: string): Promise<TerminalOverlay> {
+    if (agent.status === 'blocked') throw new Error(ChatMessage.blocked);
+    if (!isAtRest(agent)) throw new Error(ChatMessage.busy);
+    const seen = terminalOverlayOf(shown);
+    if (seen === null) throw new Error(ChatMessage.menuGone);
+    const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
+    if (screen !== null && this.#isOpenQuestionOn(key, screen)) throw new Error(ChatMessage.blocked);
+    const overlay = screen === null ? null : terminalOverlayOf(screen);
+    if (screen === null || overlay === null) throw new Error(ChatMessage.menuGone);
+    const isSame =
+      seen.hint === ''
+        ? sameScreen(overlay.part, seen.part)
+        : overlay.hint === seen.hint && overlay.title === seen.title;
+    if (!isSame) throw new Error(ChatMessage.menuChanged);
+    return overlay;
+  }
+
   /** Runs one action on the session's agent, read afresh, with no other action under way in its pane. */
   async #act(key: string, action: (agent: HerdrAgent) => Promise<void>): Promise<void> {
     const agent = await this.#agentFor(key);
@@ -529,6 +611,7 @@ export class AgentChatService {
       await action(agent);
     } finally {
       this.#busyPanes.delete(agent.paneId);
+      this.#peek(key);
       this.#pollSoon();
     }
   }
@@ -588,6 +671,8 @@ export class AgentChatService {
       asked: null,
       questionHook: null,
       questionHookAt: 0,
+      restScreenAt: 0,
+      peekUntil: this.#options.elapsed() + this.#options.peekMs,
     };
     this.#fingerprint = '';
   }
@@ -606,6 +691,11 @@ export class AgentChatService {
     } catch (error) {
       console.error('mboard could not read the agent chat:', error instanceof Error ? error.message : error);
     }
+  }
+
+  /** Reads the terminal of the session with `key` at every poll for a while, as after the drawer acted on it. */
+  #peek(key: string): void {
+    if (this.#watched?.key === key) this.#watched.peekUntil = this.#options.elapsed() + this.#options.peekMs;
   }
 
   #pollSoon(): void {
@@ -668,7 +758,8 @@ export class AgentChatService {
    * Backs out of the prompt the session waits at, as the person would at the terminal before doing something else
    * (ADR 0064). It acts only on a prompt the bottom of the screen shows, while Herdr says Claude is blocked, or says
    * it works and the prompt is an open question of the session the drawer follows. Otherwise it returns the agent as
-   * it is, or says to answer first wherever typing could land in a prompt (see `#mayTypeInto`). Then it presses Esc
+   * it is, says to answer first wherever typing could land in a prompt (see `#mayTypeInto`), or says to close a menu
+   * the terminal shows in place of the input box while Claude is at rest (ADR 0068). Then it presses Esc
    * and reads the pane a step apart. Each new prompt, as each question call of a message shows after the last, gets
    * one Esc, pressed only once the gap since the last Esc has passed and the prompt still shows. It returns once two
    * reads in a row show no prompt and Claude is at rest; a read that fails counts as neither. It throws when the same
@@ -681,6 +772,7 @@ export class AgentChatService {
       (agent.status === 'blocked' || (agent.status === 'working' && this.#isOpenQuestionOn(key, first.screen)));
     if (!isWaiting) {
       if (!this.#mayTypeInto(key, agent, first)) throw new Error(ChatMessage.blocked);
+      if (isAtRest(agent) && this.#isMenuOn(key, first)) throw new Error(ChatMessage.menuOpen);
       return agent;
     }
     const deadline = Date.now() + ESCAPE_DEADLINE_MS;
@@ -692,6 +784,7 @@ export class AgentChatService {
     let stayingReads = 0;
     for (let check = 0; check < ESCAPE_CHECKS && Date.now() < deadline; check += 1) {
       if (read.kind === 'clear') {
+        if (isAtRest(current) && this.#isMenuOn(key, read)) throw new Error(ChatMessage.menuOpen);
         const isSettled = isAtRest(current) && !this.#isOpenQuestionOn(key, read.screen);
         settledReads = isSettled ? settledReads + 1 : 0;
         if (settledReads >= SETTLED_READS) return current;
@@ -739,6 +832,16 @@ export class AgentChatService {
     const screen = await this.#options.herdr.screen(agent.paneId).catch(() => null);
     if (screen === null || screen.trim() === '') return { kind: 'unreadable' };
     return isPromptShownOn(screen) ? { kind: 'prompt', screen } : { kind: 'clear', screen };
+  }
+
+  /**
+   * Whether a menu shows in place of the input box (ADR 0068): on `read`, or, when it couldn't be read, on the last
+   * screen read of the session with `key` the drawer follows, so a failed read never lets a message into a menu.
+   */
+  #isMenuOn(key: string, read: PaneRead): boolean {
+    if (read.kind !== 'unreadable') return terminalOverlayOf(read.screen) !== null;
+    const last = this.#watched?.key === key ? this.#watched.screen : null;
+    return last !== null && terminalOverlayOf(last) !== null;
   }
 
   /** Whether `screen` shows an open question of the session with `key`, while the drawer follows it (ADR 0063). */
@@ -857,17 +960,36 @@ export class AgentChatService {
       if (agent !== null) this.#noteContinuation(watched, agent);
       watched.agent = agent;
       watched.isHerdrAnswering = true;
+      const isResting = agent !== null && isAtRest(agent);
       const isScreenWanted =
         agent?.status === 'blocked' ||
-        (agent?.status === 'working' && openQuestionsOf(this.#entriesOf(watched)).length > 0);
-      const screen = agent !== null && isScreenWanted ? await herdr.screen(agent.paneId).catch(() => null) : null;
-      watched.screen = screen?.trim() ? screen : null;
+        (agent?.status === 'working' && openQuestionsOf(this.#entriesOf(watched)).length > 0) ||
+        (isResting && this.#isRestScreenDue(watched));
+      if (agent !== null && isScreenWanted) {
+        const screen = await herdr.screen(agent.paneId).catch(() => null);
+        const isFailedRestingRead = isResting && screen === null;
+        if (!isFailedRestingRead) watched.screen = screen?.trim() ? screen : null;
+        if (isResting && !isFailedRestingRead) watched.restScreenAt = elapsed() + this.#options.restScreenMs;
+      } else if (!isResting) {
+        watched.screen = null;
+      }
     } catch (error) {
       watched.agent = null;
       watched.screen = null;
       watched.isHerdrAnswering = error instanceof HerdrNotFoundError;
       watched.lookupAt = elapsed() + lookupMs;
     }
+  }
+
+  /**
+   * Whether to read the terminal of a session at rest at this poll (ADR 0068): every few seconds, to see a menu opened
+   * at the terminal; at every poll for a while after the drawer opened the session or acted on it; and at every poll
+   * while a menu shows, so the drawer follows it as it changes.
+   */
+  #isRestScreenDue(watched: Watched): boolean {
+    const now = this.#options.elapsed();
+    const isMenuShown = watched.screen !== null && terminalOverlayOf(watched.screen) !== null;
+    return isMenuShown || now < watched.peekUntil || now >= watched.restScreenAt;
   }
 
   /** Names the session the pane runs now, when it isn't the one followed, and remembers it so it can be followed. */
@@ -958,7 +1080,7 @@ export class AgentChatService {
     return new Promise((resolve) => setTimeout(resolve, this.#options.answerStepMs));
   }
 
-  async #sendKeys(agent: HerdrAgent, keys: readonly ChatKey[]): Promise<void> {
+  async #sendKeys(agent: HerdrAgent, keys: readonly TerminalKey[]): Promise<void> {
     try {
       await this.#options.herdr.sendKeys(agent.paneId, keys);
     } catch (error) {
@@ -974,6 +1096,7 @@ export class AgentChatService {
         entries: [],
         status: null,
         screen: null,
+        overlay: null,
         handoff: null,
         continuedAs: null,
         isHerdrAnswering: true,
@@ -987,12 +1110,20 @@ export class AgentChatService {
       entries: this.#entriesOf(watched),
       status,
       screen: status === 'blocked' ? watched.screen : null,
+      overlay: this.#overlayOf(watched),
       handoff: this.#handoffs.stageOf(watched.paneId),
       continuedAs: watched.continuedAs,
       isHerdrAnswering: watched.isHerdrAnswering,
       unsentNote: this.#handoffs.unsentNoteOf(watched.record.sessionId),
       questionHook: watched.questionHook,
     };
+  }
+
+  /** The menu the session's terminal shows in place of the input box while Claude is at rest, if any (ADR 0068). */
+  #overlayOf(watched: Watched): TerminalOverlay | null {
+    const { agent, screen } = watched;
+    if (agent === null || !isAtRest(agent) || screen === null) return null;
+    return this.#isOpenQuestionOn(watched.key, screen) ? null : terminalOverlayOf(screen);
   }
 
   #publish(): void {
@@ -1005,6 +1136,7 @@ export class AgentChatService {
       snapshot.entries.filter((entry) => entry.kind === 'question' && entry.answer !== null).length,
       snapshot.status,
       snapshot.screen,
+      snapshot.overlay?.part,
       snapshot.handoff,
       snapshot.continuedAs,
       snapshot.isHerdrAnswering,

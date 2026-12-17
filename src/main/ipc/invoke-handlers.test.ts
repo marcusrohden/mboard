@@ -160,6 +160,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
         entries: [],
         status: null,
         screen: null,
+        overlay: null,
         handoff: null,
         continuedAs: null,
         isHerdrAnswering: true,
@@ -170,6 +171,8 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
       send: vi.fn(async () => undefined),
       interrupt: vi.fn(async () => undefined),
       answer: vi.fn(async () => undefined),
+      pressTerminalKey: vi.fn(async () => undefined),
+      typeIntoTerminal: vi.fn(async () => undefined),
       answerQuestion: vi.fn(async () => undefined),
       command: vi.fn(async () => undefined),
       slashCommands: vi.fn(async () => []),
@@ -550,6 +553,21 @@ describe('createInvokeHandlers', () => {
     await expect(handlers.answerAgentQuestion(SESSION_KEY, { ...pick, extra: true })).rejects.toThrow(
       'exactly choice, questionIndex, toolUseId',
     );
+  });
+
+  it('presses a key or types into a terminal menu only with a key it allows, text and the screen shown', async () => {
+    const { dependencies } = fakeDependencies();
+    const handlers = createInvokeHandlers(dependencies);
+    await handlers.pressAgentTerminalKey(SESSION_KEY, 'ctrl+a', 'menu');
+    expect(dependencies.agentChat.pressTerminalKey).toHaveBeenCalledWith(SESSION_KEY, 'ctrl+a', 'menu');
+    for (const key of ['ctrl+A', 'alt+x', 'f1', ['esc'], 7]) {
+      await expect(handlers.pressAgentTerminalKey(SESSION_KEY, key, 'menu')).rejects.toThrow(/key must be/);
+    }
+    await expect(handlers.pressAgentTerminalKey(SESSION_KEY, 'esc', 42)).rejects.toThrow(/screen/);
+    await handlers.typeIntoAgentTerminal(SESSION_KEY, 'career', 'menu');
+    expect(dependencies.agentChat.typeIntoTerminal).toHaveBeenCalledWith(SESSION_KEY, 'career', 'menu');
+    await expect(handlers.typeIntoAgentTerminal(SESSION_KEY, 'x'.repeat(100_000), 'menu')).rejects.toThrow(/text/);
+    await expect(handlers.typeIntoAgentTerminal(SESSION_KEY, 'career')).rejects.toThrow();
   });
 
   it('saves a pasted picture only of a type and size the chat takes', async () => {

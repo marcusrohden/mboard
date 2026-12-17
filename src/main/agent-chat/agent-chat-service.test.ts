@@ -49,9 +49,8 @@ function fakeHerdr(status: HerdrAgentStatus = 'idle') {
   const typed: string[] = [];
   const pressed: string[][] = [];
   const calls = { list: 0, get: 0 };
-  const terminal: { screen: string; onKeys?: (keys: readonly string[]) => void } = {
-    screen: 'Do you want to proceed?\n❯ 1. Yes\n  2. No',
-  };
+  const terminal: { screen?: string; onKeys?: (keys: readonly string[]) => void } = {};
+  const screenNow = (): string => terminal.screen ?? (pane.status === 'blocked' ? PERMISSION_SCREEN : IDLE_SCREEN);
   const failures: Partial<Record<'prompt' | 'get' | 'list' | 'sendKeys', Error>> = {};
   const failIfAsked = (command: keyof typeof failures): void => {
     const failure = failures[command];
@@ -91,7 +90,7 @@ function fakeHerdr(status: HerdrAgentStatus = 'idle') {
       typeText: async (_paneId: string, text: string) => {
         pressed.push([`text:${text}`]);
       },
-      screen: async () => terminal.screen,
+      screen: async () => screenNow(),
     },
   };
 }
@@ -115,6 +114,9 @@ function record(): AgentSessionRecord {
 }
 
 const RULE = '─'.repeat(60);
+
+/** A permission prompt, what the fake terminal shows by default while Herdr says the session is blocked. */
+const PERMISSION_SCREEN = 'Do you want to proceed?\n❯ 1. Yes\n  2. No';
 
 /** The bottom of a Claude Code 2.1 pane while Claude works, as Herdr read it, under a numbered list in its text. */
 const WORKING_SCREEN = [
@@ -1502,7 +1504,7 @@ describe('AgentChatService while Claude waits on the person (ADR 0064)', () => {
     };
     fake.herdr.screen = async () => {
       if (escaped) throw new HerdrCommandError('timeout');
-      return fake.terminal.screen;
+      return fake.terminal.screen ?? '';
     };
 
     await expect(createService(fake).send(KEY(), 'hi')).rejects.toThrow(ChatMessage.escapedNotSent);
@@ -1865,6 +1867,254 @@ describe('AgentChatService handoff', () => {
     delete fake.failures.prompt;
     await chat.stepHandoffs();
     expect(fake.typed).toEqual([HANDOFF_PROMPT]);
+    chat.close();
+  });
+});
+
+describe('AgentChatService with a menu open in the terminal (ADR 0068)', () => {
+  /** Claude Code 2.1.347's `/resume` picker, as Herdr read it while it said the session was idle. */
+  const RESUME_SCREEN = [
+    '❯ /clear',
+    '▔'.repeat(60),
+    '  Resume session',
+    '  ⌕ type to search',
+    '  ❯ Career pathways ERD session 10',
+    '    52 minutes ago · HEAD · 1.2MB',
+    '  ↑/↓ to navigate · space to preview · enter to resume · ctrl+a to show all projects · esc to close',
+  ].join('\n');
+  const MODEL_SCREEN = [
+    '▔'.repeat(60),
+    '  Select model',
+    '  ❯ 1. Opus',
+    '    2. Sonnet',
+    '  enter to confirm · esc to exit',
+  ].join('\n');
+
+  function withMenu(screen = RESUME_SCREEN) {
+    const fake = fakeHerdr('idle');
+    fake.terminal.screen = screen;
+    const screenReads = { count: 0 };
+    const read = fake.herdr.screen;
+    fake.herdr.screen = async () => {
+      screenReads.count++;
+      return read();
+    };
+    return { fake, screenReads };
+  }
+
+  it('shows the menu, its part of the screen and the keys its hint offers, while Herdr says idle', async () => {
+    const { fake } = withMenu();
+    const chat = createService(fake);
+
+    const snapshot = await chat.watch(KEY());
+
+    expect(snapshot).toMatchObject({ status: 'idle', screen: null });
+    expect(snapshot.overlay?.screen).toBe(RESUME_SCREEN);
+    expect(snapshot.overlay?.part.split('\n')[0]).toBe('  Resume session');
+    expect(snapshot.overlay?.keys.map(({ key }) => key)).toEqual(['up', 'down', 'space', 'enter', 'ctrl+a', 'esc']);
+    chat.close();
+  });
+
+  it('shows no menu at the input box, nor while Claude works or waits', async () => {
+    for (const [status, screen] of [
+      ['idle', IDLE_SCREEN],
+      ['working', RESUME_SCREEN],
+      ['blocked', RESUME_SCREEN],
+    ] as const) {
+      const fake = fakeHerdr(status);
+      fake.terminal.screen = screen;
+      const chat = createService(fake);
+      expect((await chat.watch(KEY())).overlay).toBeNull();
+      chat.close();
+    }
+  });
+
+  it('reads the terminal at rest at every poll for a while, then every few seconds, and every poll while a menu shows', async () => {
+    const { fake, screenReads } = withMenu(IDLE_SCREEN);
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    await chat.poll();
+    expect(screenReads.count).toBe(2);
+
+    elapsed += 10_000;
+    await chat.poll();
+    elapsed += 1000;
+    await chat.poll();
+    expect(screenReads.count).toBe(3);
+    elapsed += 4000;
+    await chat.poll();
+    expect(screenReads.count).toBe(4);
+
+    fake.terminal.screen = RESUME_SCREEN;
+    elapsed += 5000;
+    await chat.poll();
+    elapsed += 1000;
+    await chat.poll();
+    expect(screenReads.count).toBe(6);
+    chat.close();
+  });
+
+  it('shows a menu a command opens at the next poll', async () => {
+    const { fake } = withMenu(IDLE_SCREEN);
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    elapsed += 60_000;
+    await chat.poll();
+
+    await chat.send(KEY(), '/resume');
+    fake.terminal.screen = RESUME_SCREEN;
+    elapsed += 1000;
+    await chat.poll();
+
+    expect(fake.typed).toEqual(['/resume']);
+    expect((await chat.watch(KEY())).overlay?.hint).toContain('esc to close');
+    chat.close();
+  });
+
+  it('types no message or command into a menu, and says to close it', async () => {
+    const { fake } = withMenu();
+    const chat = createService(fake);
+
+    await expect(chat.send(KEY(), 'hello')).rejects.toThrow(ChatMessage.menuOpen);
+    await expect(chat.command(KEY(), 'clear')).rejects.toThrow(ChatMessage.menuOpen);
+
+    expect(fake.typed).toEqual([]);
+    expect(fake.pressed).toEqual([]);
+    chat.close();
+  });
+
+  it('presses a key the menu offers, typing Space, and Esc as Esc', async () => {
+    const { fake } = withMenu();
+    const chat = createService(fake);
+
+    for (const key of ['down', 'enter', 'ctrl+a', 'space', 'esc'] as const) {
+      await chat.pressTerminalKey(KEY(), key, RESUME_SCREEN);
+    }
+
+    expect(fake.pressed).toEqual([['down'], ['enter'], ['ctrl+a'], ['text: '], ['esc']]);
+    chat.close();
+  });
+
+  it('presses no key the menu doesn’t offer, nor in a menu other than the one seen, nor once it has closed', async () => {
+    const { fake } = withMenu();
+    const chat = createService(fake);
+
+    await expect(chat.pressTerminalKey(KEY(), 'ctrl+z', RESUME_SCREEN)).rejects.toThrow(ChatMessage.keyNotOffered);
+    await expect(chat.pressTerminalKey(KEY(), 'tab', RESUME_SCREEN)).rejects.toThrow(ChatMessage.keyNotOffered);
+    fake.terminal.screen = MODEL_SCREEN;
+    await expect(chat.pressTerminalKey(KEY(), 'enter', RESUME_SCREEN)).rejects.toThrow(ChatMessage.menuChanged);
+    fake.terminal.screen = IDLE_SCREEN;
+    await expect(chat.pressTerminalKey(KEY(), 'enter', RESUME_SCREEN)).rejects.toThrow(ChatMessage.menuGone);
+    await expect(chat.pressTerminalKey(KEY(), 'enter', IDLE_SCREEN)).rejects.toThrow(ChatMessage.menuGone);
+
+    expect(fake.pressed).toEqual([]);
+    chat.close();
+  });
+
+  it('follows the cursor moving within the menu the person saw', async () => {
+    const { fake } = withMenu();
+    const chat = createService(fake);
+    fake.terminal.screen = RESUME_SCREEN.replace('  ❯ Career', '    Career');
+
+    await chat.pressTerminalKey(KEY(), 'up', RESUME_SCREEN);
+
+    expect(fake.pressed).toEqual([['up']]);
+    chat.close();
+  });
+
+  it('presses nothing in the terminal while Claude waits or works', async () => {
+    for (const [status, message] of [
+      ['blocked', ChatMessage.blocked],
+      ['working', ChatMessage.busy],
+    ] as const) {
+      const { fake } = withMenu();
+      fake.pane.status = status;
+      const chat = createService(fake);
+      await expect(chat.pressTerminalKey(KEY(), 'enter', RESUME_SCREEN)).rejects.toThrow(message);
+      await expect(chat.typeIntoTerminal(KEY(), 'BSA', RESUME_SCREEN)).rejects.toThrow(message);
+      expect(fake.pressed).toEqual([]);
+      chat.close();
+    }
+  });
+
+  it('types nothing into a menu without a search box, where letters and digits can pick a row', async () => {
+    const { fake } = withMenu(MODEL_SCREEN);
+    const chat = createService(fake);
+
+    await expect(chat.typeIntoTerminal(KEY(), '1', MODEL_SCREEN)).rejects.toThrow(ChatMessage.noSearchBox);
+
+    expect(fake.pressed).toEqual([]);
+    chat.close();
+  });
+
+  it('presses nothing in another menu with the same hint, as one level deeper', async () => {
+    const deeper = MODEL_SCREEN.replace('Select model', 'Select effort');
+    const { fake } = withMenu(deeper);
+    const chat = createService(fake);
+
+    await expect(chat.pressTerminalKey(KEY(), 'enter', MODEL_SCREEN)).rejects.toThrow(ChatMessage.menuChanged);
+
+    expect(fake.pressed).toEqual([]);
+    chat.close();
+  });
+
+  it('keeps showing the menu when a read fails, and types no message into it then', async () => {
+    const { fake } = withMenu();
+    const chat = createService(fake);
+    await chat.watch(KEY());
+    fake.herdr.screen = async () => {
+      throw new HerdrCommandError('timeout');
+    };
+
+    await chat.poll();
+
+    expect((await chat.watch(KEY())).overlay?.title).toBe('Resume session');
+    await expect(chat.send(KEY(), 'hello')).rejects.toThrow(ChatMessage.menuOpen);
+    expect(fake.typed).toEqual([]);
+    chat.close();
+  });
+
+  it('types no message when backing out of a prompt leaves a menu open', async () => {
+    const fake = fakeHerdr('blocked');
+    fake.terminal.screen = questionScreen('Which layout?', ['City', 'HQ']);
+    fake.terminal.onKeys = () => {
+      fake.pane.status = 'idle';
+      fake.terminal.screen = RESUME_SCREEN;
+    };
+    const chat = createService(fake);
+
+    await expect(chat.send(KEY(), 'hello')).rejects.toThrow(ChatMessage.menuOpen);
+
+    expect(fake.pressed).toEqual([['esc']]);
+    expect(fake.typed).toEqual([]);
+    chat.close();
+  });
+
+  it('types one line into the menu, as into its search box', async () => {
+    const { fake } = withMenu();
+    const chat = createService(fake);
+
+    await chat.typeIntoTerminal(KEY(), 'career', RESUME_SCREEN);
+
+    expect(fake.pressed).toEqual([['text:career']]);
+    chat.close();
+  });
+
+  it('types nothing empty, too long, over several lines or with control characters', async () => {
+    const { fake } = withMenu();
+    const chat = createService(fake);
+
+    await expect(chat.typeIntoTerminal(KEY(), '  ', RESUME_SCREEN)).rejects.toThrow(ChatMessage.terminalTextEmpty);
+    await expect(chat.typeIntoTerminal(KEY(), 'x'.repeat(201), RESUME_SCREEN)).rejects.toThrow(
+      ChatMessage.terminalTextTooLong,
+    );
+    for (const text of ['one\ntwo', 'tab\there', 'esc\u001b[2J']) {
+      await expect(chat.typeIntoTerminal(KEY(), text, RESUME_SCREEN)).rejects.toThrow(ChatMessage.terminalTextOneLine);
+    }
+    fake.terminal.screen = IDLE_SCREEN;
+    await expect(chat.typeIntoTerminal(KEY(), 'career', RESUME_SCREEN)).rejects.toThrow(ChatMessage.menuGone);
+
+    expect(fake.pressed).toEqual([]);
     chat.close();
   });
 });

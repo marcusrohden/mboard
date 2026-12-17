@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { viewPreferences } from '../view-preferences/view-preferences';
 import { describe, expect, it, vi } from 'vitest';
-import { emptyAgentSessionActivity } from '../../domain';
+import { emptyAgentSessionActivity, terminalOverlayOf } from '../../domain';
 import type { AgentChatSnapshot, AgentSession } from '../../shared/contract';
 import { AGENTS_LAYOUT_STORAGE_KEY } from '../agent-sessions/use-agents-layout';
 import { PENDING_MESSAGE_MS, SETTLED_QUESTION_MS } from './AgentChatDrawer';
@@ -50,6 +50,7 @@ function chat(overrides: Partial<AgentChatSnapshot> = {}): AgentChatSnapshot {
     ],
     status: 'idle',
     screen: null,
+    overlay: null,
     handoff: null,
     continuedAs: null,
     isHerdrAnswering: true,
@@ -142,6 +143,76 @@ describe('the chat drawer', () => {
     await waitFor(() =>
       expect((drawer.getByRole('button', { name: 'Press Enter' }) as HTMLButtonElement).disabled).toBe(false),
     );
+  });
+
+  describe('a menu open in the terminal (ADR 0068)', () => {
+    const RESUME_SCREEN = [
+      '❯ /clear',
+      '▔'.repeat(60),
+      '  Resume session',
+      '  ⌕ type to search',
+      '  ❯ Career pathways ERD session 10',
+      '  ↑/↓ to navigate · space to preview · enter to resume · ctrl+a to show all projects · esc to close',
+    ].join('\n');
+    const withMenu = () => chat({ overlay: terminalOverlayOf(RESUME_SCREEN) });
+
+    it('shows the menu with a key for each hint, and presses the one clicked against the screen shown', async () => {
+      const { drawer, fake, user } = await openChat(withMenu());
+      const menu = within(drawer.getByRole('region', { name: 'Menu open in the terminal' }));
+      expect(menu.getByText(/Resume session/)).toBeTruthy();
+      expect(menu.queryByText(/▔/)).toBeNull();
+      const names = menu
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label') ?? button.textContent);
+      expect(names).toEqual([
+        'Press Up: navigate',
+        'Press Down: navigate',
+        'Press Space: preview',
+        'Press Enter: resume',
+        'Press Ctrl+A: show all projects',
+        'Press Esc: close',
+        'Type',
+      ]);
+
+      await user.click(menu.getByRole('button', { name: 'Press Ctrl+A: show all projects' }));
+
+      expect(fake.api.pressAgentTerminalKey).toHaveBeenCalledWith(KEY, 'ctrl+a', RESUME_SCREEN);
+    });
+
+    it('types a line into the menu, then empties the box', async () => {
+      const { drawer, fake, user } = await openChat(withMenu());
+      const box = drawer.getByRole('textbox', { name: 'Type into the terminal' }) as HTMLInputElement;
+
+      await user.type(box, 'career{Enter}');
+
+      expect(fake.api.typeIntoAgentTerminal).toHaveBeenCalledWith(KEY, 'career', RESUME_SCREEN);
+      await waitFor(() => expect(box.value).toBe(''));
+    });
+
+    it('offers no typing in a menu without a search box', async () => {
+      const model = ['▔'.repeat(60), '  Select model', '  ❯ 1. Opus', '  enter to confirm · esc to exit'].join('\n');
+      const { drawer } = await openChat(chat({ overlay: terminalOverlayOf(model) }));
+      expect(drawer.getByRole('region', { name: 'Menu open in the terminal' })).toBeTruthy();
+      expect(drawer.queryByRole('textbox', { name: 'Type into the terminal' })).toBeNull();
+    });
+
+    it('keeps the reply box and the commands from typing into the menu', async () => {
+      const { drawer } = await openChat(withMenu());
+      const box = drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+      expect(box.readOnly).toBe(true);
+      expect(box.placeholder).toBe('Close the menu in the terminal to reply');
+      expect((drawer.getByRole('button', { name: 'Clear' }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it('stops showing a message as sending once it opened a menu', async () => {
+      const { drawer, fake, user } = await openChat();
+      await user.type(drawer.getByRole('textbox', { name: 'Message' }), '/resume{Enter}');
+      expect(drawer.getByText('Sending…')).toBeTruthy();
+
+      act(() => fake.pushAgentChat(withMenu()));
+
+      await waitFor(() => expect(drawer.queryByText('Sending…')).toBeNull());
+    });
   });
 
   it('offers to set up the question hook below the terminal, after asking, and says how it went', async () => {
