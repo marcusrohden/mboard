@@ -27,8 +27,9 @@ import {
   type QuestionChoice,
   type QuestionHookStatus,
   type ShownQuestion,
+  type TerminalFallback,
   type TerminalKey,
-  type TerminalOverlay,
+  type TerminalKeyHint,
 } from '../../domain';
 import type {
   AgentChatSnapshot,
@@ -143,6 +144,24 @@ function terminalKeyLabel(key: TerminalKey): { glyph: string; name: string } {
   return { glyph: key, name: key };
 }
 
+/** What a command warns of while the terminal fallback shows (ADR 0069). */
+const UNRECOGNISED_FIRST =
+  'The terminal shows something mboard doesn’t recognise, and the command is typed into whatever it shows.';
+
+/** How long the terminal fallback's keys wait for the screen to change after a press, in milliseconds (ADR 0069). */
+export const FALLBACK_PRESS_WAIT_MS = 1500;
+
+/** What the terminal fallback says, by what it lets the person do (ADR 0069). */
+function fallbackNote({ keys, canType }: TerminalFallback): string {
+  if (keys.length === 1) {
+    return 'The terminal shows a prompt mboard doesn’t recognise. Answer it in the terminal, or back out with Esc.';
+  }
+  if (!canType) {
+    return 'mboard doesn’t recognise what the terminal shows. While Claude works, you can only move and back out here.';
+  }
+  return 'mboard doesn’t recognise what the terminal shows, so here it is as it is. Keys and typing go to it.';
+}
+
 /** What a command does first while Claude waits on the person (ADR 0064). */
 const WAITING_FIRST = 'Claude is waiting on you, so this presses Esc first, declining what it asked.';
 
@@ -232,6 +251,8 @@ export function AgentChatDrawer({
   const hasComposer = status !== null || !isAnswering;
   const waitingScreen = status === 'blocked' ? (chat?.screen ?? null) : null;
   const overlay = chat?.overlay ?? null;
+  const fallback = chat?.fallback ?? null;
+  const [confirmingSend, setConfirmingSend] = useState<{ resolve: (isSent: boolean) => void } | null>(null);
   const shownQuestion = waitingScreen === null ? null : shownQuestionOf(chat?.entries ?? [], waitingScreen);
   const [settledQuestion, setSettledQuestion] = useState<string | null>(null);
   const isQuestionSettled =
@@ -272,9 +293,11 @@ export function AgentChatDrawer({
   }, [lastSent, pending]);
 
   const isMenuOpen = overlay !== null;
+  const hasTerminalPanel = isMenuOpen || fallback !== null;
   useEffect(() => {
-    if (isMenuOpen) setPending(null);
-  }, [isMenuOpen]);
+    if (hasTerminalPanel) setPending(null);
+    else if (isFocusLost()) (inputRef.current ?? titleRef.current)?.focus();
+  }, [hasTerminalPanel]);
 
   useEffect(() => {
     if (pending === null) return undefined;
@@ -340,11 +363,29 @@ export function AgentChatDrawer({
     return isAnswered;
   }
 
-  async function send(text: string): Promise<boolean> {
+  async function sendNow(text: string): Promise<boolean> {
     setPending({ text: text.trim(), after: lastSent });
     const isSent = await run(() => getMboardApi().sendAgentChat(chatKey, text));
     if (!isSent) setPending(null);
     return isSent;
+  }
+
+  /**
+   * Sends `text`, or, while the terminal fallback shows, asks first (ADR 0069), settling once the person answers, so
+   * the reply box stays sending, and keeps its draft and attachments as it does for any send, until then.
+   */
+  async function send(text: string): Promise<boolean> {
+    if (fallback === null) return sendNow(text);
+    const isConfirmed = await new Promise<boolean>((resolve) => setConfirmingSend({ resolve }));
+    return isConfirmed ? sendNow(text) : false;
+  }
+
+  function pressTerminalKey(key: TerminalKey, shown: string): void {
+    void runOnce('answer', () => getMboardApi().pressAgentTerminalKey(chatKey, key, shown));
+  }
+
+  function typeIntoTerminal(text: string, shown: string): Promise<boolean> {
+    return run(() => getMboardApi().typeIntoAgentTerminal(chatKey, text, shown));
   }
 
   /**
@@ -372,7 +413,8 @@ export function AgentChatDrawer({
 
   const isHandingOff = chat?.handoff != null;
   const hasCleared = chat?.handoff === 'clearing' || chat?.handoff === 'continuing';
-  const canSend = status !== null && !isHandingOff && !isMenuOpen;
+  const isFallbackGuarded = fallback !== null && !fallback.keys.includes('enter');
+  const canSend = status !== null && !isHandingOff && !isMenuOpen && !isFallbackGuarded;
   const canCommand =
     (status === 'idle' || status === 'done' || status === 'blocked') &&
     !isHandingOff &&
@@ -468,14 +510,32 @@ export function AgentChatDrawer({
         />
       )}
       {overlay !== null && (
-        <TerminalMenu
-          key={`${overlay.title}\n${overlay.hint}`}
-          overlay={overlay}
+        <TerminalPanel
+          key={`menu\n${overlay.title}\n${overlay.hint}`}
+          label="Menu open in the terminal"
+          note="Claude Code opened this in the terminal. Work it from here, or close it to reply."
+          shown={overlay.screen}
+          lines={overlay.part}
+          keys={overlay.keys}
+          canType={overlay.canType}
           isEnabled={inFlight === null}
-          onPress={(key, shown) =>
-            void runOnce('answer', () => getMboardApi().pressAgentTerminalKey(chatKey, key, shown))
-          }
-          onType={(text, shown) => run(() => getMboardApi().typeIntoAgentTerminal(chatKey, text, shown))}
+          onPress={pressTerminalKey}
+          onType={typeIntoTerminal}
+        />
+      )}
+      {fallback !== null && (
+        <TerminalPanel
+          key="fallback"
+          label="Terminal"
+          note={fallbackNote(fallback)}
+          shown={fallback.screen}
+          lines={fallback.lines}
+          keys={fallback.keys.map((key) => ({ key, action: '' }))}
+          canType={fallback.canType}
+          waitsForScreen
+          isEnabled={inFlight === null}
+          onPress={pressTerminalKey}
+          onType={typeIntoTerminal}
         />
       )}
       {status === null && chat !== null && (
@@ -496,7 +556,15 @@ export function AgentChatDrawer({
           onAttachmentsChange={setAttachments}
           isEnabled={canSend}
           isClaudeWaiting={status === 'blocked'}
-          disabledHint={isMenuOpen ? 'Close the menu in the terminal to reply' : null}
+          hint={
+            isMenuOpen
+              ? 'Close the menu in the terminal to reply'
+              : isFallbackGuarded
+                ? 'Wait for what the terminal shows to close, or back out with Esc, to reply'
+                : fallback !== null && canSend
+                  ? 'The terminal shows something mboard doesn’t recognise. Sending asks first.'
+                  : null
+          }
           onSend={send}
           onProblem={notify}
           stop={
@@ -514,7 +582,11 @@ export function AgentChatDrawer({
         <ConfirmDialog
           title={COMMANDS[confirming].title}
           message={
-            status === 'blocked' ? `${WAITING_FIRST} ${COMMANDS[confirming].message}` : COMMANDS[confirming].message
+            status === 'blocked'
+              ? `${WAITING_FIRST} ${COMMANDS[confirming].message}`
+              : fallback !== null
+                ? `${UNRECOGNISED_FIRST} ${COMMANDS[confirming].message}`
+                : COMMANDS[confirming].message
           }
           confirmLabel={COMMANDS[confirming].confirm}
           onCancel={() => setConfirming(null)}
@@ -522,6 +594,21 @@ export function AgentChatDrawer({
             const command = confirming;
             setConfirming(null);
             void runOnce('command', () => getMboardApi().commandAgentChat(chatKey, command));
+          }}
+        />
+      )}
+      {confirmingSend !== null && (
+        <ConfirmDialog
+          title="Send anyway?"
+          message="The terminal shows something mboard doesn’t recognise. Your message and Enter are typed into whatever it shows."
+          confirmLabel="Send"
+          onCancel={() => {
+            confirmingSend.resolve(false);
+            setConfirmingSend(null);
+          }}
+          onConfirm={() => {
+            confirmingSend.resolve(true);
+            setConfirmingSend(null);
           }}
         />
       )}
@@ -858,61 +945,95 @@ function BlockedPrompt({
 }
 
 /**
- * A menu a command opened in the terminal in place of Claude Code's input box, such as `/resume`'s picker (ADR 0068):
- * its part of the screen, a button for each key its hint offers, and, when it has a search box, a box to type into it.
- * Each action sends the screen it was chosen on, so main presses nothing in a menu the person didn't see.
+ * What the terminal shows in place of Claude Code's input box, live, with keys to work it: a menu a command opened,
+ * such as `/resume`'s picker, with a button for each key its hint offers (ADR 0068), or a screen mboard doesn't
+ * recognise, shown as it is with a keypad, so the drawer never shows nothing while the terminal shows something
+ * (ADR 0069). A box types into it, where it takes typing. Each action sends the screen it was chosen on, so main
+ * presses nothing on a screen the person didn't see.
  */
-function TerminalMenu({
-  overlay,
+function TerminalPanel({
+  label,
+  note,
+  shown,
+  lines,
+  keys,
+  canType,
+  waitsForScreen = false,
   isEnabled,
   onPress,
   onType,
 }: {
-  overlay: TerminalOverlay;
+  label: string;
+  note: string;
+  /** The whole screen read, sent back with each action. */
+  shown: string;
+  /** The lines of it the panel shows. */
+  lines: string;
+  keys: readonly TerminalKeyHint[];
+  canType: boolean;
+  /**
+   * Whether a key waits for the screen to change, or for a moment, before the next, as main checks each against the
+   * very screen shown (ADR 0069).
+   */
+  waitsForScreen?: boolean;
   isEnabled: boolean;
   onPress: (key: TerminalKey, shown: string) => void;
   onType: (text: string, shown: string) => Promise<boolean>;
 }) {
   const [text, setText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [pressedOn, setPressedOn] = useState<string | null>(null);
+  const isWaitingForScreen = pressedOn !== null && pressedOn === shown;
+
+  useEffect(() => {
+    if (pressedOn === null) return undefined;
+    const timer = setTimeout(() => setPressedOn(null), FALLBACK_PRESS_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [pressedOn]);
+
+  function press(key: TerminalKey): void {
+    if (waitsForScreen) setPressedOn(shown);
+    onPress(key, shown);
+  }
 
   async function type(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (text.trim() === '' || isTyping) return;
     setIsTyping(true);
-    const isTyped = await onType(text, overlay.screen);
+    const isTyped = await onType(text, shown);
     setIsTyping(false);
-    if (isTyped) setText('');
+    if (!isTyped) return;
+    setText('');
+    if (waitsForScreen) setPressedOn(shown);
   }
 
   return (
-    <section className={styles.blocked} aria-label="Menu open in the terminal">
-      <p className={styles.menuNote}>
-        Claude Code opened this in the terminal. Work it from here, or close it to reply.
-      </p>
-      <pre className={styles.screen}>{overlay.part.trimEnd()}</pre>
-      <div className={styles.keys} role="group" aria-label="Menu keys">
-        {overlay.keys.map(({ key, action }) => {
+    <section className={styles.blocked} aria-label={label}>
+      <p className={styles.menuNote}>{note}</p>
+      <pre className={styles.screen}>{lines.trimEnd()}</pre>
+      <div className={styles.keys} role="group" aria-label="Terminal keys">
+        {keys.map(({ key, action }) => {
           const { glyph, name } = terminalKeyLabel(key);
           return (
             <Button
               key={key}
               variant="quiet"
-              aria-label={`Press ${name}: ${action}`}
-              disabled={!isEnabled}
-              onClick={() => onPress(key, overlay.screen)}
+              aria-label={action === '' ? `Press ${name}` : `Press ${name}: ${action}`}
+              disabled={!isEnabled || isWaitingForScreen}
+              onClick={() => press(key)}
             >
-              <span className={styles.menuKey}>{glyph}</span> {action}
+              <span className={styles.menuKey}>{glyph}</span>
+              {action === '' ? '' : ` ${action}`}
             </Button>
           );
         })}
       </div>
-      {overlay.canType && (
+      {canType && (
         <form className={styles.menuType} onSubmit={(event) => void type(event)}>
           <input
             className={styles.menuTypeInput}
             aria-label="Type into the terminal"
-            placeholder="Type into the terminal, as into its search box"
+            placeholder="Type a line into the terminal"
             maxLength={MAX_TERMINAL_TEXT_LENGTH}
             value={text}
             onChange={(event) => setText(event.target.value)}
@@ -940,7 +1061,7 @@ function Composer({
   onAttachmentsChange,
   isEnabled,
   isClaudeWaiting,
-  disabledHint,
+  hint,
   onSend,
   onProblem,
   stop,
@@ -955,8 +1076,8 @@ function Composer({
   isEnabled: boolean;
   /** Whether Claude waits on the person, so sending presses Esc first, declining what it asked (ADR 0064). */
   isClaudeWaiting: boolean;
-  /** Why the box can't take a message now, shown in place of the general reason, or `null`. */
-  disabledHint: string | null;
+  /** What the box says in place of its usual placeholder, such as why it can't take a message now, or `null`. */
+  hint: string | null;
   onSend: (text: string) => Promise<boolean>;
   onProblem: (problem: string) => void;
   /** Stops Claude's turn, as Esc in the terminal does, for a session in Herdr; usable only while Claude works. */
@@ -1086,11 +1207,12 @@ function Composer({
           aria-controls={hasPickerList ? picker.listId : undefined}
           aria-activedescendant={hasPickerList ? picker.optionId(picker.activeIndex) : undefined}
           placeholder={
-            !isEnabled
-              ? (disabledHint ?? 'Claude can’t take a message right now')
+            hint ??
+            (!isEnabled
+              ? 'Claude can’t take a message right now'
               : isClaudeWaiting
                 ? 'Sending declines what Claude asked first. Answer above to reply to it.'
-                : 'Reply to Claude… / for skills, paste or drop files to attach them'
+                : 'Reply to Claude… / for skills, paste or drop files to attach them')
           }
           value={draft}
           readOnly={!isEnabled}

@@ -1,10 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { viewPreferences } from '../view-preferences/view-preferences';
 import { describe, expect, it, vi } from 'vitest';
-import { emptyAgentSessionActivity, terminalOverlayOf } from '../../domain';
+import { emptyAgentSessionActivity, terminalFallbackOf, terminalOverlayOf } from '../../domain';
 import type { AgentChatSnapshot, AgentSession } from '../../shared/contract';
 import { AGENTS_LAYOUT_STORAGE_KEY } from '../agent-sessions/use-agents-layout';
-import { PENDING_MESSAGE_MS, SETTLED_QUESTION_MS } from './AgentChatDrawer';
+import { FALLBACK_PRESS_WAIT_MS, PENDING_MESSAGE_MS, SETTLED_QUESTION_MS } from './AgentChatDrawer';
 import { CHAT_WATCH_RENEW_MS } from './use-agent-chat';
 import { CHAT_WIDTH_STORAGE_KEY, DEFAULT_CHAT_WIDTH, MIN_CHAT_WIDTH } from './use-chat-width';
 import { useDomEnvironment } from '../testing/dom-environment';
@@ -51,6 +51,7 @@ function chat(overrides: Partial<AgentChatSnapshot> = {}): AgentChatSnapshot {
     status: 'idle',
     screen: null,
     overlay: null,
+    fallback: null,
     handoff: null,
     continuedAs: null,
     isHerdrAnswering: true,
@@ -143,6 +144,144 @@ describe('the chat drawer', () => {
     await waitFor(() =>
       expect((drawer.getByRole('button', { name: 'Press Enter' }) as HTMLButtonElement).disabled).toBe(false),
     );
+  });
+
+  describe('a screen mboard doesn’t recognise (ADR 0069)', () => {
+    const VIM_SCREEN = ['fix the build', '~', '~', '"notes.txt" 1L, 14B'].join('\n');
+    const showing = (isWorking = false, screen = VIM_SCREEN) =>
+      chat({ fallback: terminalFallbackOf(screen, { isWorking, isPrompt: false }) });
+
+    it('shows the terminal as it is, with a keypad and a box to type into it, against the screen shown', async () => {
+      const { drawer, fake, user } = await openChat(showing());
+      const terminal = within(drawer.getByRole('region', { name: 'Terminal' }));
+      expect(terminal.getByText(/notes\.txt/)).toBeTruthy();
+      const names = terminal
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label') ?? button.textContent);
+      expect(names).toEqual([
+        'Press Up',
+        'Press Down',
+        'Press Left',
+        'Press Right',
+        'Press Enter',
+        'Press Esc',
+        'Press Tab',
+        'Press Space',
+        'Press Backspace',
+        'Type',
+      ]);
+
+      await user.click(terminal.getByRole('button', { name: 'Press Esc' }));
+      await user.type(terminal.getByRole('textbox', { name: 'Type into the terminal' }), ':wq{Enter}');
+
+      expect(fake.api.pressAgentTerminalKey).toHaveBeenCalledWith(KEY, 'esc', VIM_SCREEN);
+      expect(fake.api.typeIntoAgentTerminal).toHaveBeenCalledWith(KEY, ':wq', VIM_SCREEN);
+    });
+
+    it('asks before sending a message, keeping it when the person says no and sending it when they say yes', async () => {
+      const { drawer, fake, user } = await openChat(showing());
+      const box = drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+      expect(box.placeholder).toBe('The terminal shows something mboard doesn’t recognise. Sending asks first.');
+
+      await user.type(box, 'carry on{Enter}');
+      let dialog = await screen.findByRole('alertdialog', { name: 'Send anyway?' });
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(fake.api.sendAgentChat).not.toHaveBeenCalled();
+      expect(box.value).toBe('carry on');
+
+      await user.type(box, '{Enter}');
+      dialog = await screen.findByRole('alertdialog', { name: 'Send anyway?' });
+      await user.click(within(dialog).getByRole('button', { name: 'Send' }));
+      expect(fake.api.sendAgentChat).toHaveBeenCalledWith(KEY, 'carry on');
+      await waitFor(() => expect(box.value).toBe(''));
+    });
+
+    it('offers only moving and backing out, and no typing, while Claude works', async () => {
+      const { drawer } = await openChat(showing(true));
+      const terminal = within(drawer.getByRole('region', { name: 'Terminal' }));
+      expect(terminal.getByText(/While Claude works, you can only move and back out here/)).toBeTruthy();
+      expect(terminal.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual([
+        'Press Up',
+        'Press Down',
+        'Press Left',
+        'Press Right',
+        'Press Esc',
+      ]);
+      expect(terminal.queryByRole('textbox', { name: 'Type into the terminal' })).toBeNull();
+    });
+
+    it.each([
+      ['while Claude works', () => showing(true)],
+      ['at a prompt', () => chat({ fallback: terminalFallbackOf(VIM_SCREEN, { isWorking: false, isPrompt: true }) })],
+    ])('keeps the reply box from typing into it while it offers no Enter, %s', async (_when, snapshot) => {
+      const { drawer } = await openChat(snapshot());
+      const box = drawer.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+      expect(box.readOnly).toBe(true);
+      expect(box.placeholder).toBe('Wait for what the terminal shows to close, or back out with Esc, to reply');
+    });
+
+    it('says to answer a prompt it doesn’t recognise in the terminal, offering only Esc', async () => {
+      const { drawer } = await openChat(
+        chat({ fallback: terminalFallbackOf(VIM_SCREEN, { isWorking: false, isPrompt: true }) }),
+      );
+      const terminal = within(drawer.getByRole('region', { name: 'Terminal' }));
+      expect(terminal.getByText(/shows a prompt mboard doesn’t recognise/)).toBeTruthy();
+      expect(terminal.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Press Esc']);
+    });
+
+    it('waits for the screen to change after a key before taking the next', async () => {
+      const { drawer, fake, user } = await openChat(showing());
+      const down = () => drawer.getByRole('button', { name: 'Press Down' }) as HTMLButtonElement;
+
+      await user.click(down());
+      expect(down().disabled).toBe(true);
+      act(() => fake.pushAgentChat(showing(false, `${VIM_SCREEN}\n-- moved --`)));
+
+      await waitFor(() => expect(down().disabled).toBe(false));
+      expect(fake.api.pressAgentTerminalKey).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes keys again after a moment when the screen doesn’t change', async () => {
+      const { drawer, user } = await openChat(showing());
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        await user.click(drawer.getByRole('button', { name: 'Press Down' }));
+        expect((drawer.getByRole('button', { name: 'Press Down' }) as HTMLButtonElement).disabled).toBe(true);
+        act(() => vi.advanceTimersByTime(FALLBACK_PRESS_WAIT_MS));
+        expect((drawer.getByRole('button', { name: 'Press Down' }) as HTMLButtonElement).disabled).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('stops showing a message as sending once the terminal shows', async () => {
+      const { drawer, fake, user } = await openChat();
+      await user.type(drawer.getByRole('textbox', { name: 'Message' }), '/some-skill{Enter}');
+      expect(drawer.getByText('Sending…')).toBeTruthy();
+
+      act(() => fake.pushAgentChat(showing()));
+
+      await waitFor(() => expect(drawer.queryByText('Sending…')).toBeNull());
+    });
+
+    it('keeps the reply box sending while it asks, so the message goes once', async () => {
+      const { drawer, fake, user } = await openChat(showing());
+
+      await user.type(drawer.getByRole('textbox', { name: 'Message' }), 'carry on{Enter}');
+      const dialog = await screen.findByRole('alertdialog', { name: 'Send anyway?' });
+      const replySend = drawer.getByRole('button', { name: 'Send', hidden: true }) as HTMLButtonElement;
+      expect(replySend.disabled).toBe(true);
+      await user.click(within(dialog).getByRole('button', { name: 'Send' }));
+
+      await waitFor(() => expect(fake.api.sendAgentChat).toHaveBeenCalledTimes(1));
+    });
+
+    it('says a command is typed into what the terminal shows', async () => {
+      const { drawer, user } = await openChat(showing());
+      await user.click(drawer.getByRole('button', { name: 'Clear' }));
+      const dialog = await screen.findByRole('alertdialog', { name: 'Clear the session?' });
+      expect(within(dialog).getByText(/typed into whatever it shows/)).toBeTruthy();
+    });
   });
 
   describe('a menu open in the terminal (ADR 0068)', () => {

@@ -6,6 +6,8 @@ import {
   handoffNoteOf,
   hasControlCharacters,
   isInputBoxShownOn,
+  isSameScreenExactly,
+  terminalFallbackOf,
   isPromptShownOn,
   isTerminalKey,
   terminalOverlayOf,
@@ -756,5 +758,50 @@ describe('isTerminalKey', () => {
     ]) {
       expect(isTerminalKey(key)).toBe(false);
     }
+  });
+});
+
+describe('terminalFallbackOf', () => {
+  const VIM = '~\n~\n"notes.txt" 3L, 42B';
+  const at = (isWorking: boolean, isPrompt = false) => ({ isWorking, isPrompt });
+
+  it('offers the keypad and typing on a screen it doesn’t recognise while Claude is at rest', () => {
+    const fallback = terminalFallbackOf(VIM, at(false));
+    expect(fallback?.keys).toEqual(['up', 'down', 'left', 'right', 'enter', 'esc', 'tab', 'space', 'backspace']);
+    expect(fallback?.canType).toBe(true);
+    expect(fallback?.screen).toBe(VIM);
+  });
+
+  it('offers only the arrows and Esc, and no typing, while Claude works', () => {
+    const fallback = terminalFallbackOf(VIM, at(true));
+    expect(fallback?.keys).toEqual(['up', 'down', 'left', 'right', 'esc']);
+    expect(fallback?.canType).toBe(false);
+  });
+
+  it('offers only Esc on a prompt, by its footer or as the caller knows it', () => {
+    expect(terminalFallbackOf(QUESTION_PANE, at(false))).toMatchObject({ keys: ['esc'], canType: false });
+    expect(terminalFallbackOf(VIM, at(false, true))).toMatchObject({ keys: ['esc'], canType: false });
+  });
+
+  it('is nothing at the input box or in an empty read, and shows a menu too when the caller asks', () => {
+    expect(terminalFallbackOf(IDLE_PANE, at(false))).toBeNull();
+    expect(terminalFallbackOf(WORKING_PANE, at(true))).toBeNull();
+    expect(terminalFallbackOf(' \n\n ', at(false))).toBeNull();
+    expect(terminalFallbackOf(RESUME_PICKER_PANE, at(true))?.keys).toEqual(['up', 'down', 'left', 'right', 'esc']);
+  });
+
+  it('shows the bottom thirty lines of the screen, without blank lines', () => {
+    const tall = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`).join('\n\n');
+    const lines = terminalFallbackOf(tall, at(false))?.lines.split('\n');
+    expect(lines).toHaveLength(30);
+    expect(lines?.[0]).toBe('line 11');
+    expect(lines?.at(-1)).toBe('line 40');
+  });
+});
+
+describe('isSameScreenExactly', () => {
+  it('ignores only trailing spaces and blank lines, not digits that tick', () => {
+    expect(isSameScreenExactly('Page 1/3\n\n  ', 'Page 1/3  ')).toBe(true);
+    expect(isSameScreenExactly('Page 1/3', 'Page 2/3')).toBe(false);
   });
 });

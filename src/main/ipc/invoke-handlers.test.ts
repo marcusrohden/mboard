@@ -161,6 +161,7 @@ function fakeDependencies(overrides: Partial<InvokeHandlerDependencies> = {}) {
         status: null,
         screen: null,
         overlay: null,
+        fallback: null,
         handoff: null,
         continuedAs: null,
         isHerdrAnswering: true,

@@ -105,6 +105,7 @@ const IDLE_CHAT: AgentChatSnapshot = {
   status: 'idle',
   screen: null,
   overlay: null,
+  fallback: null,
   handoff: null,
   continuedAs: null,
   isHerdrAnswering: true,
