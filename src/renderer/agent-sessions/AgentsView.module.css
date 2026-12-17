@@ -140,6 +140,15 @@
   border-color: var(--stage-colour);
 }
 
+.card[aria-current='true'],
+.idleRow[aria-current='true'] {
+  border-color: var(--agent-hue, var(--color-focus));
+  background: color-mix(in oklab, var(--agent-hue, var(--color-focus)) 12%, var(--color-surface));
+  box-shadow:
+    0 0 0 2px var(--agent-hue, var(--color-focus)),
+    var(--shadow-card);
+}
+
 .sessionDot {
   --dot-colour: color-mix(in oklab, var(--stage-colour) 70%, var(--color-text));
   position: relative;

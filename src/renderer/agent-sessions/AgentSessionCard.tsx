@@ -1,4 +1,4 @@
-import { useRef, type MouseEvent } from 'react';
+import { useRef, type CSSProperties, type MouseEvent } from 'react';
 import {
   CONTEXT_WARNING_SHARE,
   contextPercent,
@@ -47,6 +47,19 @@ interface AgentSessionCardProps {
    * one of its controls. Left out where the card already sits above its chat.
    */
   onChat?: () => void;
+  /** Whether its chat is the one the drawer shows, which rings the card in the agent's own colour. */
+  isChatOpen?: boolean;
+  /** The agent's own colour, as in the city, the HQ and its chat. */
+  hue?: string;
+}
+
+/**
+ * The style of an agent's card or row: its stage's colour for its edge, and, only while its chat is open, its own
+ * colour for the ring that marks it.
+ */
+export function agentEntryStyle(stage: CityStage, isChatOpen: boolean, hue: string | undefined): CSSProperties {
+  const ringHue = isChatOpen && hue !== undefined ? { '--agent-hue': hue } : {};
+  return { ...stageColourStyle(stage), ...ringHue } as CSSProperties;
 }
 
 const CONTROLS = 'button, a, input, select, textarea, summary, label, [role="button"], [contenteditable]';
@@ -86,7 +99,8 @@ export function chatOpenerFor(
  * which runs `/clear`. Below: where it was started, its model, uptime, tool calls and pid, its folder on a line of its
  * own, its latest tool call and prompt, or what it asked when it waits on the person, and its subagents; and at its
  * foot a bin that stops it, once confirmed, beside Reply when it waits on the person. Its profile shows in a tag
- * beside its name, and above its chat, a hint of the system prompt mboard started it with (ADR 0057).
+ * beside its name, and above its chat, a hint of the system prompt mboard started it with (ADR 0057). While its
+ * chat is open, the card is ringed and tinted in the agent's own colour, the chat's, so each agent stands apart.
  */
 export function AgentSessionCard({
   session,
@@ -99,6 +113,8 @@ export function AgentSessionCard({
   isClearing = false,
   profile = null,
   onChat,
+  isChatOpen = false,
+  hue,
 }: AgentSessionCardProps) {
   const { record, activity, state } = session;
   const titleRef = useRef<HTMLButtonElement>(null);
@@ -113,8 +129,9 @@ export function AgentSessionCard({
       className={styles.card}
       data-stage={stage}
       data-opens-chat={onChat !== undefined}
-      style={stageColourStyle(stage)}
+      style={agentEntryStyle(stage, isChatOpen, hue)}
       aria-label={`${name}, ${doing}`}
+      aria-current={isChatOpen || undefined}
       onClick={chatOpenerFor(onChat, titleRef)}
     >
       <div className={styles.cardHead}>
